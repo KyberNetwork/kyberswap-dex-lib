@@ -3,12 +3,14 @@ package efficientprop
 import (
 	"bytes"
 	"context"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -451,6 +453,22 @@ func TestSimulatorCreditState(t *testing.T) {
 	assert.ErrorIs(t, err, ErrCreditStep)
 }
 
+// An exact output past the first routed size is found inside its span, not at the next sampled size.
+func TestExactOutputInsideTheFirstRoutedSpan(t *testing.T) {
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: creditPool(t, 2, func(e *Extra) {
+		// custody up to 1 WETH, then a route with a fee of 0.1 %, all at 3,000
+		e.Credit.Ladders[0] = []Point{pt(5e17, 1500e6), pt(1e18, 3000e6), pt(101e16, 3026_970_000), pt(4e18, 11_988e6)}
+	})})
+	require.NoError(t, err)
+	res, err := calcIn(sim, simWETH, simUSDC, big.NewInt(5994e6), nil) // what 2 WETH pay
+	require.NoError(t, err)
+	assert.Nil(t, res.RemainingTokenAmountOut)
+	assert.InDelta(t, 2e18, float64(res.TokenAmountIn.Amount.Int64()), 1e12)
+	back, err := calc(sim, simWETH, simUSDC, res.TokenAmountIn.Amount, nil)
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(5994e6), back.TokenAmountOut.Amount)
+}
+
 // collectClassedRun keeps custody points, then routed points: a size that is no point ends the custody's part, and then
 // the routed one.
 func TestCollectClassedRun(t *testing.T) {
@@ -680,10 +698,10 @@ func TestCreditListingPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	refresh := func(tr *PoolTracker, p entity.Pool) (entity.Pool, int) {
 		t.Helper()
 		clock = clock.Add(time.Second)
-		before := n.requestCounts()["eth_call"]
+		before := n.callTrips()
 		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
-		return got, n.requestCounts()["eth_call"] - before
+		return got, n.callTrips() - before
 	}
 	tr := ethTracker(t, n, cfg, clock)
 	tr.now = func() time.Time { return clock }
@@ -703,6 +721,180 @@ func TestCreditListingPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	assert.Equal(t, want.Reserves, got.Reserves)
 	assert.Equal(t, want.BlockNumber, got.BlockNumber)
 	assert.Equal(t, want.Timestamp, got.Timestamp)
+}
+
+// A node grants an eth_call so much gas (50M by default), and a size that borrows can take some 0.9M to read. The sizes
+// are asked in parts of maxCalls calls in one request, so the state is the one a node with no cap gives. Where a part
+// runs out of gas the refresh fails, no side is read without its sizes, and the next refreshes ask smaller parts.
+func TestCreditListingsSizesAreAskedInParts(t *testing.T) {
+	chain := creditChain()
+	st := newStateServer(t)
+	cfg := ethConfig(st.URL)
+	dear := func(_ common.Address, data []byte) uint64 {
+		for _, m := range [][]byte{doorABI.Methods["quote"].ID, frontABI.Methods["quoteFrom"].ID} {
+			if bytes.HasPrefix(data, m) {
+				return 1_000_000
+			}
+		}
+		return 0
+	}
+	free := builderNode(t, chain, 1234)
+	st.set(slotAfter(free.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+	want := ethTrack(t, free, cfg, ethListed(t, free, cfg))
+	require.NotNil(t, extraOf(t, want).Credit)
+
+	for _, c := range []struct {
+		granted uint64
+		refused int
+		most    int64
+	}{{50e6, 0, maxCalls}, {30e6, 1, maxCalls / 2}, {13e6, 2, minCalls}, {11e6, 4, minCalls}} {
+		n := builderNode(t, chain, 1234)
+		n.time, n.gasOf, n.gasCap = free.time, dear, c.granted
+		p := ethListed(t, n, cfg)
+		tr := ethTracker(t, n, cfg, time.Now())
+		for k := range 4 {
+			got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+			if k < c.refused {
+				require.ErrorContains(t, err, "out of gas", "granted %d, refresh %d", c.granted, k)
+				continue
+			}
+			require.NoError(t, err, "granted %d, refresh %d", c.granted, k)
+			assert.Equal(t, extraOf(t, want).Credit.Ladders, extraOf(t, got).Credit.Ladders)
+			assert.Equal(t, want.Reserves, got.Reserves)
+			assert.LessOrEqual(t, n.gasMost, max(c.granted, uint64(maxCalls)*1e6))
+			break
+		}
+		assert.Equal(t, c.most, tr.calls.Load(), "granted %d", c.granted)
+	}
+}
+
+// Each part of the sizes carries the block's own reads. A node that runs one of them in another block than the first
+// gave no whole sample: the refresh fails.
+func TestCreditListingRefusesAPartOfAnotherBlock(t *testing.T) {
+	n := builderNode(t, creditChain(), 1234)
+	st := newStateServer(t)
+	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+	cfg := ethConfig(st.URL)
+	p := ethListed(t, n, cfg)
+	parts := 0
+	n.ignoreOverridesIf = func(data []byte) bool {
+		if !bytes.Contains(data, doorABI.Methods["quote"].ID) {
+			return false
+		}
+		parts++
+		return parts == 2
+	}
+	_, err := ethTracker(t, n, cfg, time.Now()).GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.ErrorIs(t, err, ErrMisplaced)
+	assert.Greater(t, parts, 1)
+}
+
+// A provider caps the requests of one JSON-RPC batch: a larger read goes in several.
+func TestSendSplitsABatch(t *testing.T) {
+	n := builderNode(t, creditChain(), 1234)
+	tr := ethTracker(t, n, ethConfig(newStateServer(t).URL), time.Now())
+	batch := make([]rpc.BatchElem, 2*maxRequests+1)
+	for i := range batch {
+		batch[i] = rpc.BatchElem{Method: "eth_blockNumber", Result: new(hexutil.Uint64)}
+	}
+	require.NoError(t, tr.send(context.Background(), batch))
+	for _, b := range batch {
+		require.NoError(t, b.Error)
+		assert.EqualValues(t, 1234, *b.Result.(*hexutil.Uint64))
+	}
+	assert.Equal(t, maxRequests, n.batchMost)
+	assert.EqualValues(t, maxCalls, tr.calls.Load())
+	for msg, is := range map[string]bool{"out of gas: gas required exceeds: 50000000": true, "OutOfGas": true,
+		"execution reverted": false, "header not found": false} {
+		assert.Equal(t, is, outOfGas(errors.New(msg)), msg)
+	}
+}
+
+// Where the pool and its lender fill all a side shows, its ladder ends just under the side's depth. A move of the price
+// takes the depth in the token paid in up on one side and down on the other. The side it goes up on then draws its last
+// top beside the new one, one size more than was asked ahead. Each of them is within 1/2048 of one asked, so a refresh
+// under a new word makes the head read alone, every point is the door's answer, and the ladder still ends at the side's.
+func TestCreditListingAsksAheadAcrossPriceMoves(t *testing.T) {
+	for _, part := range []int64{-10_000, 10_000, -100_000} {
+		chain := creditChain()
+		l := chain.listings[1]
+		l.route[1] = &fakeRoute{custodyTo: 4_000e6}
+		n := builderNode(t, chain, 1234)
+		st := newStateServer(t)
+		slot, cfg, clock := slotAfter(n.time), ethConfig(st.URL), time.Now()
+		p, tr := ethListed(t, n, cfg), ethTracker(t, n, cfg, clock)
+		tr.now = func() time.Time { return clock }
+		for k := range 24 {
+			// a price up by 1/part: the base in fills that much less, each unit at that much more, the quote in the reverse
+			n.mu.Lock()
+			for i := range l.sides[0].rungs {
+				g := &l.sides[0].rungs[i]
+				g.upTo, g.den = g.upTo+g.upTo/part, g.den+g.den/part
+			}
+			for i := range l.sides[1].rungs {
+				g := &l.sides[1].rungs[i]
+				g.upTo, g.num = g.upTo-g.upTo/part, g.num+g.num/part
+			}
+			n.mu.Unlock()
+			w := deskSlot0(1235, false)
+			w.SetBit(w, 100+k, 1)
+			st.set(slot, 1235, map[common.Address]*big.Int{testCellA: w})
+			clock = clock.Add(time.Second)
+			before := n.callTrips()
+			got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+			require.NoError(t, err)
+			calls := n.callTrips() - before
+			p = got
+			credit := extraOf(t, p).Credit
+			require.NotNil(t, credit, "refresh %d by 1/%d", k, part)
+			if k > 0 {
+				assert.Equal(t, 1, calls, "refresh %d by 1/%d: the read asked ahead", k, part)
+			}
+			for dir, run := range credit.Ladders {
+				require.Less(t, credit.From[dir], len(run), "routed points")
+				for _, pt := range run {
+					want, err := chain.quoteAt(l, dir, pt[0].ToBig(), slotTime(slot), 1235)
+					require.NoError(t, err)
+					assert.Equal(t, want, pt[1].ToBig(), "refresh %d by 1/%d: the door's answer at %s", k, part, pt[0])
+				}
+				depth, top := l.sides[dir].rungs[len(l.sides[dir].rungs)-1].upTo, run[len(run)-1][0].ToBig().Int64()
+				assert.Less(t, top, depth-depth/2100, "refresh %d by 1/%d", k, part)
+				assert.Greater(t, top, depth-depth/600, "refresh %d by 1/%d", k, part)
+			}
+		}
+	}
+}
+
+// The sizes asked ahead stand for those drawn where each of either is within 1/2048 of one of the other, whatever their
+// number. One drawn that was not asked, or one asked that is no longer drawn, as past a depth that went down, keeps them.
+func TestSizesAskedAheadStandForThoseDrawn(t *testing.T) {
+	sizes := func(xs ...int64) (out []*big.Int) {
+		for _, x := range xs {
+			out = append(out, big.NewInt(x))
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		asked, drawn []*big.Int
+		taken        bool
+	}{
+		"the same":                          {sizes(4096, 8192), sizes(4096, 8192), true},
+		"moved by less than 1/2048":         {sizes(4096, 8192), sizes(4097, 8189), true},
+		"moved by more":                     {sizes(4096, 8192), sizes(4099, 8192), false},
+		"two drawn beside one asked":        {sizes(4096, 8192), sizes(4096, 8192, 8195), true},
+		"one drawn beside two asked":        {sizes(4096, 8192, 8195), sizes(4096, 8192), true},
+		"one drawn that was not asked":      {sizes(4096, 8192), sizes(4096, 6000, 8192), false},
+		"one asked that is no longer drawn": {sizes(4096, 6000, 8192), sizes(4096, 8192), false},
+		"a side no longer asked":            {sizes(4096), nil, false},
+	} {
+		pf := &prefetch{sizes: [2][]*big.Int{sizes(100), tc.asked}}
+		drawn := [2][]*big.Int{sizes(100), tc.drawn}
+		want := drawn
+		if tc.taken {
+			want = pf.sizes
+		}
+		assert.Equal(t, want, pf.near(drawn), name)
+	}
 }
 
 // A credit listing's own tokens end inside its side, where no read says, and its lender may fund less than the side.

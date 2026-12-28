@@ -25,8 +25,8 @@ const (
 // on a pool whose compliance hook a swap asks is not quoted. A pool's owner can set one at any time, so every refresh
 // asks, in its head read. What a safety hook may refuse beyond its cap is the README's (Pools with hooks).
 //
-// known is false where the refresh cannot tell, an answer missing or not its layout to the byte: the listing is not
-// quoted for that refresh.
+// known is false where the refresh cannot tell, an answer missing or not its layout to the byte: the state held then
+// stands to its end, and nothing new is quoted.
 func (f Front) poolRefuses(views [2][]byte) (refuses, known bool) {
 	v, ok := exactly(&poolABI, "poolCodeVersion", views[0])
 	if !ok {

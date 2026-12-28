@@ -392,6 +392,56 @@ func TestTrackerDropsARevokedDeskWithinOneRefresh(t *testing.T) {
 	assert.Zero(t, ladders(), "revoked: the next refresh quotes nothing")
 }
 
+// A tracker that has read no list yet, as after a restart, judges no desk: its refresh fails, so the state held stands
+// to its age limit, and the lister fails too rather than list nothing. The fetch is asked again within seconds, and the
+// first list taken rules: a desk it names is quoted, one it leaves out is not.
+func TestNoListReadYetLeavesTheStateHeld(t *testing.T) {
+	ctx := context.Background()
+	for name, named := range map[string]bool{"the first list names the desk": true, "it leaves the desk out": false} {
+		t.Run(name, func(t *testing.T) {
+			n := trackedChain().node(t, 1234)
+			held := track(t, n, listed(t, n))
+			require.NotEmpty(t, extraOf(t, held).Ladders[0])
+			srv := newDeskListServer(t, uint64(valueobject.ChainIDBase), deskC)
+			srv.set(func(s *deskListServer) { s.status = http.StatusServiceUnavailable })
+			now := time.Now()
+			under := func(d *approvedDesks) {
+				d.client, d.now, d.spawn = srv.Client(), func() time.Time { return now }, func(f func()) { f() }
+			}
+			cfg := testConfig()
+			cfg.ApprovedDesks, cfg.ApprovedDesksURL = nil, srv.URL
+			tr, err := NewPoolTracker(cfg, n.client())
+			require.NoError(t, err)
+			under(tr.desks)
+			u, err := NewPoolsListUpdater(cfg, n.client())
+			require.NoError(t, err)
+			under(u.desks)
+
+			got, err := tr.GetNewPoolState(ctx, held, pool.GetNewPoolStateParams{})
+			require.ErrorIs(t, err, ErrNoDeskList)
+			assert.Equal(t, held, got, "the state held")
+			_, meta, err := u.GetNewPools(ctx, []byte(`{"a":["b"]}`))
+			require.ErrorIs(t, err, ErrNoDeskList)
+			assert.JSONEq(t, `{"a":["b"]}`, string(meta))
+
+			srv.set(func(s *deskListServer) {
+				if s.status = 0; named {
+					s.desks = []common.Address{storageCellOf(testDesk)}
+				}
+			})
+			now = now.Add(deskListRetry)
+			got, err = tr.GetNewPoolState(ctx, held, pool.GetNewPoolStateParams{})
+			require.NoError(t, err)
+			pools, _, err := u.GetNewPools(ctx, nil)
+			require.NoError(t, err)
+			e := extraOf(t, got)
+			assert.Equal(t, named, len(e.Ladders[0]) > 0)
+			assert.Equal(t, !named, e.Idle)
+			assert.Equal(t, named, len(pools) > 0)
+		})
+	}
+}
+
 // A desk only the url names is listed at the first poll, and at each poll however far apart they are: the lister waits
 // for a list that rules. The wait lifts no gate: where the url fails, the config's own set rules.
 func TestListerListsADeskOnlyTheURLNames(t *testing.T) {

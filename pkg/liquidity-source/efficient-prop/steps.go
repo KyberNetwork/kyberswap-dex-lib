@@ -68,9 +68,12 @@ const (
 	stepOpMax         uint8 = stepOpBorrowOwing
 )
 
-// Lender kind shared by venueInfo and swapSteps. The other named kinds
+// Lender kinds shared by venueInfo and swapSteps. The other named kinds
 // used by the tracker are declared in credit.go.
-const lenderMorphoBlue uint8 = 0
+const (
+	lenderMorphoBlue uint8 = 0
+	lenderAaveV3     uint8 = 1
+)
 
 // stepMaxCount is the maximum number of lender steps a swap may execute.
 const stepMaxCount uint8 = 2
@@ -294,17 +297,12 @@ func makeStep2LimitKey(a, b uint8) step2LimitKey {
 
 // stepGasTable selects a charge per fill and a gas limit per direction.
 type stepGasTable struct {
-	// path2Gas optionally overrides gas for path == 2 (own coins after reading lender) by reachable lender kind.
-	// When unset, falls back to gasOwnRoute (already measured <= least in gas_test.go).
-	path2Gas map[uint8]int64
 	// step1Gas optionally overrides 1-step gas by (op, kind).
-	// When unset, falls back to gasVenus for Venus and gasRoute for every other valid non-Moolah kind.
+	// When unset, falls back to gasVenus for Venus and gasRoute for every other kind.
 	step1Gas map[step1Key]int64
 	// step2Gas maps (op1, kind1, op2, kind2) to its measured receipt-gas lower bound.
-	// Unmeasured valid pairs fall back to gasUnmeasuredFallback.
+	// Unmeasured valid pairs fall back to the larger of their two steps' own charges.
 	step2Gas map[step2Key]int64
-	// limit1Step optionally overrides the 1-step worst-case gas limit by lender kind.
-	limit1Step map[uint8]int64
 	// limit2Step maps an unordered reachable venue kind pair to its measured 2-step worst-case gas limit.
 	// Unmeasured pairs fall back to limitUnmeasuredFallback.
 	limit2Step map[step2LimitKey]int64
@@ -318,22 +316,30 @@ const (
 	gasMorpho1StepBorrowFirst  int64 = 555_000
 	gasMorpho1StepBorrowOwing  int64 = 565_000
 
+	gasAave1StepRepay  int64 = 650_000
+	gasAave1StepBorrow int64 = 690_000
+
 	gasVenus1StepRepayPartial int64 = 1_265_000
 	gasVenus1StepRepayFull    int64 = 1_300_000
 	gasVenus1StepFreePledge   int64 = 1_265_000
 	gasVenus1StepBorrowFirst  int64 = 1_700_000
 	gasVenus1StepBorrowOwing  int64 = 1_500_000
+
+	gasLista1StepRepayPartial int64 = 705_000
+	gasLista1StepRepayFull    int64 = 670_000
+	gasLista1StepFreePledge   int64 = 650_000
+	gasLista1StepBorrowFirst  int64 = 780_000
+	gasLista1StepBorrowOwing  int64 = 725_000
 )
 
-// Two-step charges and limits. A pair without a row uses the largest charge.
+// Two-step charges and limits. A pair without a row uses the larger charge of its two steps, and the largest limit.
 const (
 	gasVenus2Step           int64 = 2_430_000
-	gasLimitVenus2Step      int64 = 4_000_000
+	gasLimitVenus2Step      int64 = 4_500_000 // over the about 3,942,000 its dearest crossing needs (gas_test.go)
 	gasMorpho2StepCross     int64 = 780_000
 	gasMorpho2StepBorrow    int64 = 910_000
 	gasMorpho2StepRepay     int64 = 670_000
 	gasLimitMorpho2Step     int64 = gasLimitRoute
-	gasUnmeasuredFallback   int64 = gasVenus2Step      // unmeasured 2-step: falls back to dearest measured row
 	limitUnmeasuredFallback int64 = gasLimitVenus2Step // unmeasured 2-step: falls back to dearest measured row
 )
 
@@ -346,12 +352,25 @@ var defaultStepGasTable = stepGasTable{
 		{op: stepOpBorrowFirst, kind: lenderMorphoBlue}:        gasMorpho1StepBorrowFirst,
 		{op: stepOpBorrowOwing, kind: lenderMorphoBlue}:        gasMorpho1StepBorrowOwing,
 
+		// Aave V3 (kind 1), its loans and paybacks. Freeing a pledge alone isn't measured.
+		{op: stepOpRepayPartial, kind: lenderAaveV3}:     gasAave1StepRepay,
+		{op: stepOpRepayFullAndFree, kind: lenderAaveV3}: gasAave1StepRepay,
+		{op: stepOpBorrowFirst, kind: lenderAaveV3}:      gasAave1StepBorrow,
+		{op: stepOpBorrowOwing, kind: lenderAaveV3}:      gasAave1StepBorrow,
+
 		// Venus (kind 2), one-step ops 1..5.
 		{op: stepOpRepayPartial, kind: lenderVenus}:       gasVenus1StepRepayPartial,
 		{op: stepOpRepayFullAndFree, kind: lenderVenus}:   gasVenus1StepRepayFull,
 		{op: stepOpFreeZeroDebtPledge, kind: lenderVenus}: gasVenus1StepFreePledge,
 		{op: stepOpBorrowFirst, kind: lenderVenus}:        gasVenus1StepBorrowFirst,
 		{op: stepOpBorrowOwing, kind: lenderVenus}:        gasVenus1StepBorrowOwing,
+
+		// Lista's Moolah (kind 3), one-step ops 1..5.
+		{op: stepOpRepayPartial, kind: lenderMoolah}:       gasLista1StepRepayPartial,
+		{op: stepOpRepayFullAndFree, kind: lenderMoolah}:   gasLista1StepRepayFull,
+		{op: stepOpFreeZeroDebtPledge, kind: lenderMoolah}: gasLista1StepFreePledge,
+		{op: stepOpBorrowFirst, kind: lenderMoolah}:        gasLista1StepBorrowFirst,
+		{op: stepOpBorrowOwing, kind: lenderMoolah}:        gasLista1StepBorrowOwing,
 	},
 	step2Gas: map[step2Key]int64{
 		// BNB Chain Venus crossing (measured).
@@ -377,6 +396,18 @@ var defaultStepGasTable = stepGasTable{
 	},
 }
 
+// gasForStep prices a swap whose one lender operation is s.
+func (g *stepGasTable) gasForStep(s stepDesc) int64 {
+	if v := g.step1Gas[step1Key{op: s.op, kind: s.kind}]; v > 0 {
+		return v
+	}
+	if s.kind == lenderVenus {
+		return gasVenus
+	}
+	// Other one-step lenders keep the flat charge.
+	return gasRoute
+}
+
 // gasForPlan prices a size the front routes through pool.swap. The tracker
 // prices direct custody before consulting the pool's step plan.
 func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8) int64 {
@@ -384,24 +415,7 @@ func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8) int64 {
 		return 0
 	}
 	switch p.poolPath {
-	case stepPathCustody, stepPathOwnSwap:
-		return gasOwnRoute
-	case stepPathOwnSwapRead:
-		if len(g.path2Gas) > 0 && len(kinds) > 0 {
-			var best int64
-			for _, k := range kinds {
-				v := g.path2Gas[k]
-				if v <= 0 {
-					v = gasOwnRoute
-				}
-				if best == 0 || v < best {
-					best = v
-				}
-			}
-			if best > 0 {
-				return best
-			}
-		}
+	case stepPathCustody, stepPathOwnSwap, stepPathOwnSwapRead:
 		return gasOwnRoute
 	case stepPathLender:
 		// Use only lenders included in the limit for this pair.
@@ -410,48 +424,33 @@ func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8) int64 {
 		}
 		switch p.stepCount {
 		case 1:
-			if p.step1.kind == lenderMoolah {
-				return 0
-			}
-			if v := g.step1Gas[step1Key{op: p.step1.op, kind: p.step1.kind}]; v > 0 {
-				return v
-			}
-			if p.step1.kind == lenderVenus {
-				return gasVenus
-			}
-			// Other one-step lenders keep the flat charge.
-			return gasRoute
+			return g.gasForStep(p.step1)
 		case 2:
-			if p.step1.kind == lenderMoolah || p.step2.kind == lenderMoolah {
-				return 0
-			}
 			if v := g.step2Gas[step2Key{
 				op1: p.step1.op, kind1: p.step1.kind,
 				op2: p.step2.op, kind2: p.step2.kind,
 			}]; v > 0 {
 				return v
 			}
-			// unmeasured: falls back to dearest measured row (not measured yet)
-			return gasUnmeasuredFallback
+			// not measured: a swap that does both steps costs no less than the dearer alone
+			return max(g.gasForStep(p.step1), g.gasForStep(p.step2))
 		}
 	}
 	return 0
 }
 
 // gasLimitForPool returns the pool-worst-case GasLimit for a direction given maxPoolSteps and the
-// live non-Moolah lender kinds reachable for the pair. When maxPoolSteps == 2, takes the maximum
+// live lender kinds reachable for the pair. When maxPoolSteps == 2, takes the maximum
 // limit across every reachable unordered kind pair, falling back to limitUnmeasuredFallback
-// (4,000,000) for any unmeasured pair. When maxPoolSteps <= 1, keeps gasLimitRoute (3,500,000)
-// unless limit1Step overrides a lender kind.
+// (4,500,000) for any unmeasured pair. When maxPoolSteps <= 1, keeps gasLimitRoute (3,500,000).
 func (g *stepGasTable) gasLimitForPool(maxPoolSteps uint8, kinds []uint8) int64 {
-	limit1 := g.limit1ForKinds(kinds)
 	if maxPoolSteps <= 1 {
-		return limit1
+		return gasLimitRoute
 	}
 	// A custody fill can move to a route before settlement. Unknown
 	// reachability keeps the upper limit. A verified empty list adds no pair.
 	if kinds == nil {
-		return max(limitUnmeasuredFallback, limit1)
+		return max(limitUnmeasuredFallback, gasLimitRoute)
 	}
 	var worst2 int64
 	for i, k1 := range kinds {
@@ -464,22 +463,7 @@ func (g *stepGasTable) gasLimitForPool(maxPoolSteps uint8, kinds []uint8) int64 
 			worst2 = max(worst2, l)
 		}
 	}
-	return max(worst2, limit1)
-}
-
-func (g *stepGasTable) limit1ForKinds(kinds []uint8) int64 {
-	if len(kinds) == 0 {
-		return gasLimitRoute
-	}
-	var worst int64
-	for _, k := range kinds {
-		l := g.limit1Step[k]
-		if l <= 0 {
-			l = gasLimitRoute
-		}
-		worst = max(worst, l)
-	}
-	return worst
+	return max(worst2, gasLimitRoute)
 }
 
 // stepRead names a pool whose per-size swapSteps plans are asked beside quotes and plans.
@@ -488,6 +472,7 @@ type stepRead struct {
 	caps       stepCaps
 	venues     [2][maxLenders]stepVenue
 	incomplete [2]bool
+	twoLend    [2]bool // two lenders of one pair lend
 	route      [2]int64
 	kinds      [2][]uint8
 }
@@ -538,63 +523,29 @@ func (sr *stepRead) readStepPlans(rets [][]byte, points [2][]*big.Int) (plans [2
 	return plans, ok
 }
 
-// stepEdgeSizes returns the two flanking probe sizes bracketing step1BoundIn:
-// step1BoundIn - step1BoundIn/256 and step1BoundIn + step1BoundIn/256.
-// Exact step1BoundIn is omitted because interest accrual or slight price movement between window
-// blocks shifts the exact boundary.
-func stepEdgeSizes(step1BoundIn *big.Int) []*big.Int {
-	if step1BoundIn == nil || step1BoundIn.Sign() <= 0 || step1BoundIn.Cmp(maxPointInput) >= 0 {
-		return nil
-	}
-	delta := new(big.Int).Rsh(step1BoundIn, 8)
-	if delta.Sign() == 0 {
-		delta = big.NewInt(1)
-	}
-	var sizes []*big.Int
-	if lo := new(big.Int).Sub(step1BoundIn, delta); lo.Sign() > 0 {
-		sizes = append(sizes, lo)
-	}
-	if hi := new(big.Int).Add(step1BoundIn, delta); hi.Cmp(maxPointInput) < 0 {
-		sizes = append(sizes, hi)
+// gapSizes are the sizes that narrow the gaps of a ladder (run), the pairs of neighbouring sizes it quotes nothing
+// between, whatever left them: the end of the pool's own tokens (from, Credit.From) and those of stepGaps
+// (Credit.StepGaps). A gap is asked about at its two ends and at two sizes a third apart between them, so the next is a
+// third as wide, or at most three times what the door refuses in it. At 1/128 of its middle it is narrow, and asked about
+// 1/256 to either side of that, which holds both ends. A refresh asks for maxGapSizes at most, whole gaps from the
+// smallest on.
+func gapSizes(run []Point, from int, stepGaps []int) (sizes []*big.Int) {
+	for _, k := range append([]int{from}, stepGaps...) {
+		if k < 1 || k >= len(run) || run[k-1][0] == nil || run[k][0] == nil {
+			continue
+		}
+		lo, hi := run[k-1][0].ToBig(), run[k][0].ToBig()
+		width := new(big.Int).Sub(hi, lo)
+		mid := new(big.Int).Add(lo, new(big.Int).Rsh(width, 1))
+		off := new(big.Int).Rsh(mid, 8)
+		about := []*big.Int{new(big.Int).Sub(mid, off), new(big.Int).Add(mid, off)}
+		if width.Cmp(off.Lsh(off, 1)) > 0 {
+			third := new(big.Int).Quo(width.Add(width, big.NewInt(2)), big.NewInt(3))
+			about = []*big.Int{lo, new(big.Int).Add(lo, third), new(big.Int).Sub(hi, third), hi}
+		}
+		if len(sizes)+len(about) <= maxGapSizes {
+			sizes = append(sizes, about...)
+		}
 	}
 	return sizes
-}
-
-// stepBoundFromPlans extracts step1BoundIn from the smallest fillable two-step route that
-// reports a non-zero boundary (closest to the Step-1/Step-2 edge, so its price is tightest when price
-// moves with size). Returns nil if no answer reports a Step-1/Step-2 boundary.
-func stepBoundFromPlans(routed []bool, plans []swapStepPlan, ok []bool) *big.Int {
-	for i := range plans {
-		if i < len(routed) && routed[i] && i < len(ok) && ok[i] &&
-			plans[i].status == stepStatusFillable && plans[i].stepCount == 2 &&
-			plans[i].step1BoundIn != nil &&
-			plans[i].step1BoundIn.Sign() > 0 {
-			return new(big.Int).Set(plans[i].step1BoundIn)
-		}
-	}
-	return nil
-}
-
-// lastStepBound infers the last Step-1/Step-2 boundary input from a prior state's step transition
-// inside the routed part of direction dir (midpoint of the two flanking rungs), or nil if none.
-func lastStepBound(c *Credit, dir int) *big.Int {
-	if c == nil || c.StepGas == nil {
-		return nil
-	}
-	l, sg := c.Ladders[dir], c.StepGas[dir]
-	if len(sg) != len(l) || len(l) == 0 {
-		return nil
-	}
-	var gaps []int
-	if c.StepGaps != nil {
-		gaps = c.StepGaps[dir]
-	}
-	for k := len(l) - 1; k > c.From[dir] && k > 0; k-- {
-		if (sg[k] != sg[k-1] || slices.Contains(gaps, k)) &&
-			l[k-1][0] != nil && !l[k-1][0].IsZero() && l[k][0] != nil && !l[k][0].IsZero() {
-			mid := new(big.Int).Add(l[k-1][0].ToBig(), l[k][0].ToBig())
-			return mid.Rsh(mid, 1)
-		}
-	}
-	return nil
 }

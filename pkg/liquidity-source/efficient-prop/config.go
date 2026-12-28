@@ -5,8 +5,10 @@ import (
 	neturl "net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
@@ -16,7 +18,8 @@ import (
 
 // Config names the PropAMM fronts listed on one chain. Each front holds any number of listings, and each listing is
 // reached through its own door, which the front's door factory creates at the CREATE2 address of the listing id.
-// Nothing here is a default: every address comes from the consumer's per-dex properties.
+// On the five chains the protocol runs on, ChainID is all it needs: setDefaults fills what is left unset, and what is
+// set stands.
 type Config struct {
 	DexID   string              `json:"dexID"`
 	ChainID valueobject.ChainID `json:"chainID"`
@@ -27,27 +30,29 @@ type Config struct {
 		APIKey string `json:"apiKey,omitempty"`
 	} `json:"club48"`
 
-	// Fronts are the fronts listed, each with its listing-door factory.
+	// Fronts are the fronts listed, each with its listing-door factory. None: the protocol's (defaultFront).
 	Fronts []Front `json:"fronts"`
 
 	// ApprovedDesks are the desk contracts whose listings are listed and quoted, the maker gate. A listing's maker is
 	// its desk, and anyone may open a desk and a listing on a front, so a listing is quoted only where its desk's
-	// contract (the front's deskCellOf of its doorView's desk) is named here. EMPTY BY DEFAULT, AND EMPTY MEANS NOTHING
-	// IS LISTED OR QUOTED (unless ApprovedDesksURL's list names a desk).
+	// contract (the front's deskCellOf of its doorView's desk) is approved: by ApprovedDesksURL's list while it rules,
+	// else by this set, empty by default. Where neither names a desk, nothing is listed or quoted.
 	ApprovedDesks []string `json:"approvedDesks,omitempty"`
-	// ApprovedDesksURL, where set, is an https url answering the approved desks of this chain as
-	// {"chainId":1,"updatedAt":<unix s>,"desks":["0x…"]}. Its list is fetched every 15 s at most and rules while its
-	// last fetch taken is at most ApprovedDesksMaxAge old, so a desk it drops is quoted no more within one fetch. Once
-	// it is older, ApprovedDesks rules, less the desks that list had left out: a failing url never brings a desk in.
+	// ApprovedDesksURL is an https url answering the approved desks of this chain as
+	// {"chainId":1,"updatedAt":<unix s>,"desks":["0x…"]}. Unset, it is the protocol's own for the chain
+	// (<defaultAPI>/<chain id>/approved-desks); "none" reads no list. Its list is fetched every 15 s at most and rules
+	// while its last fetch taken is at most ApprovedDesksMaxAge old, so a desk it drops is quoted no more within one
+	// fetch. Once it is older, ApprovedDesks rules, less the desks that list had left out: a failing url never brings a
+	// desk in.
 	ApprovedDesksURL string `json:"approvedDesksURL,omitempty"`
-	// ApprovedDesksMaxAge is how long a fetched list rules, seconds, 30 to 86,400; zero: 600.
+	// ApprovedDesksMaxAge is how long a fetched list rules, seconds, 30 to 86,400; zero: 86,400.
 	ApprovedDesksMaxAge uint64 `json:"approvedDesksMaxAge,omitempty"`
 
 	// MinTipCapWei is the least nonzero taker tip cap, wei per gas above the base fee, of a listing listed and quoted:
 	// a fill sent at a higher tip than its listing's cap reverts, and nothing here sees the taker's tip. A listing whose
 	// cap is 0 passes (on a storage build it fills nothing, and quotes no size; on any other it has no cap). Zero: the
-	// chain's default (defaultMinTipCapWei: 2 gwei on Ethereum, 0.1 gwei on BNB Chain, none on any other chain); 1
-	// lists every listing.
+	// chain's default (defaultMinTipCapWei: 2 gwei on Ethereum, 0.1 gwei on the protocol's other chains); 1 lists every
+	// listing.
 	MinTipCapWei uint64 `json:"minTipCapWei,omitempty"`
 
 	// InclusionAllowance is the time a routed fill takes to land, seconds: route finding quotes a listing only where a
@@ -68,8 +73,9 @@ type Config struct {
 // desk contract from those. The front itself creates each desk contract from its own frozen code, and no upgrade
 // changes it.
 type Front struct {
-	Address     string `json:"address"`
-	DoorFactory string `json:"doorFactory"`
+	// Address and DoorFactory, unset, are the protocol's (defaultFront, defaultDoorFactory).
+	Address     string `json:"address,omitempty"`
+	DoorFactory string `json:"doorFactory,omitempty"`
 	// ApprovedSources, where any is named, are the only price sources a listing of this front may read and still be
 	// quoted (README, Price sources). None by default: an approved desk's listing is quoted on any source it reads.
 	ApprovedSources []string `json:"approvedSources,omitempty"`
@@ -85,14 +91,17 @@ type Front struct {
 	// 2) reads in a block its anchor does not place in that block's own second (the front's own constant, on Base the
 	// OP Stack predeploy 0x4200000000000000000000000000000000000030). The refresh reads it beside the front's clock and
 	// sets its stored sub-second by a state override to place a sample. Required where the front's clock is the
-	// block-count mode: such a front's refresh fails while it is unset. A front on another clock does not read it.
+	// block-count mode: such a front's refresh fails while it is unset. A front on another clock does not read it. On
+	// Base it is the predeploy's where unset.
 	BaseTime string `json:"baseTime,omitempty"`
 	// Titan is the /state read of a front on a builder chain (Ethereum, BNB Chain), where a maker's update lands only in
 	// a block a builder built with it ahead of a fill, so the chain's head never holds a quotable word: the urls answering
-	// titan_getPammStateOverrides (the api's /v1/<chain>/state and the builders' data hosts), in the order a listing's
-	// answer is chosen by (of the head's next block's, the first holding its entries), and the read's timeout. Every
-	// refresh samples the door under the overrides and the target block of that answer. Required on a builder chain,
-	// refused on any other.
+	// titan_getPammStateOverrides (the api's /v1/<chain>/state and the builders' data hosts), and the read's timeout. Of
+	// the answers for the head's next block that hold a listing's entries, it is read from the one whose word would stand
+	// on chain: the largest version, then the latest maker time, then the first in this order. Every refresh samples the
+	// door under the overrides and the target block of that answer. Where no url is named it is the
+	// protocol's own (<defaultAPI>/<chain id>/state); a builder's own url is nearer to its blocks, so name those you
+	// have. Refused on a chain that is no builder chain.
 	Titan *titan.Config `json:"titan,omitempty"`
 	// StateMethod is the JSON-RPC method Titan's urls are asked: "" or titan_getPammStateOverrides (the default), or
 	// titan_getPammVenues, the method Titan's takers docs list. The answer's shape is read whichever method asked
@@ -152,12 +161,59 @@ func setAddress(s *string) bool {
 	return true
 }
 
-// validate checks that the chain and every address are set and well formed and the dex id is the source's own, and
-// holds the addresses in one form (setAddress).
+// apiURL is the url of answer for the config's chain at the protocol's API.
+func (c *Config) apiURL(answer string) string {
+	return fmt.Sprintf("%s/%d/%s", defaultAPI, c.ChainID, answer)
+}
+
+// setDefaults fills what the config leaves unset, on a chain the protocol runs on. The titan block may be shared with
+// another source's config, so it is replaced and never written.
+func (c *Config) setDefaults() {
+	if !protocolChains[c.ChainID] {
+		return
+	}
+	if c.ApprovedDesksURL == "" {
+		c.ApprovedDesksURL = c.apiURL("approved-desks")
+	}
+	if len(c.Fronts) == 0 {
+		c.Fronts = []Front{{}}
+	}
+	for i := range c.Fronts {
+		f := &c.Fronts[i]
+		if f.Address == "" {
+			f.Address = defaultFront
+		}
+		if f.DoorFactory == "" && strings.EqualFold(f.Address, defaultFront) {
+			f.DoorFactory = defaultDoorFactory
+		}
+		if f.BaseTime == "" && c.ChainID == valueobject.ChainIDBase {
+			f.BaseTime = defaultBaseTime
+		}
+		if c.builder() && f.StateMethod != methodStream && (f.Titan == nil || len(f.Titan.URLs) == 0) {
+			state := titan.Config{URLs: []string{c.apiURL("state")}}
+			if f.Titan != nil {
+				state.Timeout = f.Titan.Timeout
+			}
+			f.Titan = &state
+		}
+	}
+}
+
+// deskListURL is the url the approved desks' list is fetched from, empty where the config reads none.
+func (c *Config) deskListURL() string {
+	if c.ApprovedDesksURL == noDeskList {
+		return ""
+	}
+	return c.ApprovedDesksURL
+}
+
+// validate sets the config's defaults (setDefaults), checks that the chain and every address are set and well formed
+// and the dex id is the source's own, and holds the addresses in one form (setAddress).
 func (c *Config) validate() error {
 	if c.ChainID == 0 {
 		return fmt.Errorf("%w: chainID is not set", ErrInvalidConfig)
 	}
+	c.setDefaults()
 	if c.dexID() != DexType {
 		return fmt.Errorf("%w: dexID=%q, want %q or empty: route finding keys its one-swap, fallback and PropAMM "+
 			"sets by it", ErrInvalidConfig, c.DexID, DexType)
@@ -192,8 +248,8 @@ func (c *Config) validate() error {
 		uint64(maxDeskListMaxAge/time.Second); a != 0 && (a < least || a > most) {
 		return fmt.Errorf("%w: approvedDesksMaxAge=%d, want 0 or %d to %d seconds", ErrInvalidConfig, a, least, most)
 	}
-	if c.ApprovedDesksURL != "" {
-		if u, err := neturl.Parse(c.ApprovedDesksURL); err != nil || u.Scheme != "https" || u.Host == "" {
+	if list := c.deskListURL(); list != "" {
+		if u, err := neturl.Parse(list); err != nil || u.Scheme != "https" || u.Host == "" {
 			return fmt.Errorf("%w: approvedDesksURL is not an https url", ErrInvalidConfig)
 		}
 	}
@@ -300,6 +356,26 @@ func (c *Config) minTipCapWei() uint64 {
 // tipCapOK reports whether a listing's taker tip cap (wei) is 0 or at the floor or above it.
 func (c *Config) tipCapOK(capWei uint64) bool {
 	return capWei == 0 || capWei >= c.minTipCapWei()
+}
+
+// capsLogged are the listings whose cap was logged as under the floor, each once a process.
+var capsLogged sync.Map
+
+// listingCapOK is tipCapOK for front's listing, logged once where it is not: nothing else says why it is missing.
+func (c *Config) listingCapOK(front string, listing uint32, capWei uint64) bool {
+	if c.tipCapOK(capWei) {
+		return true
+	}
+	if _, logged := capsLogged.LoadOrStore(doorKey(c.ChainID, front, listing), true); !logged {
+		logger.WithFields(logger.Fields{"dexId": c.dexID()}).Warnf("efficient-prop: listing %d of front %s is not quoted: "+
+			"its tip cap, %d wei, is under minTipCapWei, %d", listing, front, capWei, c.minTipCapWei())
+	}
+	return false
+}
+
+// doorKey names a listing across chains and fronts.
+func doorKey(chain valueobject.ChainID, front string, listing uint32) string {
+	return fmt.Sprintf("%d:%s:%d", chain, strings.ToLower(front), listing)
 }
 
 func (c *Config) inclusionAllowance() uint64 {

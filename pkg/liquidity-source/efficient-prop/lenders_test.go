@@ -46,9 +46,9 @@ func lent(t *testing.T, p entity.Pool, route int64) {
 // one of any kind asks for no setting: its routed sizes stand where a route can draw on one (live, not fenced, not in
 // bad debt) that takes one of the listing's two tokens and lends the other. They are charged by the lender's kind, one
 // of no figure of its own by the default, and by the least where the front picks between several. A Moolah lender (kind
-// 3) gives no loan under a least size, so where a route may draw on one, or where the pool's answers are not whole, the
-// listing is quoted inside the custody alone. A tokenized stock's pair (its pair word's bit 15) is quoted as any other.
-// Credit mode 3 is not, for a reason no new block lifts.
+// 3) gives no loan under a least size, and these pools answer no swapSteps to refuse one: where a route may draw on
+// one, or where the pool's answers are not whole, the listing is quoted inside the custody alone. A tokenized stock's
+// pair (its pair word's bit 15) is quoted as any other. Credit mode 3 is not, for a reason no new block lifts.
 func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 	morpho, venus, moolah := fakeLender{0, 1, 0}, fakeLender{0, 1, 2}, fakeLender{0, 1, lenderMoolah}
 	as := func(*fakeChain) {}

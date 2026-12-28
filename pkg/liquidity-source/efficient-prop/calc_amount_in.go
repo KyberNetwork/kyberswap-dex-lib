@@ -346,7 +346,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return buildResult(&xMin, rMin, &yMin), nil
 	}
 
-	// Regime 1: custody points [0, c.from-1], split across any interior gas-class step gaps.
+	// Regime 1: custody points [0, c.from-1], split at any marked step gap.
 	type partialCandidate struct {
 		startIdx int
 		xTop     uint256.Int
@@ -457,7 +457,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		}
 	}
 
-	// Regime 2: routed points [c.from, m-1] on a credit listing, split across any interior gas-class step gaps.
+	// Regime 2: routed points [c.from, m-1] on a credit listing, split at any marked step gap.
 	var routeErr error
 	if s.credit && c.from < m {
 		var routeCandidates []partialCandidate

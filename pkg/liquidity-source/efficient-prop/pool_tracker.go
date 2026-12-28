@@ -65,6 +65,9 @@ type PoolTracker struct {
 	mcKnown bool
 	// stepGas holds the execution gas and limit lookup tables for swapSteps-capable pools.
 	stepGas stepGasTable
+	// calls is the most calls of a listing's sizes one eth_call asks now: maxCalls, fewer once the node has refused as many
+	// (send)
+	calls atomic.Int64
 }
 
 // sharedAnswers is one front's /state answers as last fetched. Its lock is held through a fetch, so the refreshes of
@@ -98,6 +101,7 @@ func newPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client, warn func(url stri
 		hashes: newCodeHashes(cfg, ethrpcClient), feeDoors: newFeeDoorCache(ethrpcClient), desks: newApprovedDesks(cfg),
 		shared: map[string]*sharedAnswers{}, stateEvery: stateShareWindow, cache: newListingCache(),
 		heads: map[string]*sharedHead{}, stepGas: defaultStepGasTable}
+	t.calls.Store(maxCalls)
 	if clk := cfg.clock(); clk.shareWindow != 0 {
 		t.stateEvery = clk.shareWindow
 	}
@@ -286,12 +290,12 @@ var maxPointInput = new(big.Int).Lsh(big.NewInt(1), maxPointBits)
 // probe, so its age runs from the state it holds.
 //
 // A front on a builder chain (Ethereum, BNB Chain) is read through /state (Front.Titan): there a desk's update lands
-// only in a
-// block a builder built with it ahead of a fill, so at the head the door refuses every size. Each refresh fetches the
-// front's urls' /state answers and reads the listing from one of them (readBuilderHead): of the highest block's, the
-// first in the url order that writes the listing's own stamp slot in its desk's quote contract (its front's slot rule)
-// with a stamp the front takes in the target block, none of the listing's slots split, and, on a listing that reads a
-// print, holds the price contract it reads now. Every call the state is made of, the head read included, is pinned to
+// only in a block a builder built with it ahead of a fill, so at the head the door refuses every size. Each refresh
+// fetches the front's urls' /state answers and reads the listing from one of them (readBuilderHead): of the highest
+// block's that write the listing's own stamp slot in its desk's quote contract (its front's slot rule) with a stamp the
+// front takes in the target block, none of the listing's slots split, and, on a listing that reads a print, hold the
+// price contract it reads now, the one whose word would stand on chain: the largest version, then the latest maker time,
+// then the first in the url order. Every call the state is made of, the head read included, is pinned to
 // the head's block and runs in the answer's target block (its number and second, as block overrides) on that answer's
 // overrides of the quote contract and the listing's bound price contracts alone; the front's storage reads stay plain
 // reads at the head, since a desk's update writes only those contracts. A listing is sampled only where the answer's
@@ -396,13 +400,14 @@ func (t *PoolTracker) GetNewPoolState(
 	// listing. A tokenized stock's pair is quoted as any other: the door's quote runs its asset module's checks, as the
 	// fill does
 	quoted := v.Pool == custody && v.Token0 == tokens[0] && v.Token1 == tokens[1] &&
-		v.CreditMode < creditModeAlways && t.cfg.tipCapOK(extra.TipCapWei) && (v.Scopes>>1)&15 != tiedScopes
+		v.CreditMode < creditModeAlways && (v.Scopes>>1)&15 != tiedScopes
 	// the maker gate: only a listing whose desk's contract is approved
 	if quoted {
 		if quoted, err = t.deskApproved(ctx, f, v.Desk); err != nil {
 			return p, err
 		}
 	}
+	quoted = quoted && t.cfg.listingCapOK(staticExtra.Front, staticExtra.Listing, extra.TipCapWei)
 	// a pool that screens who swaps, or of a version this source does not read. A listing quoted up to here is of a
 	// front the config names (deskApproved)
 	poolKnown := false
@@ -429,23 +434,19 @@ func (t *PoolTracker) GetNewPoolState(
 			o0 = override{}
 		}
 	}
-	// no answer holds the listing's update for the next block yet, and nothing at the head stops it: the state held
-	// stands for as long as route finding quotes it, so the listing isn't dark from each new head to its maker's next word
-	if builder && !mapped && !extra.Idle && h.deskLive && v.Flags&flagsDark == 0 {
+	// no answer holds the listing's update for the next block yet, or the node left out one of its pool's answers, and
+	// nothing at the head stops it: the state held stands for as long as route finding quotes it, so the listing isn't dark
+	// from each new head to its maker's next word
+	if (!poolKnown || builder && !mapped) && !extra.Idle && (h.deskLive || !builder) && v.Flags&flagsDark == 0 {
 		var held Extra
 		if json.Unmarshal([]byte(p.Extra), &held) == nil && held.standsAt(uint64(t.now().UnixMilli())) {
 			p.Extra, err = t.readNow(p.Extra)
 			return p, err
 		}
 	}
-	// nothing fills under the listing's dark flags (the controls' verdict among them), and its view is read only where
-	// each side's "left" is the chain's own (ladderLefts); a side with nothing left is asked nothing
-	var lefts [2]*big.Int
-	if quoted {
-		var ok bool
-		lefts, ok = ladderLefts(v, h.rungs, clock.sightMs())
-		quoted = ok && v.Flags&flagsDark == 0
-	}
+	// nothing fills under the listing's dark flags (the controls' verdict among them), and nothing is quoted where the
+	// front did not answer its words. A side with nothing "left" is asked nothing
+	quoted = quoted && h.rungs.ok && v.Flags&flagsDark == 0
 	door := common.HexToAddress(p.Address)
 	front := common.HexToAddress(staticExtra.Front)
 	var lanes []common.Address
@@ -484,13 +485,14 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 	// the front's words are read by their layout only under an implementation it may run (Front.implements), as read
 	// with them in the head read: under any other the grid stays as it was, and the pinned read below then quotes
-	// nothing
-	layout := f != nil && h.rungs.ok && f.implements(h.rungs.implementation)
+	// nothing. Nor where the "left" they decode to is not the one the front answers (ladderLefts)
+	lefts, decoded := ladderLefts(v, h.rungs, clock.sightMs())
+	layout := decoded && f != nil && f.implements(h.rungs.implementation)
 	var points [2][]*big.Int
 	var ask *askInputs
 	if quoted {
 		ask = &askInputs{view: v, tops: tops, rungs: h.rungs, reserves: reserves, credit: plan != nil, layout: layout,
-			lefts: lefts, maxPoolSteps: caps.maxPoolSteps}
+			lefts: lefts}
 		ask.topsOK[0], ask.topsOK[1] = h.result[4], h.result[5]
 		points = h.prefetch.near(ask.sizes(t, sizingPool(p, h.ce.getGuide())))
 	}
@@ -522,19 +524,7 @@ func (t *PoolTracker) GetNewPoolState(
 	if clock.pin(s.time, s.number, s.baseTimeMs) {
 		quoted = false
 	}
-	var stepBounds [2]*big.Int
 	if quoted {
-		if steps != nil {
-			for dir := range 2 {
-				if caps.maxPoolSteps[dir] > 1 {
-					stepBounds[dir] = stepBoundFromPlans(s.routed[dir], s.stepPlans[dir], s.stepOK[dir])
-				}
-			}
-			if points, s, err = t.probeStepEdges(ctx, multicall, door, tokens, points, block, o0, plan, steps, ask, s,
-				stepBounds); err != nil {
-				return p, err
-			}
-		}
 		var w window
 		if builder {
 			w = builderWindow(v, s, o0, t.cfg.clock(), extra.AllowanceMs, h.targetMs, h.carried)
@@ -574,6 +564,7 @@ func (t *PoolTracker) GetNewPoolState(
 				n := len(points[dir])
 				ok := make([]bool, n)
 				tiers := make([]uint8, n)
+				lent := make([][2]stepDesc, n)
 				gases := make([]int64, n)
 				for i, out := range outputs[dir] {
 					if out == nil {
@@ -598,7 +589,7 @@ func (t *PoolTracker) GetNewPoolState(
 					if g <= 0 || (dirLimit > 0 && g > dirLimit) {
 						continue
 					}
-					ok[i], gases[i] = true, g
+					ok[i], gases[i], lent[i] = true, g, [2]stepDesc{sp.step1, sp.step2}
 					switch {
 					case sp.poolPath <= stepPathOwnSwapRead && g == gasOwnRoute:
 						tiers[i] = 1
@@ -617,8 +608,9 @@ func (t *PoolTracker) GetNewPoolState(
 				var sg []int64
 				var runTiers []uint8
 				var gaps []int
+				holes := slices.Contains(kinds, lenderMoolah) || steps.twoLend[dir]
 				extra.Ladders[dir], from[dir], sg, runTiers, gaps = collectStepRun(
-					points[dir], outputs[dir], ok, s.routed[dir], flippedDir, tiers, gases,
+					points[dir], outputs[dir], ok, s.routed[dir], flippedDir, tiers, lent, gases, holes,
 				)
 				if len(extra.Ladders[dir]) > 0 && (lefts[dir] == nil ||
 					extra.Ladders[dir][len(extra.Ladders[dir])-1][1].ToBig().Cmp(lefts[dir]) > 0) {
@@ -631,6 +623,7 @@ func (t *PoolTracker) GetNewPoolState(
 						extra.Ladders[dir][from[dir]][1].ToBig().Cmp(reserves[1-dir]) <= 0 {
 						from[dir]++
 					}
+					gaps = slices.DeleteFunc(gaps, func(k int) bool { return k == from[dir] }) // a gap by itself
 				}
 				if from[dir] > 0 && len(sg) >= from[dir] {
 					minOwn := sg[0]
@@ -774,7 +767,6 @@ func (t *PoolTracker) GetNewPoolState(
 			if g == nil {
 				g = h.ce.getGuide()
 			}
-			ask.stepBounds = stepBounds
 			h.ce.setAsked(&nextAsk{sizes: ask.sizes(t, sizingPool(p, g)), plan: ask.credit, steps: steps != nil, view: v}, guide)
 		case mapped:
 			h.ce.setAsked(nil, nil)
@@ -839,7 +831,7 @@ func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
 
 // deskApproved is whether desk, a listing's desk on front f, is an approved one (approvedDesks): its contract is the
 // CREATE2 child of the front under the front's CELL_CODEHASH, which the front's deskCellOf answers for it. A listing
-// bound to no desk (desk 0) fills nothing, and is never approved.
+// bound to no desk (desk 0) fills nothing, and is never approved. ErrNoDeskList while no list says.
 func (t *PoolTracker) deskApproved(ctx context.Context, f *Front, desk uint32) (bool, error) {
 	if f == nil || desk == 0 {
 		return false, nil
@@ -848,7 +840,11 @@ func (t *PoolTracker) deskApproved(ctx context.Context, f *Front, desk uint32) (
 	if err != nil {
 		return false, err
 	}
-	return t.desks.approved(ctx, deskContractOf(common.HexToAddress(f.Address), cell, desk)), nil
+	approved, known := t.desks.verdict(deskContractOf(common.HexToAddress(f.Address), cell, desk))
+	if !known {
+		return false, ErrNoDeskList
+	}
+	return approved, nil
 }
 
 // readHead is a listing's head read at the head, in one multicall: its block, the front's clock, the listing as it
@@ -972,26 +968,12 @@ type askInputs struct {
 	layout   bool
 	// lefts are each direction's "left" (ladderLefts)
 	lefts [2]*big.Int
-	// maxPoolSteps comes from the current head, including on a warm refresh.
-	maxPoolSteps [2]uint8
-	// stepBounds are optional Step-1/Step-2 boundary inputs (step1BoundIn) to bracket in endSizes.
-	stepBounds [2]*big.Int
-}
-
-// Two one-step operations can cost different amounts on the same side.
-func (a *askInputs) stepBound(last *Credit, dir int) *big.Int {
-	if a.maxPoolSteps[dir] < 2 {
-		return nil
-	}
-	if bound := a.stepBounds[dir]; bound != nil {
-		return bound
-	}
-	return lastStepBound(last, dir)
 }
 
 // sizes are each direction's sizes to ask the door at on p's state: the shared ladder grid (probeSizes) and the
 // side's top, and on a front whose words are read by their layout, the listing's minimum fill and a point on every
-// level's end, or with a credit mode the sizes about the end of what its pool fills from its own tokens (endSizes).
+// level's end, and with a credit mode the sizes about the end of what its pool fills from its own tokens (endSizes) and
+// about every gap of the last ladder (gapSizes).
 func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) {
 	var last Extra
 	if a.layout && p.Extra != "" {
@@ -1022,18 +1004,18 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 		}
 		var sizes []*big.Int
 		// a point on every level's end, read from the quote's high half (ladderEdges): between two neighbouring sizes
-		// the walk is then on one level. Not on a listing with a credit mode, where each size costs a plan beside its
-		// quote in the one pinned call: once it has a ladder it is asked about the end of what its pool fills from its
-		// own tokens, and nothing past the side's last level, which no route fills either
+		// the walk is then on one level. A listing with a credit mode, where each size costs a plan and a step read
+		// beside its quote in the one pinned call, is not asked the levels' middles. Once it has a ladder it is asked
+		// about the end of what its pool fills from its own tokens, and nothing past the side's last level, which no
+		// route fills either
 		edges := ladderEdges(a.view, dir, a.rungs)
-		if !a.credit {
-			points[dir] = withEdges(points[dir], edges)
-		} else if last.Credit != nil || a.stepBounds[dir] != nil {
-			var fromDir int
-			if last.Credit != nil {
-				fromDir = last.Credit.From[dir]
+		points[dir] = withEdges(points[dir], edges, !a.credit)
+		if c := last.Credit; a.credit && c != nil {
+			var stepGaps []int
+			if c.StepGaps != nil {
+				stepGaps = c.StepGaps[dir]
 			}
-			sizes = endSizes(l, fromDir, a.reserves[1-dir], a.stepBound(last.Credit, dir))
+			sizes = append(endSizes(l, c.From[dir], a.reserves[1-dir]), gapSizes(l, c.From[dir], stepGaps)...)
 		}
 		for _, size := range sizes {
 			if size.Sign() > 0 && size.Cmp(maxPointInput) < 0 {
@@ -1097,10 +1079,10 @@ type pinned struct {
 }
 
 // probe reads the block's time, and on a block-count clock BaseTime's milliseconds, each guarded source's lane's hold
-// (lanes, HOLD_MS), and asks the door's quote at every size of both directions, in one multicall pinned to block, and
+// (lanes, HOLD_MS), and asks the door's quote at every size of both directions, in one read pinned to block (askAll), and
 // where quoted reads the front proxy's implementation at that block beside it, where session the listing's session
 // word, and where bound to a guarded source its live source word (record word 2), in one batch. Where plan is set (a
-// listing with a credit mode), the front's plan of every size is asked beside its quote in the same multicall, and each
+// listing with a credit mode), the front's plan of every size is asked beside its quote in the same read, and each
 // size classed by it (classify).
 func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.Address, listing uint32,
 	tokens [2]common.Address, points [2][]*big.Int, block *big.Int, quoted, session bool,
@@ -1121,11 +1103,11 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		calls = append(calls, call{abi: &laneABI, target: lane, method: "HOLD_MS"})
 	}
 	head := len(calls)
-	calls = append(calls, quoteCalls(door, tokens, points)...)
-	planned := len(calls)
-	calls = append(calls, plan.calls(door, tokens, points)...)
-	stepped := len(calls)
-	calls = append(calls, steps.calls(tokens, points)...)
+	asks := quoteCalls(door, tokens, points)
+	planned := head + len(asks)
+	asks = append(asks, plan.calls(door, tokens, points)...)
+	stepped := head + len(asks)
+	asks = append(asks, steps.calls(tokens, points)...)
 	// the multicall's answers where the head read asked them all ahead (pf): in a block override's block, on the block
 	// reads the head read made, with no BaseTime and no lane read
 	var rets [][]byte
@@ -1133,15 +1115,13 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		len(pf.block) == head {
 		rets = append(slices.Clone(pf.block), asked...)
 	}
-	var raw hexutil.Bytes
+	var read *multiRead
 	var ses, impl hexutil.Bytes
 	var batch []rpc.BatchElem
 	if rets == nil {
-		elem, err := multicallElem(multicall, calls, block, o, &raw)
-		if err != nil {
+		if read, batch, err = t.askAll(batch, multicall, calls, 0, holds, asks, block, o); err != nil {
 			return s, err
 		}
-		batch = append(batch, elem)
 	}
 	// the words the head fixes, read once a head where the refresh keeps them (ce)
 	fixed := ce.getFixed(quoted, session)
@@ -1162,8 +1142,7 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		}
 	}
 	if len(batch) > 0 {
-		if err := eth.BatchCallWithRetry(ctx, t.ethrpcClient.GetETHClient().Client(), batch,
-			eth.DefaultBatchRetry); err != nil {
+		if err := t.send(ctx, batch); err != nil {
 			return s, err
 		}
 	}
@@ -1183,8 +1162,8 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	if fixed == nil && ce != nil {
 		ce.setFixed(&probeFixed{quoted: quoted, session: session, impl: impl, ses: ses})
 	}
-	if rets == nil {
-		if rets, err = unpackTry(raw, len(calls)); err != nil {
+	if read != nil {
+		if rets, err = read.answers(batch); err != nil {
 			return s, err
 		}
 	}
@@ -1222,90 +1201,6 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		s.stepPlans, s.stepOK = steps.readStepPlans(rets[stepped:], points)
 	}
 	return s, nil
-}
-
-// probeStepEdges samples any missing flanking step1BoundIn sizes (step1BoundIn - step1BoundIn/256
-// and step1BoundIn + step1BoundIn/256) discovered by the pinned read and merges them in sorted
-// order into points and s before sampleWindow runs, so poll 1 and boundary shifts bracket the Step-1/Step-2
-// edge immediately without placing exact step1BoundIn on the sampled ladder.
-func (t *PoolTracker) probeStepEdges(ctx context.Context, multicall, door common.Address, tokens [2]common.Address,
-	points [2][]*big.Int, block *big.Int, o override, plan *planRead, steps *stepRead, ask *askInputs,
-	s pinned, bounds [2]*big.Int) ([2][]*big.Int, pinned, error) {
-	if steps == nil {
-		return points, s, nil
-	}
-	var missing [2][]*big.Int
-	for dir := range 2 {
-		cands := stepEdgeSizes(bounds[dir])
-		if len(cands) == 0 {
-			continue
-		}
-		var depth, depthTop *big.Int
-		if ask != nil && ask.topsOK[dir] {
-			if top := ask.tops[dir].FillableAmountIn; top != nil && top.Sign() > 0 && top.Cmp(maxPointInput) < 0 {
-				depth = top
-				depthTop = new(big.Int).Sub(depth, new(big.Int).Rsh(depth, 10))
-			}
-		}
-		for _, sz := range cands {
-			if depth != nil && sz.Cmp(depthTop) > 0 && sz.Cmp(depth) <= 0 {
-				continue
-			}
-			if _, found := slices.BinarySearchFunc(points[dir], sz, (*big.Int).Cmp); found {
-				continue
-			}
-			missing[dir] = withSize(missing[dir], sz)
-		}
-	}
-	if len(missing[0]) == 0 && len(missing[1]) == 0 {
-		return points, s, nil
-	}
-	var calls []call
-	if o.time != 0 {
-		calls = append(calls, blockCalls(multicall, o)...)
-	}
-	head := len(calls)
-	calls = append(calls, quoteCalls(door, tokens, missing)...)
-	planned := len(calls)
-	calls = append(calls, plan.calls(door, tokens, missing)...)
-	stepped := len(calls)
-	calls = append(calls, steps.calls(tokens, missing)...)
-	var raw hexutil.Bytes
-	elem, err := multicallElem(multicall, calls, block, o, &raw)
-	if err != nil {
-		return points, s, err
-	}
-	batch := []rpc.BatchElem{elem}
-	if err := eth.BatchCallWithRetry(ctx, t.ethrpcClient.GetETHClient().Client(), batch, eth.DefaultBatchRetry); err != nil {
-		return points, s, err
-	}
-	if batch[0].Error != nil {
-		return points, s, batch[0].Error
-	}
-	rets, err := unpackTry(raw, len(calls))
-	if err != nil {
-		return points, s, err
-	}
-	if o.time != 0 && !readsBlock(rets[:head], o, o.number) {
-		return points, s, ErrMisplaced
-	}
-	mOuts := readQuotes(rets[head:planned], missing)
-	mOuts, mRouted := classify(mOuts, readPlans(rets[planned:stepped], missing))
-	mPlans, mOK := steps.readStepPlans(rets[stepped:], missing)
-	for dir := range 2 {
-		for k, sz := range missing[dir] {
-			idx, found := slices.BinarySearchFunc(points[dir], sz, (*big.Int).Cmp)
-			if found {
-				continue
-			}
-			points[dir] = slices.Insert(points[dir], idx, sz)
-			s.outputs[dir] = slices.Insert(s.outputs[dir], idx, mOuts[dir][k])
-			s.routed[dir] = slices.Insert(s.routed[dir], idx, mRouted[dir][k])
-			s.stepPlans[dir] = slices.Insert(s.stepPlans[dir], idx, mPlans[dir][k])
-			s.stepOK[dir] = slices.Insert(s.stepOK[dir], idx, mOK[dir][k])
-		}
-	}
-	return points, s, nil
 }
 
 // window is the blocks besides the pinned one, each a block override, in which each direction's ladder must hold, the
@@ -1654,12 +1549,11 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 	if len(blocks) == 0 {
 		return outputs, stepFlipped, caps, nil
 	}
-	raws := make([]hexutil.Bytes, len(blocks))
 	masks := make([][2]bool, len(blocks))
-	// a sample's answers where the head read asked them all ahead (pf), else asked here: batch[j] is blocks[asked[j]]
+	// a sample's answers where the head read asked them all ahead (pf), else asked here (asked, nil where not)
 	served := make([][][]byte, len(blocks))
 	var batch []rpc.BatchElem
-	var asked []int
+	asked := make([]*multiRead, len(blocks))
 	for k, o := range blocks {
 		var sized [2][]*big.Int
 		for dir := range 2 {
@@ -1671,28 +1565,29 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			served[k] = rets
 			continue
 		}
-		calls := append(t.cfg.blockCalls(multicall, o), quoteCalls(door, tokens, sized)...)
-		calls = append(calls, plan.calls(door, tokens, sized)...)
-		calls = append(calls, steps.calls(tokens, sized)...)
-		elem, err := multicallElem(multicall, calls, block, o, &raws[k])
-		if err != nil {
+		own := t.cfg.blockCalls(multicall, o)
+		asks := append(quoteCalls(door, tokens, sized), plan.calls(door, tokens, sized)...)
+		if asked[k], batch, err = t.askAll(batch, multicall, own, 0, len(own), append(asks, steps.calls(tokens, sized)...),
+			block, o); err != nil {
 			return outputs, stepFlipped, caps, err
 		}
-		batch, asked = append(batch, elem), append(asked, k)
 	}
 	if len(batch) > 0 {
-		if err := eth.BatchCallWithRetry(ctx, t.ethrpcClient.GetETHClient().Client(), batch,
-			eth.DefaultBatchRetry); err != nil {
+		if err := t.send(ctx, batch); err != nil {
 			return outputs, stepFlipped, caps, err
 		}
 	}
 	failed := make([]bool, len(blocks))
-	for j, k := range asked {
-		if failed[k] = batch[j].Error != nil; failed[k] && !slices.Contains(w.keep[0], blocks[k]) {
-			return outputs, stepFlipped, caps, batch[j].Error
+	for k, r := range asked {
+		if r == nil {
+			continue
 		}
+		if served[k], err = r.answers(batch); err != nil && !errors.Is(err, ErrMisplaced) &&
+			(errors.Is(err, ErrInvalidState) || !slices.Contains(w.keep[0], blocks[k])) {
+			return outputs, stepFlipped, caps, err
+		}
+		failed[k], err = err != nil, nil
 	}
-	perSize := prefetchPasses(plan != nil, steps != nil)
 	for k := range blocks {
 		var sized [2][]*big.Int
 		for dir := range 2 {
@@ -1701,12 +1596,6 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			}
 		}
 		rets := served[k]
-		if rets == nil && !failed[k] {
-			head := len(blockCalls(multicall, blocks[k]))
-			if rets, err = unpackTry(raws[k], head+perSize*(len(sized[0])+len(sized[1]))); err != nil {
-				return outputs, stepFlipped, caps, err
-			}
-		}
 		number := blocks[k].number
 		if number == 0 {
 			number = block.Uint64()
@@ -1869,15 +1758,6 @@ func withSize(sizes []*big.Int, size *big.Int) []*big.Int {
 		return sizes
 	}
 	return slices.Insert(sizes, i, size)
-}
-
-// collectRun is a direction's ladder from its sizes (ascending) and the door's answers: the passing sizes from the
-// smallest, up to the first refusal or falling output after it, at most maxLadderPoints. A size under the listing's
-// minimum refuses below the run, a size past its depth above it; a refusal inside the run would leave a span the
-// door may not fill, so the run ends there. On sizes the front's plan classes, collectClassedRun.
-func collectRun(sizes, outputs []*big.Int, ok []bool) []Point {
-	run, _ := collectClassedRun(sizes, outputs, ok, nil)
-	return run
 }
 
 func orZero(v *big.Int, ok bool) *big.Int {

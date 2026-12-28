@@ -213,10 +213,11 @@ var (
 )
 
 func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
-	p := &EventParser{cfg: cfg, ethrpcClient: ethrpcClient, fronts: map[common.Address]Front{},
+	cfgErr := cfg.validate() // first: it sets the config's defaults
+	p := &EventParser{cfg: cfg, cfgErr: cfgErr, ethrpcClient: ethrpcClient, fronts: map[common.Address]Front{},
 		builder: builderChains[cfg.ChainID], hashes: newCodeHashes(cfg, ethrpcClient), desks: newApprovedDesks(cfg),
 		ids: newDeskIDs(), alone: map[aloneLogs]uint{}}
-	if p.cfgErr = cfg.validate(); p.cfgErr == nil {
+	if cfgErr == nil {
 		for _, f := range cfg.Fronts {
 			p.fronts[common.HexToAddress(f.Address)] = f
 		}

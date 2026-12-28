@@ -46,12 +46,13 @@ const methodVenues = "titan_getPammVenues"
 // methodStream is 48club's subscription on BNB Chain: the builder pushes every live quote, and serves no one-shot read.
 const methodStream = "pamm_subscribe"
 
-// streamAnswers are the latest frames of a front's 48club streams as /state answers, in the url order. A frame names
-// the block its quotes are for, the head's next, as an answer's blockNumber does.
+// streamAnswers are the frames a front's 48club streams keep as /state answers, in the url order and the newest first. A
+// frame names the block its quotes are for, as an answer's blockNumber does, and the last few blocks' are kept: the
+// builder is at the next block before a node shows this one.
 func streamAnswers(streams []*club48.Stream) (answers []answer) {
 	for rank, s := range streams {
-		if st := s.State(club48.DefaultMaxAge); st.BlockNumber != nil {
-			answers = append(answers, answer{rank: rank, number: st.BlockNumber, accounts: st.Overrides})
+		for _, st := range s.Frames(club48.DefaultMaxAge) {
+			answers = append(answers, answer{rank: rank, frame: true, number: st.BlockNumber, accounts: st.Overrides})
 		}
 	}
 	return answers
@@ -86,9 +87,11 @@ func priceContract(front common.Address, id uint32) common.Address {
 // answer's slot is its block number, and names no second. Where two of its
 // entries give an account different values, those values are left out of the override (a slot, or its balance and
 // nonce) and the account is split (split): a listing whose own slots split is not read from the answer (covers), and
-// any other account split anywhere is left out whole where a listing needs or carries it (whole).
+// any other account split anywhere is left out whole where a listing needs or carries it (whole). frame marks a stream's
+// frame, which holds one block's quotes alone, so the url's other frames say nothing against it.
 type answer struct {
 	rank     int
+	frame    bool
 	number   *big.Int
 	slot     uint64
 	time     uint64
@@ -700,32 +703,35 @@ func (a *answer) writesPast(desk common.Address, next uint64) bool {
 	return a.writes(desk) && a.number != nil && a.number.Cmp(new(big.Int).SetUint64(next)) > 0
 }
 
-// pick is the answer a listing is read from: of the answers for the head's next block, at its slot, the first in the url
-// order that covers the listing's desk update (l, its slots; carryLife, whether the listing carries a word: covers),
-// holds every account of need whole and names none of them for that block at another slot (atAnotherSlot), and whose url
-// writes the listing's desk contract for no later block (writesPast: this assumes no builder names two coming blocks of
-// one desk in one reading); nil where none does. What an answer writes of any other account, whatever block it names, has
-// no part in it, nor has what another url writes. carried is whether the update it covers is stamped with the block
-// before the target's. A listing's accounts are never taken from two answers.
+// pick is the answer a listing is read from: of the answers for the head's next block, at its slot, that cover the
+// listing's desk update (l, its slots; carryLife, whether the listing carries a word: covers), hold every account of need
+// whole and name none of them for that block at another slot (atAnotherSlot), and whose url writes the listing's desk
+// contract for no later block in the same reading (writesPast: no builder names two coming blocks of one desk in one),
+// the one whose quote word would stand (standing), the first in the url order among equals; nil where there is none. What
+// an answer writes of any other account, whatever block it names, has no part in it, nor has what another url writes.
+// carried is whether the update it covers is stamped with the block before the target's. A listing's accounts are never
+// taken from two answers.
 func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need ...common.Address) (a *answer,
 	carried bool) {
+	best := uint64(0)
 	for k := range answers {
-		a := &answers[k]
-		if !a.names(next) || atAnotherSlot(answers, a, l.account, need) ||
-			slices.ContainsFunc(answers, func(b answer) bool {
-				return b.rank == a.rank && b.writesPast(l.account, next.number)
+		b := &answers[k]
+		if !b.names(next) || atAnotherSlot(answers, b, l.account, need) ||
+			!b.frame && slices.ContainsFunc(answers, func(c answer) bool {
+				return c.rank == b.rank && c.writesPast(l.account, next.number)
 			}) {
 			continue
 		}
-		ok, carried := a.covers(l, carryLife)
+		ok, was := b.covers(l, carryLife)
 		for _, account := range need {
-			ok = ok && a.whole(account)
+			ok = ok && b.whole(account)
 		}
-		if ok {
-			return a, carried
+		order := standing(b.accounts[l.account].StateDiff[l.stampAt])
+		if ok && (a == nil || carried && !was || carried == was && order > best) {
+			a, carried, best = b, was, order
 		}
 	}
-	return nil, false
+	return a, carried
 }
 
 // headRead is a listing's head read: its doorView, its pool's balances of both tokens, the front's clock, each side's
@@ -775,9 +781,9 @@ type headRead struct {
 }
 
 // prefetch is the door's answers a refresh's head read asked ahead under its override, at the sizes the listing's
-// last quoted refresh named for this one (nextAsk): in the head multicall, the target block's time and number (block)
+// last quoted refresh named for this one (nextAsk): in the head read (own), the target block's time and number (block)
 // and the door's quote at each size, then where plan its plan at each (asked); beside it, in the same batch, the same
-// at each sample the listing's window may take (at, each one's raw answer in raws, ok where the node answered it).
+// at each sample the listing's window may take (at, each one's answers in samples, nil where the node refused it).
 // The calls are the pinned read's and the window's own, in the same block on the same override, so their answers are
 // those reads': probe and sampleWindow take them where every size they ask was asked, and read as they would where
 // one was not.
@@ -788,26 +794,36 @@ type prefetch struct {
 	block [][]byte
 	asked [][]byte
 	at    []override
-	raws  []hexutil.Bytes
-	ok    []bool
+	// reads are the samples as asked, samples their answers
+	reads   []*multiRead
+	samples [][][]byte
 }
 
-// near is the sizes pf asked where points, those the refresh draws, are the same but for a move of each by at most
-// 1/2048, else points: a move of the price moves the sizes at the levels' ends and at a side's own by as much, and a
-// side is asked 1/1024 under its end (underDepth).
+// near is the sizes pf asked where each of points, those the refresh draws, is within 1/2048 of one asked and each asked
+// of one drawn, else points: a move of the price moves the sizes at the levels' ends and at a side's own by as much, and
+// a side is asked 1/1024 under its end (underDepth). The two may differ in number: where the depth goes up, the last
+// ladder's top is drawn beside the new one.
 func (pf *prefetch) near(points [2][]*big.Int) [2][]*big.Int {
 	if pf == nil {
 		return points
 	}
 	for dir := range points {
-		if !slices.EqualFunc(points[dir], pf.sizes[dir], func(a, b *big.Int) bool {
-			d := new(big.Int).Sub(a, b)
-			return d.Lsh(d.Abs(d), 11).Cmp(b) <= 0
-		}) {
+		if !eachNear(points[dir], pf.sizes[dir]) || !eachNear(pf.sizes[dir], points[dir]) {
 			return points
 		}
 	}
 	return pf.sizes
+}
+
+// eachNear is whether each of sizes is within 1/2048 of one of of's (ascending).
+func eachNear(sizes, of []*big.Int) bool {
+	return !slices.ContainsFunc(sizes, func(a *big.Int) bool {
+		i, _ := slices.BinarySearchFunc(of, a, (*big.Int).Cmp)
+		return !slices.ContainsFunc(of[max(i-1, 0):min(i+1, len(of))], func(b *big.Int) bool {
+			d := new(big.Int).Sub(a, b)
+			return d.Lsh(d.Abs(d), 11).Cmp(b) <= 0
+		})
+	})
 }
 
 func prefetchPasses(plan, steps bool) int {
@@ -838,16 +854,11 @@ func (pf *prefetch) sample(multicall common.Address, o override, sized [2][]*big
 		return nil, false
 	}
 	k := slices.Index(pf.at, o)
-	if k < 0 || !pf.ok[k] {
+	if k < 0 || pf.samples[k] == nil {
 		return nil, false
 	}
-	head := len(blockCalls(multicall, o))
-	hasPasses := prefetchPasses(pf.plan, pf.steps)
-	rets, err := unpackTry(pf.raws[k], head+hasPasses*(len(pf.sizes[0])+len(pf.sizes[1])))
-	if err != nil {
-		return nil, false
-	}
-	picked, ok := pickRets(rets[head:], pf.sizes, sized, hasPasses, prefetchPasses(plan, steps))
+	head, rets := len(blockCalls(multicall, o)), pf.samples[k]
+	picked, ok := pickRets(rets[head:], pf.sizes, sized, prefetchPasses(pf.plan, pf.steps), prefetchPasses(plan, steps))
 	if !ok {
 		return nil, false
 	}
@@ -948,13 +959,13 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 //   - the listing's head read pinned to the head's block, run in the answer's target block, at its second and on its
 //     overrides (o), beside the slot rule's read again.
 //
-// The answer is the one pick takes: of those for the head's next block, at its slot, the first in the url order that
-// covers the listing's update (it writes the listing's stamp slot with the target block's stamp, or the block before's where the listing
-// carries, and none of the listing's own slots split in it) and, on a listing that reads a print (PRINT or SESSION),
-// holds the price contract it reads now. A quote contract's other slots in the answer do not make it cover the
-// listing: another listing's update on the same contract is not this one's. Of that answer o carries only the quote
-// contract, whole (any other listing's slots of it in the answer with it, a split slot left out), and the bound price
-// contracts, each where nothing of it split: no other account rides on the listing's calls. mapped is whether the
+// The answer is the one pick takes: of those for the head's next block, at its slot, that cover the listing's update (it
+// writes the listing's stamp slot with the target block's stamp, or the block before's where the listing carries, and
+// none of the listing's own slots split in it) and, on a listing that reads a print (PRINT or SESSION), hold the price
+// contract it reads now, the one whose word would stand on chain. A quote contract's other slots in the answer do not
+// make it cover the listing: another listing's update on the same contract is not this one's. Of that answer o carries
+// only the listing's own words of the quote contract and the bound price contracts, each where nothing of it split: no
+// other slot or account rides on the listing's calls. mapped is whether the
 // listing is quoted on that state: the answer's block is the head's next, on Ethereum its slot is the head's slot plus
 // one (its second the head's plus slotSeconds), on a chain with no beacon slot its slot, where it names one, is that
 // block's number (the block's time is then the head's milliseconds plus one block), the node ran the read in that
@@ -1014,8 +1025,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 					ask, askErr = t.askHead(front, door, se, tokens, maxIn, mc, hd.number, guess, ce.getNext(), rule,
 						clk)
 					if askErr == nil {
-						askErr = eth.BatchCallWithRetry(ctx, t.ethrpcClient.GetETHClient().Client(), ask.batch,
-							eth.DefaultBatchRetry)
+						askErr = t.send(ctx, ask.batch)
 					}
 					// a guess the node did not answer is asked again on the facts' plan
 					if askErr != nil {
@@ -1086,8 +1096,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 			clk); err != nil {
 			return h, o, false, err
 		}
-		if err := eth.BatchCallWithRetry(ctx, t.ethrpcClient.GetETHClient().Client(), ask.batch,
-			eth.DefaultBatchRetry); err != nil {
+		if err := t.send(ctx, ask.batch); err != nil {
 			return h, o, false, err
 		}
 	}
@@ -1179,10 +1188,19 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 	hp.ahead, hp.targetMs = true, targetMs
 	accounts := make(map[common.Address]gethclient.OverrideAccount, len(keep))
 	for _, account := range keep {
-		// the quote contract whole as the answer holds it (covers checked the listing's own slots), every other
-		// account only where nothing of it split
-		if acct, ok := a.accounts[account]; ok && (account == slots.account || a.whole(account)) {
-			accounts[account] = acct
+		// of the desk contract the listing's own words alone, the only ones of the answer's a fill of it reads (covers
+		// checked them): another listing's new word is then no new override. Every other account whole, and only where
+		// nothing of it split
+		if account == slots.account {
+			own := make(map[common.Hash]common.Hash, 2)
+			for _, slot := range []common.Hash{slots.stampAt, slots.firmAt} {
+				if w, ok := a.accounts[account].StateDiff[slot]; ok {
+					own[slot] = w
+				}
+			}
+			accounts[account] = gethclient.OverrideAccount{StateDiff: own}
+		} else if a.whole(account) {
+			accounts[account] = a.accounts[account]
 		}
 	}
 	hp.o = override{time: targetMs / 1000, number: a.number.Uint64(),
@@ -1194,15 +1212,13 @@ func planHead(front common.Address, se StaticExtra, bf *builderFacts, answers []
 }
 
 // headAsk is a head read asked of the node: its multicall's calls, where its parts sit in them, the slot rule's read
-// again, the door's calls asked ahead (pf), and the batch that asks it all (the multicall first, then each window
-// sample asked ahead).
+// again, the door's calls asked ahead (pf), and the batch that asks it all (own, then each window sample asked ahead).
 type headAsk struct {
 	multicall            common.Address
-	calls                []call
 	head, slotsAt, asked int
 	again                call
 	againHolder          any
-	raw                  hexutil.Bytes
+	own                  *multiRead
 	pf                   *prefetch
 	batch                []rpc.BatchElem
 }
@@ -1210,7 +1226,7 @@ type headAsk struct {
 // askHead is the head read of plan hp pinned to block: the listing's head calls, the block's time, number and (on a
 // mode-3 chain) millisecond precompile (blockCalls), and the slot rule's read again, all run in the plan's override;
 // and where the plan is ahead and the listing's last quoted refresh named its next sizes (next), the door's quotes
-// (and plans) at them in the same multicall and each window sample at them beside it.
+// (and plans) at them in the same read and each window sample at them beside it, in parts of maxCalls calls (askAll).
 func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens [2]common.Address, maxIn *big.Int,
 	multicall common.Address, block *big.Int, hp headPlan, next *nextAsk, rule deskRule,
 	clk builderClock) (*headAsk, error) {
@@ -1223,7 +1239,7 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 	ha.again, ha.againHolder = rule.read(front, hp.b)
 	calls = append(calls, ha.again)
 	// the door's calls the pinned read and the window will make, asked ahead at the sizes the listing's last quoted
-	// refresh named for this one: in the head multicall, and each window sample beside it in the same batch
+	// refresh named for this one: in the head read, and each window sample beside it in the same batch
 	var asks []call
 	if hp.ahead && next != nil {
 		pf := &prefetch{sizes: next.sizes, plan: next.plan, steps: next.steps}
@@ -1238,23 +1254,20 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 		asks = append(quoteCalls(door, tokens, pf.sizes), plan.calls(door, tokens, pf.sizes)...)
 		asks = append(asks, sr.calls(tokens, pf.sizes)...)
 		pf.at = askedWindow(next.view, o, clk, t.cfg.builderAllowanceMs(), hp.targetMs, hp.carried)
-		pf.raws, pf.ok = make([]hexutil.Bytes, len(pf.at)), make([]bool, len(pf.at))
+		pf.reads, pf.samples = make([]*multiRead, len(pf.at)), make([][][]byte, len(pf.at))
 		ha.pf = pf
 	}
 	ha.asked = len(calls)
-	ha.calls = append(calls, asks...)
-	elem, err := multicallElem(multicall, ha.calls, block, o, &ha.raw)
-	if err != nil {
+	var err error
+	if ha.own, ha.batch, err = t.askAll(nil, multicall, calls, ha.head, ha.slotsAt-ha.head, asks, block, o); err != nil {
 		return nil, err
 	}
-	ha.batch = []rpc.BatchElem{elem}
 	if ha.pf != nil {
 		for k, at := range ha.pf.at {
-			e, err := multicallElem(multicall, append(blockCalls(multicall, at), asks...), block, at, &ha.pf.raws[k])
-			if err != nil {
+			own := blockCalls(multicall, at)
+			if ha.pf.reads[k], ha.batch, err = t.askAll(ha.batch, multicall, own, 0, len(own), asks, block, at); err != nil {
 				return nil, err
 			}
-			ha.batch = append(ha.batch, e)
 		}
 	}
 	return ha, nil
@@ -1264,10 +1277,7 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 // state (readBuilderHead). A node that ran it outside the plan's block fails it (ErrMisplaced), as one that refuses it
 // does.
 func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Address) (mapped bool, err error) {
-	if ha.batch[0].Error != nil {
-		return false, ha.batch[0].Error
-	}
-	rets, err := unpackTry(ha.raw, len(ha.calls))
+	rets, err := ha.own.answers(ha.batch)
 	if err != nil {
 		return false, err
 	}
@@ -1301,8 +1311,8 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		readsPrecompile(blockRets[2], o.msAnswered, o.precompileMs)
 	if pf := ha.pf; pf != nil {
 		pf.block, pf.asked = blockRets, rets[ha.asked:]
-		for k := range pf.at {
-			pf.ok[k] = ha.batch[1+k].Error == nil
+		for k, r := range pf.reads {
+			pf.samples[k], _ = r.answers(ha.batch)
 		}
 		h.prefetch = pf
 	}

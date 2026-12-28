@@ -95,8 +95,11 @@ func classify(outputs, planned [2][]*big.Int) (classed [2][]*big.Int, routed [2]
 	return classed, routed
 }
 
-// collectClassedRun is collectRun on sizes classed by the front's plan (routed; nil where they are not, all inside the
-// custody): a ladder is custody points, then routed points, and from is the index of its first routed point, the run's
+// collectClassedRun is a direction's ladder from its sizes (ascending) and the door's answers: the passing sizes from
+// the smallest, up to the first refusal or falling output after it, at most maxLadderPoints. A size under the listing's
+// minimum refuses below the run, a size past its depth above it; a refusal inside the run would leave a span the door
+// may not fill, so the run ends there. On sizes classed by the front's plan (routed; nil where they are not, all inside
+// the custody) a ladder is custody points, then routed points, and from is the index of its first routed point, the run's
 // length where none routes. The first size past a custody point that is no point, or that is routed and pays less than
 // that point (its pool's fee), ends the custody's part, and the run goes on at the next routed size that is a point:
 // nothing is quoted between the two parts. Past a routed point, a size that is no point or is inside the custody ends
@@ -137,24 +140,36 @@ func collectClassedRun(sizes, outputs []*big.Int, ok, routed []bool) (run []Poin
 	return run, from
 }
 
-// collectStepRun is collectClassedRun extended with per-size execution tiers, gas classes, and
+// collectStepRun is collectClassedRun extended with per-size execution tiers, the lenders' steps (lent), charges, and
 // window step-flip markers from swapSteps.
-// Tiers must be non-decreasing (0: custody, 1: own-coins swap, 2: separately
-// priced own-coins swap after a lender read, 3: one step, 4: two steps).
+// Tiers (0: custody, 1: own-coins swap, 2: separately
+// priced own-coins swap after a lender read, 3: one step, 4: two steps) must be non-decreasing, but for two steps
+// before one: a pool with two lenders of one pair can split a loan between them and give a larger one from the second.
 // A routed point whose step plan/count/gas shifted across the window (flipped[i] == true, while staying
 // validly fillable in every sampled block) is skipped without terminating the ladder, and marks a step gap
 // across it so valid rungs below and above both survive with no chord across the boundary.
 // Any genuine refusal, revert, unfillable, or invalid step (!pass && !flipped[i]) once routed ends the run.
-// At a tier, charge or window boundary, resume when the output catches up.
-// Keep the gap even if the next accepted size has the previous charge.
-func collectStepRun(sizes, outputs []*big.Int, ok, routed, flipped []bool, tiers []uint8, gas []int64) (
+// At a tier, step or window boundary, resume when the output catches up.
+// A gap (stepGaps) is marked where a size between was left out or its output fell, and where the number of the lender's
+// steps changes, whatever the charges on both sides. A change of the operation within one number of steps, as at the
+// size of the loan, is none: the front plans the output before the pool picks its step.
+// holes is whether the pool may refuse a size between two that it fills. It may where a lender of the side gives no loan
+// under a least size (Moolah): just past the pool's own coins, until the loan is large enough, and at a payback that
+// would leave less than the least, of a small loan, where the collateral left over does not cover the least, or of any
+// loan at a stopped pool. And it may where two lenders of the pair lend, as the first can hold less room than its cash
+// and caps say. There a refused size ends its tier, not the run, any other step is a gap, and past a refused size the
+// run goes on where a step is another. The steps are compared, not their charges: beside a dearer lender's step several
+// of Moolah's share one charge.
+func collectStepRun(sizes, outputs []*big.Int, ok, routed, flipped []bool, tiers []uint8, lent [][2]stepDesc,
+	gas []int64, holes bool) (
 	run []Point, from int, stepGas []int64, runTiers []uint8, stepGaps []int,
 ) {
 	from = -1
 	ended := false // current tier ended (waiting for a higher tier)
 	gapPending := false
 	var curTier uint8
-	var lastGas int64
+	var last [2]stepDesc
+	steps := func(tier uint8) uint8 { return max(tier, 2) - 2 } // the lender's, of a tier
 	for i, size := range sizes {
 		pass := i < len(ok) && ok[i] && i < len(outputs) && outputs[i] != nil && outputs[i].Sign() > 0 &&
 			outputs[i].BitLen() <= maxPointBits && size.Sign() > 0 && size.BitLen() <= maxPointBits &&
@@ -171,26 +186,31 @@ func collectStepRun(sizes, outputs []*big.Int, ok, routed, flipped []bool, tiers
 			tier = tiers[i]
 		}
 		if from >= 0 && (!pass || !r) {
-			break
+			if pass || !holes {
+				break
+			}
+			ended, gapPending = true, true
+			continue
 		}
 		if !pass {
 			ended = len(run) > 0
+			gapPending = ended
 			continue
 		}
-		if len(run) > 0 && tier < curTier {
+		if len(run) > 0 && tier < curTier && tier < 3 {
 			break
 		}
-		if ended && tier <= curTier {
+		if ended && tier == curTier && (!holes || lent[i] == last) {
 			continue
 		}
 		x, y := uint256.MustFromBig(size), uint256.MustFromBig(outputs[i])
 		if len(run) > 0 {
-			last := run[len(run)-1]
-			if !x.Gt(last[0]) {
+			below := run[len(run)-1]
+			if !x.Gt(below[0]) {
 				break
 			}
-			if y.Lt(last[1]) {
-				if tier == curTier && gas[i] == lastGas && !gapPending {
+			if y.Lt(below[1]) {
+				if tier == curTier && lent[i] == last && !gapPending {
 					break
 				}
 				gapPending = true
@@ -201,13 +221,14 @@ func collectStepRun(sizes, outputs []*big.Int, ok, routed, flipped []bool, tiers
 		if r && from < 0 {
 			from = len(run)
 		}
-		if len(run) > 0 && len(run) != from && (gapPending || tier != curTier) && gas[i] == lastGas {
+		if len(run) > 0 && len(run) != from &&
+			(gapPending || steps(tier) != steps(curTier) || holes && lent[i] != last) {
 			stepGaps = append(stepGaps, len(run))
 		}
 		ended = false
 		gapPending = false
 		curTier = tier
-		lastGas = gas[i]
+		last = lent[i]
 		run = append(run, Point{x, y})
 		stepGas = append(stepGas, gas[i])
 		runTiers = append(runTiers, tier)
@@ -236,8 +257,9 @@ const (
 )
 
 // lenderVenus and lenderMoolah are the pool's numbers (venueInfo's kind) for a lender of a cToken market (Venus) and
-// for a Moolah one (Lista), which gives no loan under a least size: a route that would borrow less reverts after a good
-// quote.
+// for a Moolah one (Lista), which gives no loan under a least size. A pool that answers swapSteps refuses such a loan in
+// its own quote, so its sizes are left out and the others kept (measured on a pool of that build); one that does not
+// may quote it and then revert, so there the kind is refused whole (routableLenders).
 const (
 	lenderVenus  = 2
 	lenderMoolah = 3
@@ -248,23 +270,24 @@ const (
 // where it reverted. A lender takes one of the pool's tokens and lends another, and a route draws only on those of its
 // pair's two, base and quote, either way round, and on no retired, fenced or bad-debt one (lenderOpen). The front picks
 // between several at the fill, so the charge is the least of their kinds' figures. A pool's owner can add one at any
-// time, so every refresh asks. 0 where the pair has no such lender or one is Moolah's; where two on one of the pool's
-// pair ids give new loans, since the front, which changes lender by the first one's cash, cap and rate and not by its
-// loan-to-value room, then refuses a stretch of sizes between two it fills; and where that is not known: an answer
-// missing or not its layout to the byte, or more lenders than maxLenders.
+// time, so every refresh asks. 0 where the pair has no such lender or one is Moolah's (this pool answers no swapSteps,
+// which would refuse a loan under that lender's least); where two on one of the pool's pair ids give new loans, since
+// the front, which changes lender by the first one's cash, cap and rate and not by its loan-to-value room, then refuses
+// a stretch of sizes between two it fills; and where that is not known: an answer missing or not its layout to the
+// byte, or more lenders than maxLenders.
 func routable(views [][]byte, base, quote uint8) (gas int64) {
 	gas, _ = routableLenders(views, base, quote, nil, 0)
 	return gas
 }
 
 // Loans and repayments use live, unfenced lenders without bad debt.
-// A pair with two lenders offering new loans needs bit 254 in this direction.
+// Where the pool answers swapSteps (steps) each size names its lender, so a pair may have two that lend (twoLend).
 // Keep the original slot numbers. A step can use a known lender even when a
 // different slot is unreadable. Flat routes need the complete list.
 func routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int) (gas int64, kinds []uint8) {
 	if steps != nil {
 		steps.venues[dir] = [maxLenders]stepVenue{}
-		steps.incomplete[dir] = true
+		steps.incomplete[dir], steps.twoLend[dir] = true, false
 	}
 	if len(views) == 0 {
 		return 0, nil
@@ -292,7 +315,7 @@ func routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int
 			((coll != base || debt != quote) && (coll != quote || debt != base)) {
 			continue
 		}
-		if kind == lenderMoolah {
+		if kind == lenderMoolah && steps == nil {
 			incomplete = true
 			continue
 		}
@@ -307,12 +330,12 @@ func routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int
 		if !venue.open {
 			continue
 		}
-		if lending[pair[id]] > 1 && (steps == nil || !steps.caps.multiLenderPair[dir]) {
-			incomplete = true
-			continue
-		}
 		if steps != nil {
 			steps.venues[dir][id] = venue
+			steps.twoLend[dir] = steps.twoLend[dir] || lending[pair[id]] > 1
+		} else if lending[pair[id]] > 1 {
+			incomplete = true
+			continue
 		}
 		if !slices.Contains(kinds, venue.kind) {
 			kinds = append(kinds, venue.kind)
@@ -338,21 +361,17 @@ func routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int
 // Credit.From) and its pool's balance of the token it pays. No read says where the part its pool fills from its own
 // tokens ends: at the input that pays the balance, or before it where a bucket, a cap or a fee owed bounds it. The
 // sizes are 1/256 under the input that pays the balance at the last own point's price, and 1/256 over the one that pays
-// it at the first routed point's, which has the route's fee in it. Where the front routes a size under the input the
-// balance would pay, the end is between the two points: the sizes are about their middle, which halves the span at each
-// refresh, and one is 1/256 over the routed point. One is 1/256 under the last own point, for a price that has moved.
-// And for a side that ends where its lender does, one is the ladder's top, which the grid does not ask where the pool
-// holds none of the token, one an eighth under it, for an end a fill has brought nearer, and two are short steps past
-// it.
-func endSizes(run []Point, from int, balance *big.Int, step1BoundIn *big.Int) []*big.Int {
-	var sizes []*big.Int
-	if edge := stepEdgeSizes(step1BoundIn); len(edge) > 0 {
-		sizes = append(sizes, edge...)
-	}
+// it at the first routed point's, which has the route's fee in it: they find the end at once after a fill. Where the
+// front routes a size under the input the balance would pay, the end is between the two points (gapSizes), and one is
+// 1/256 over the routed point. One is 1/256 under the last own point, for a price that has moved. And for a side that
+// ends where its lender does, one is the ladder's top, which the grid does not ask where the pool holds none of the
+// token, one an eighth under it, for an end a fill has brought nearer, and three are short steps past it, the least of
+// them 1/64, so at most that much stays out.
+func endSizes(run []Point, from int, balance *big.Int) []*big.Int {
 	if len(run) == 0 || from < 0 || from > len(run) || slices.ContainsFunc(run, func(p Point) bool {
 		return p[0] == nil || p[1] == nil || p[0].IsZero() || p[1].IsZero()
 	}) {
-		return sizes
+		return nil
 	}
 	under := func(x *big.Int) *big.Int { return new(big.Int).Sub(x, new(big.Int).Rsh(x, 8)) }
 	over := func(x *big.Int) *big.Int { return new(big.Int).Add(x, new(big.Int).Rsh(x, 8)) }
@@ -361,20 +380,18 @@ func endSizes(run []Point, from int, balance *big.Int, step1BoundIn *big.Int) []
 		return x.Quo(x, p[1].ToBig())
 	}
 	top := run[len(run)-1][0].ToBig()
-	sizes = append(sizes, new(big.Int).Sub(top, new(big.Int).Rsh(top, 3)), top,
-		new(big.Int).Add(top, new(big.Int).Rsh(top, 4)), new(big.Int).Add(top, new(big.Int).Rsh(top, 2)))
+	past := func(by uint) *big.Int { return new(big.Int).Add(top, new(big.Int).Rsh(top, by)) }
+	sizes := []*big.Int{new(big.Int).Sub(top, new(big.Int).Rsh(top, 3)), top, past(6), past(4), past(2)}
 	if from == 0 {
 		return sizes
 	}
 	own, end := run[from-1][0].ToBig(), pays(run[from-1])
 	if from < len(run) {
-		routed, past := run[from][0].ToBig(), pays(run[from])
+		routed, first := run[from][0].ToBig(), pays(run[from])
 		if routed.Cmp(end) <= 0 {
-			end.Rsh(end.Add(own, routed), 1)
-			past = end
-			sizes = append(sizes, over(routed))
+			end, first = own, routed
 		}
-		sizes = append(sizes, over(past))
+		sizes = append(sizes, over(first))
 	}
 	return append(sizes, under(end), under(own))
 }

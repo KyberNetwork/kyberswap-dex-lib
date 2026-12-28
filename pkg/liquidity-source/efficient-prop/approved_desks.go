@@ -17,11 +17,13 @@ import (
 
 const (
 	// defaultDeskListMaxAge is how long a fetched desk list rules where Config.ApprovedDesksMaxAge is unset.
-	defaultDeskListMaxAge = 10 * time.Minute
+	defaultDeskListMaxAge = maxDeskListMaxAge
 	// deskListEvery is how often the list is fetched at most, so how long a desk the list dropped is still quoted at
 	// most; deskListTimeout bounds one fetch.
 	deskListEvery   = 15 * time.Second
 	deskListTimeout = 3 * time.Second
+	// deskListRetry is how soon a failed fetch is asked again while no list was accepted yet.
+	deskListRetry = 2 * time.Second
 	// minDeskListMaxAge and maxDeskListMaxAge bound a configured age: two fetches, so one late answer lifts no
 	// approval, and a day, past which a url that stopped answering would rule on.
 	minDeskListMaxAge = 2 * deskListEvery
@@ -53,11 +55,13 @@ type deskListAnswer struct {
 // and the last list accepted rules while its fetch is at most maxAge old; once it is older (the url failing, or
 // answering a list that is refused) the static set rules, less every desk that list left out. So a
 // failing url never brings a desk in: not one of the list's that the static set does not name, and not one of the
-// static set's that the list had dropped. A list is refused whole where its status is not 200, its body is above
-// maxDeskListBytes, it names another chain, an address that is not one, more than maxDeskListDesks desks, no desks
-// (absent or null; an empty list approves nobody, and rules), no updatedAt, an updatedAt more than deskListMaxAhead
-// ahead of the clock (held, it would refuse every later list), or one before the held list's (an older list served
-// again).
+// static set's that the list had dropped. While no list was accepted yet, as at every start, a desk the static set does
+// not name is neither approved nor refused (verdict), and the fetch is asked again every deskListRetry.
+//
+// A list is refused whole where its status is not 200, its body is above maxDeskListBytes, it names another chain, an
+// address that is not one, more than maxDeskListDesks desks, no desks (absent or null; an empty list approves nobody,
+// and rules), no updatedAt, an updatedAt more than deskListMaxAhead ahead of the clock (held, it would refuse every
+// later list), or one before the held list's (an older list served again).
 type approvedDesks struct {
 	static  map[common.Address]struct{}
 	url     string
@@ -80,7 +84,7 @@ type approvedDesks struct {
 }
 
 func newApprovedDesks(cfg *Config) *approvedDesks {
-	d := &approvedDesks{static: make(map[common.Address]struct{}, len(cfg.ApprovedDesks)), url: cfg.ApprovedDesksURL,
+	d := &approvedDesks{static: make(map[common.Address]struct{}, len(cfg.ApprovedDesks)), url: cfg.deskListURL(),
 		chainID: uint64(cfg.ChainID), maxAge: defaultDeskListMaxAge, now: time.Now,
 		client: &http.Client{Timeout: deskListTimeout, CheckRedirect: func(req *http.Request, _ []*http.Request) error {
 			if req.URL.Scheme != "https" {
@@ -107,21 +111,28 @@ func newApprovedDesks(cfg *Config) *approvedDesks {
 
 // approved is whether desk, a desk contract, is approved now.
 func (d *approvedDesks) approved(_ context.Context, desk common.Address) bool {
+	ok, _ := d.verdict(desk)
+	return ok
+}
+
+// verdict is whether desk is approved now, and whether that is known: it is not while the url's first list is still to
+// come and the static set does not name desk.
+func (d *approvedDesks) verdict(desk common.Address) (approved, known bool) {
 	if desk == (common.Address{}) {
-		return false
+		return false, true
 	}
 	d.refresh()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	_, static := d.static[desk]
 	if d.listed == nil {
-		return static
+		return static, static || d.url == ""
 	}
 	_, listed := d.listed[desk]
 	if d.now().Sub(d.fetchedAt) <= d.maxAge {
-		return listed
+		return listed, true
 	}
-	return static && listed
+	return static && listed, true
 }
 
 // list is the desk contracts approved now, in no order: those approved answers true for.
@@ -142,6 +153,13 @@ func (d *approvedDesks) list() []common.Address {
 		}
 	}
 	return out
+}
+
+// read is whether a list was accepted, or none is asked for.
+func (d *approvedDesks) read() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.url == "" || d.listed != nil
 }
 
 // settle waits, where no list held rules (none was accepted yet, or the last is above maxAge old), for the fetch that
@@ -207,6 +225,11 @@ func (d *approvedDesks) fetchAndHold() {
 		err = fmt.Errorf("its updatedAt %d is before the held list's %d", a.UpdatedAt, held)
 	}
 	if err != nil {
+		d.mu.Lock()
+		if d.listed == nil {
+			d.nextAt = d.now().Add(deskListRetry)
+		}
+		d.mu.Unlock()
 		d.failed(err)
 		return
 	}

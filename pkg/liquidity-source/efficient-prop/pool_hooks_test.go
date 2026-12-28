@@ -220,6 +220,32 @@ func TestAHookSetBetweenTwoRefreshesTakesTheListingOff(t *testing.T) {
 	}
 }
 
+// A refresh whose node leaves out one of the pool's answers cannot tell: the state held stands, as where no answer names
+// the next block, and a listing its pool had ruled out stays off.
+func TestOneMissingPoolAnswerKeepsTheStateHeld(t *testing.T) {
+	for kind, rig := range hookRigs {
+		for _, view := range []string{"poolCodeVersion", "complianceConfig"} {
+			t.Run(view+"/"+kind, func(t *testing.T) {
+				r := rig(t)
+				held := extraOf(t, r.refresh(1))
+				require.NotEmpty(t, held.Ladders[0])
+				r.chain.poolAnswer(testPoolA, view, nil)
+				got := extraOf(t, r.refresh(1))
+				assert.Equal(t, held.Ladders, got.Ladders)
+				assert.Equal(t, held.ValidUntil, got.ValidUntil, "to the end it had")
+				assert.False(t, got.Idle)
+
+				delete(r.chain.poolAnswers[testPoolA], view)
+				r.chain.poolAnswer(testPoolA, "complianceConfig",
+					packOut(fakePoolABI, "complianceConfig", testHook, uint8(1<<1), uint8(1)))
+				unserved(t, r.refresh(1), "a compliance hook that screens the caller")
+				r.chain.poolAnswer(testPoolA, view, nil)
+				unserved(t, r.refresh(1), "and an answer missing after it")
+			})
+		}
+	}
+}
+
 // A refresh no /state answer covers does not ask the pool: a listing its pool rules out stays idle there, as the last
 // refresh that asked found it, and one its pool takes is not idle and keeps the state it holds.
 func TestAListingItsPoolRulesOutStaysIdleWithNoAnswer(t *testing.T) {

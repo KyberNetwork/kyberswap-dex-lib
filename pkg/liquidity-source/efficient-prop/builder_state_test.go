@@ -217,9 +217,9 @@ func TestBuilderAppliesOnlyTheAccountsItReads(t *testing.T) {
 	}
 }
 
-// A quote contract's entry and its price contracts' come from one answer: of the answers for the highest block, the
-// first in the configured url order that holds them all. Slots of one account are never mixed across answers, and a
-// later url's answer is taken over an earlier one only where the earlier lacks an entry the listing needs, whole.
+// A quote contract's entry and its price contracts' come from one answer: of the answers for the highest block that hold
+// them all, the one whose word would stand, the first in the configured url order among equals. Slots of one account are
+// never mixed across answers.
 func TestBuilderTakesAListingsEntriesFromOneAnswer(t *testing.T) {
 	pc := create3Child(testFront, 9)
 	full := func(extra uint) stateEntry {

@@ -204,12 +204,13 @@ func builderNode(t *testing.T, chain *fakeChain, block uint64) *node {
 
 // ethConfig is the test front on Ethereum, read through the /state server at url.
 func ethConfig(url string) *Config {
-	return &Config{ChainID: valueobject.ChainIDEthereum, ApprovedDesks: testDesks(), Fronts: []Front{{
-		Address:         hexutil.Encode(testFront[:]),
-		DoorFactory:     hexutil.Encode(testFactory[:]),
-		Implementations: []string{hexutil.Encode(testImpl[:])},
-		Titan:           &titan.Config{URLs: []string{url}, Timeout: maxStateTimeout},
-	}}}
+	return &Config{ChainID: valueobject.ChainIDEthereum, ApprovedDesks: testDesks(), ApprovedDesksURL: noDeskList,
+		Fronts: []Front{{
+			Address:         hexutil.Encode(testFront[:]),
+			DoorFactory:     hexutil.Encode(testFactory[:]),
+			Implementations: []string{hexutil.Encode(testImpl[:])},
+			Titan:           &titan.Config{URLs: []string{url}, Timeout: maxStateTimeout},
+		}}}
 }
 
 // unhurried gives front 0's /state read more time than a config may (maxStateTimeout): under the race detector on a
@@ -881,5 +882,7 @@ func TestBuilderDefaultTipCapFloor(t *testing.T) {
 	open.MinTipCapWei = 1
 	assert.NotEmpty(t, extraOf(t, ethTrack(t, n, open, p)).Ladders[0], "a configured floor of 1 wei")
 
-	assert.Zero(t, testConfig().minTipCapWei(), "no default on a chain read at the head")
+	assert.Equal(t, uint64(100_000_000), testConfig().minTipCapWei(), "0.1 gwei on a chain read at the head")
+	polygon := Config{ChainID: valueobject.ChainIDPolygon}
+	assert.Zero(t, polygon.minTipCapWei(), "no default elsewhere")
 }

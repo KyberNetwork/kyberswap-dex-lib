@@ -65,6 +65,7 @@ var venusTwoStepMeasured = []struct {
 }{
 	{"BNB Chain, Venus two-step crossing, USDT loan to USDC borrow", gasVenus2Step, 2_655_913 - venusCrossAdjustment - txIntrinsicEst, 3_278_368},
 	{"BNB Chain, Venus two-step crossing, USDC loan to USDT borrow", gasVenus2Step, 2_582_312 - venusCrossAdjustment - txIntrinsicEst, 3_191_210},
+	{"BNB Chain, Venus two-step crossing, 50,000 blocks of interest to book", gasVenus2Step, 2_735_457 - venusCrossAdjustment - txIntrinsicEst, 3_385_863},
 	{"BNB Chain, Venus two-step crossing, real state", gasVenus2Step, 2_564_168 - venusCrossAdjustment - txIntrinsicEst, 3_009_000},
 }
 
@@ -78,8 +79,11 @@ func TestVenusTwoStepChargesAndLimitHoldMeasured(t *testing.T) {
 		}
 	}
 	assert.GreaterOrEqual(t, gasVenus2Step, minLeast*98/100, "far under the least measured two-step Venus crossing")
-	assert.GreaterOrEqual(t, gasLimitVenus2Step, int64(3_835_000), "covers stale Venus price source fallback limit")
-	assert.Equal(t, int64(4_000_000), gasLimitVenus2Step, "measured upper gas limit for two-step Venus execution")
+	// 3,835,000 is what the first crossing needed where Venus's first price source was late. No fill was measured with a late
+	// source and that interest together. Their sum has to fit with a tenth to spare, for the calls a router adds around.
+	const late, interest int64 = 3_835_000 - 3_278_368, 3_385_863
+	assert.GreaterOrEqual(t, gasLimitVenus2Step, (interest+late)*11/10, "the limit is too near the dearest crossing")
+	assert.Equal(t, int64(4_500_000), gasLimitVenus2Step)
 }
 
 // Net one-step costs and passing call limits. The Venus partial repayment
@@ -103,6 +107,52 @@ func TestOneStepChargesAndLimitHoldMeasured(t *testing.T) {
 		assert.LessOrEqual(t, m.charge, m.least, "%s: charge above measured bound", m.name)
 		assert.GreaterOrEqual(t, m.charge, m.least*98/100, "%s: far under measured bound", m.name)
 		assert.GreaterOrEqual(t, gasLimitRoute, m.dearest, "%s: 1-step limit under dearest fill", m.name)
+	}
+}
+
+// The least fill of each Lista operation: the pool's own swap, net of its refund and without the transaction's base, on
+// a copy of BNB Chain (block 141268331), the first in its block at the cheapest of three BTCB markets (USDT), and what
+// the front and the adapter add to a pool's swap, read from Base's receipts. dearest is before the refund, at the
+// dearest market (USD1), its base included.
+func TestListaChargesAndLimitHoldMeasured(t *testing.T) {
+	const frontOverhead, base int64 = 38_087 - txIntrinsicEst, 22_720
+	for _, m := range []struct {
+		op            uint8
+		swap, dearest int64
+	}{
+		{stepOpRepayPartial, 694_112, 944_598},
+		{stepOpRepayFullAndFree, 656_201, 853_141},
+		{stepOpFreeZeroDebtPledge, 638_530, 812_676},
+		{stepOpBorrowFirst, 765_541, 983_227},
+		{stepOpBorrowOwing, 715_325, 933_060},
+	} {
+		charge, least := defaultStepGasTable.step1Gas[step1Key{m.op, lenderMoolah}], m.swap+frontOverhead
+		assert.LessOrEqual(t, charge, least, "op %d: charge above the least fill", m.op)
+		assert.GreaterOrEqual(t, charge*100, least*98, "op %d: far under the least fill", m.op)
+		assert.GreaterOrEqual(t, gasLimitRoute*63/64, m.dearest+base+frontOverhead, "op %d: the limit", m.op)
+	}
+}
+
+// The least fill of each Aave V3 operation: a transaction to the pool itself on Base's state, net of its refund, and
+// what the front and the adapter add to it, read from Base's receipts. dearest is the dearest fill of either kind, less
+// than a sixth under its gas before the refund. Freeing a pledge alone isn't measured and keeps the flat charge.
+func TestAaveChargesAndLimitHoldMeasured(t *testing.T) {
+	const frontOverhead int64 = 38_087 - txIntrinsicEst
+	for _, m := range []struct {
+		name          string
+		charge        int64
+		swap, dearest int64
+	}{
+		{"loan", gasAave1StepBorrow, 683_973, 921_037},
+		{"payback", gasAave1StepRepay, 698_334, 790_372},
+	} {
+		assert.LessOrEqual(t, m.charge, m.swap+frontOverhead, "%s: charge above the least fill", m.name)
+		assert.GreaterOrEqual(t, gasLimitRoute*63/64, m.dearest*5/4+frontOverhead, "%s: the limit", m.name)
+	}
+	table := defaultStepGasTable.step1Gas
+	for op, want := range map[uint8]int64{stepOpRepayPartial: gasAave1StepRepay, stepOpRepayFullAndFree: gasAave1StepRepay,
+		stepOpBorrowFirst: gasAave1StepBorrow, stepOpBorrowOwing: gasAave1StepBorrow, stepOpFreeZeroDebtPledge: 0} {
+		assert.Equal(t, want, table[step1Key{op, lenderAaveV3}], "op %d", op)
 	}
 }
 

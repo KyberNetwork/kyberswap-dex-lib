@@ -11,8 +11,8 @@ factory at the CREATE2 address of the listing id (`doorOf(listing)`):
 | `swapFrom(tokenIn, tokenOut, amountIn, minOut, recipient, deadline)` | Pull entry: takes `amountIn` from the caller by allowance and fills it |
 | `FRONT`, `LISTING`, `TOKEN0`, `TOKEN1` | Immutables: the front, the listing id and the pair |
 
-A fill is all or nothing. Nothing routes until the dex is enabled in config with an approved desk and a listing of
-that desk is live on the front.
+A fill is all or nothing. On the five chains below the source needs no setting but its chain: it then quotes the desks
+the protocol's own list approves (Config).
 
 ## Chains
 
@@ -27,27 +27,30 @@ running its own build behind the front proxy:
 | Arbitrum One (`42161`) | storage build with the packed desk (`laneKind=1`): a maker's word stands in storage | `clockMode=0`, sub-second blocks (varies with activity, whole-second timestamp) | the head (Storage chains) |
 | Robinhood Chain (`4663`) | storage build with the packed desk (`laneKind=1`): a maker's word stands in storage | `clockMode=0`, sub-second blocks (varies with activity, whole-second timestamp) | the head (Storage chains) |
 
-Deterministic protocol addresses and per-chain deployment status across the five chains:
-
-| Contract | Address | Deployment status |
+| Contract | Address | Live on |
 |---|---|---|
-| `PropAMMFront` (deterministic cross-chain proxy) | `0x0000000000aA12e24c43369A03A4b916D3Cd7CED` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
-| `ListingDoors` (door factory) | `0x96aff8335B2Ad024557885e76338A519DE788e95` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
-| `PropAMMSwapDoor` | `0x2602b4eCe95f2c2Eb39b11012Bd9E90320280cb1` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
-| `PropAMMFeeDoors` (fee-door factory) | `0x85eCC0d5747c76d928AB50AC7697D3B8d99120A4` | Live on Ethereum (`1`) (keep `feeDoorFactory` unset until per-listing fee doors are opened) |
-| `FLAMMFactory` | `0x3a3c16fc371CE630Dd4E672b7fDEC632DAD7Ea69` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
-| `PropAMMLauncher` | `0x2E95bEe8dC99C8d3B39960b18692F618de3becc9` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
-| `MMRouter` | `0x45B01A518de2742F21f7083ef6A8cd90622f249b` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
-| `PriceFeed` | `0x45f0A880759A4F8dc15e3d7840A44C07Afa82dC6` | Live on all 5 chains (`1`, `8453`, `56`, `42161`, `4663`) |
-| `PropAMMBlockDoor` (BAP-710 block door) | `0x5c763d9c322ab8E6e5EF550d4B9793aE67b9E93d` | Live on BNB Chain (`56`) |
+| `PropAMMFront` (proxy) | `0x0000000000aA12e24c43369A03A4b916D3Cd7CED` | all five |
+| `ListingDoors` (door factory) | `0x96aff8335B2Ad024557885e76338A519DE788e95` | all five |
+| `PropAMMSwapDoor` | `0x2602b4eCe95f2c2Eb39b11012Bd9E90320280cb1` | all five |
+| `PropAMMFeeDoors` (fee-door factory) | `0x85eCC0d5747c76d928AB50AC7697D3B8d99120A4` | Ethereum (keep `feeDoorFactory` unset until per-listing fee doors are opened) |
+| `FLAMMFactory` | `0x3a3c16fc371CE630Dd4E672b7fDEC632DAD7Ea69` | all five |
+| `PropAMMLauncher` | `0x2E95bEe8dC99C8d3B39960b18692F618de3becc9` | all five |
+| `MMRouter` | `0x45B01A518de2742F21f7083ef6A8cd90622f249b` | all five |
+| `PriceFeed` | `0x45f0A880759A4F8dc15e3d7840A44C07Afa82dC6` | all five |
+| `PropAMMBlockDoor` (BAP-710 block door) | `0x5c763d9c322ab8E6e5EF550d4B9793aE67b9E93d` | BNB Chain |
 
 The source reads one generation of the front: the one whose desks answer a 128-bit quote. A front creates every desk
 contract itself, from code no upgrade of it may change, so the source reads the desk code hash from the front
 (`CELL_CODEHASH()`) and no setting names one. The front must be of its chain's lane kind (`LANE_KIND()`: 0 on
 Ethereum, 2 on BNB Chain, 1 on the storage chains), else it is refused (`ErrLaneKind`): the kind says how its makers'
-updates land, which is what each chain's read path rests on. A front whose desks keep their quotes in another storage
-layout needs a release of this source. A front's `doorView` answers 25 words, the listing's step base last: an answer of
-any other length is refused by name (`ErrGeneration`), never read as a listing never reserved.
+updates land, which is what each chain's read path rests on. Of a front's `doorView` the first 25 words are read, the
+listing's step base last: a shorter answer is refused by name (`ErrGeneration`), never read as a listing never reserved.
+
+**An upgrade of a front or a pool asks for nothing here**, since every output quoted is the door's own answer. Words a
+later front adds to `doorView` are passed over. Where a front stores its boards another way, each side's "left" is still
+the front's own, and only the sizes at its level ends are no longer asked. Two changes do need a release or a setting: a
+front that keeps its desks' quotes, its slot map or its listings' records in another layout, and a later pool version
+(Pools with hooks).
 
 Everything below holds on every chain unless a chain's section says otherwise.
 
@@ -67,17 +70,15 @@ map, an ids word or a `doorView` the front does not answer fails that front's po
 the doors listed before stay listed. An approved contract that is no desk of a configured front is logged once, by its
 address. The event parser learns the same listings, and maps a desk approved later from its next learning on.
 
-A listing bound to an approved desk is found from the front's slot map, which every binding on the front writes. An
-upgrade of a front waits its timelock and, with `implementations` unset, asks for no setting here. A config that wants to check each build before its
-listings are quoted names those it has checked in `implementations`: check that the ids word (slot 11 of the front's
-storage namespace, the last desk id at bits 56 to 87 and bit 255 set once it is initialized) and the slot map (slot 19,
-keyed `(desk << 8) | pair slot`) are laid out as this source reads them, and so are a listing's record and the sources
-map (`abi.go`, `rungs.go`).
+A config that wants to check each build of a front before its listings are quoted names those it has checked in
+`implementations`: check that the ids word (slot 11 of the front's storage namespace, the last desk id at bits 56 to 87
+and bit 255 set once it is initialized), the slot map (slot 19, keyed `(desk << 8) | pair slot`), a listing's record and
+the sources map are laid out as this source reads them (`abi.go`, `rungs.go`).
 
 Anyone may open a desk, a listing and a price source on the front, so nothing is quoted for being there. A listing is
 listed and quoted only where:
 
-- **its maker is approved**: its desk's contract is one `approvedDesks` names (Config). The set is empty by default;
+- **its maker is approved**: its desk's contract is on the protocol's list, or on yours (Config);
 - its door is open and genuine: the CREATE2 child of the configured factory under the factory's own `DOOR_CODEHASH()`,
   with immutables naming the configured front, the listing and its pair. Anyone may open a listing's door
   (`open(listing)` on the factory). A listing without one is left out, and nothing is logged;
@@ -88,10 +89,8 @@ listed and quoted only where:
 - its tip cap is at least `minTipCapWei`, or 0, which on a builder build (Ethereum, BNB Chain) means no cap and on
   a storage build (Base, Arbitrum One, Robinhood Chain) fills nothing, so such a listing is idle there. A fill sent at
   a higher priority fee than its listing's cap reverts (`TipCapped`), and nothing in a route says what the taker will
-  tip, so the cap is also in the pool meta (`tipCapWei`);
-- each side's "left", as the source reads it from the quote's high half and the side's board, is the chain's own
-  answer in `doorView`, and the listing is not under its dark flags (its controls refuse every fill, it is frozen, or
-  its maker paused it);
+  tip, so the cap is also in the pool meta (`tipCapWei`). A listing left out for its cap is logged once;
+- it is not under its dark flags: its controls refuse every fill, it is frozen, or its maker paused it;
 - its pool is of version 5, or a later one `poolCodeVersions` names, and has no compliance hook a swap can meet, as the
   pool itself answers at each refresh (Pools with hooks);
 - on Ethereum and BNB Chain, its maker's update for the next block is in a `/state` answer (Ethereum, BNB Chain). A
@@ -103,18 +102,17 @@ phase may begin under two seconds after its open phase ends (its `closedAfter` l
 
 **Pools with hooks.** A pool of version 5 (`poolCodeVersion()`) may name a compliance hook and up to four safety hooks.
 Its operator can change them after a delay, or at once while only its curator's money is in the pool, and its guardian
-can tighten a compliance hook at once. The door's `quote`
-asks the pool its room alone, under each safety hook's cap. A fill also asks the compliance hook about its caller and
-its recipient, and each safety hook about the fill made (`afterFill`), and reverts where one refuses. So every refresh
-asks the pool, in the head read's own multicall, at the block the refresh's other reads are pinned to, and a listing the
-list above would quote is:
+can tighten a compliance hook at once. The door's `quote` asks the pool its room alone, under each safety hook's cap. A
+fill also asks the compliance hook about its caller and its recipient, and each safety hook about the fill made
+(`afterFill`), and reverts where one refuses. So every refresh asks the pool, in the head read's own multicall, at the
+block the refresh's other reads are pinned to, and a listing the list above would quote is:
 
 | The pool answers | The listing is |
 |---|---|
 | version 5, and a `complianceConfig()` no swap is asked under: no hook, a deposit list (`hookType` 0), or a mask with neither the swap caller's bit (`1 << 1`) nor the swap recipient's (`1 << 2`) | quoted |
 | version 5, and a compliance hook of `hookType` 1 whose mask has either swap bit | not quoted, and read every 5 s |
 | any other version | as version 5 where `poolCodeVersions` names it, else not quoted, and read every 5 s |
-| a view that reverts, or answers anything but its own layout to the byte (short, long, an address or a number out of range) | not quoted for that refresh |
+| a view that reverts, or answers anything but its own layout to the byte (short, long, an address or a number out of range) | left as the last refresh had it, to that state's end |
 
 Each listing is held to its own pool's answers, so one pool's costs no other listing its quote.
 
@@ -128,9 +126,10 @@ on quoting it. A hook of either kind set after a refresh's block is seen by the 
 between can meet it. Each costs the taker a reverted transaction, as a `NoWord` does (Ethereum), never funds: no token
 moves.
 
-**A later pool version.** `poolCodeVersions` names pool versions to read as version 5 is, by the table above, exact
-answers included. Name one only after checking that its pool build keeps the views this source reads
-(`poolCodeVersion`, `complianceConfig`, `venueCount`, `venueInfo`) and the swap interface.
+**A later pool version.** The pool raises this number only when an integrator has to change something.
+`poolCodeVersions` names later ones to read as version 5 is, by the table above. Name one only after checking that its
+pool build keeps the views this source reads (`poolCodeVersion`, `complianceConfig`, `venueCount`, `venueInfo`,
+`swapSteps`) and the swap interface.
 
 **Price sources.** A source's code runs inside the quote and again inside the fill, and it can tell the two apart, so a
 hostile one can fill a real transaction for less than the `eth_call` quoted, down to the route's minimum output. Which
@@ -156,30 +155,29 @@ also writes its price contract, so there it is not quoted in its closed phase wh
 ## Pricing
 
 The source runs none of the front's pricing. Each refresh reads the listing, its pool's balances and hooks and the
-front's clock at one block, then asks the door's own `quote` at a ladder of sizes in both directions in one multicall
-pinned to that block:
+front's clock at one block, then asks the door's own `quote` at a ladder of sizes in both directions, all pinned to
+that block:
 
 - Sizes come from the shared `ladder` grid, dense at the last ladder's knee, and each side's top (the door's
   `quoteFillable` of the most the front takes). A size the door refuses is no point. A direction's ladder is the run of
   passing sizes up to the first refusal or falling output, at most 64 points. No size is asked in the top 0.1% of the
   depth (`depth - depth/1024` is asked in its place): a fill is all or nothing, so one near the depth reverts once a
   price moves for the taker before it lands. Where a refresh takes the quotes asked ahead (**Node load** below), each
-  size is up to 1/2048 off the one it draws, so the last can lie nearer to the depth. On Ethereum and BNB Chain a refresh
-  no answer covers writes no ladder once the last state has ended, so the tracker keeps the listing's last ladder and
-  draws the next quoted refresh's grid from it (sizes only, never a price).
+  size is up to 1/2048 off the one it draws, so the last can lie nearer to the depth. On Ethereum and BNB Chain a
+  refresh no answer covers writes no ladder once the last state has ended, so the tracker keeps the listing's last
+  ladder and draws the next quoted refresh's grid from it (sizes only, never a price).
 - A side's quote states its size in its high half (`doorView`'s `depth[0]`): a hard total in board units of the token
   the side pays, net of everything the side has paid past the edge its maker's reference names (rounded up); a first
   tier at the side's quoted price; and up to 16 rungs, each a step further from the anchor, the step `(m + 1) x base x
   2^x` with the listing's step base. The source reads it to the unit (`quote_high.go`, ported from the front with the
-  front's own test vectors), and only for sizes and checks:
-  - each side's "left" must be the chain's own `depth[2]` (the bid) and `depth[3]` (the ask), else the listing is not
-    quoted, and a ladder whose top passes it is dropped;
-  - a side with nothing left (sold, or off by its quote) is asked nothing;
+  front's own test vectors), and only for sizes, where it leads to the "left" the front itself answers:
+  - a side with nothing left (`depth[2]`, the bid's, or `depth[3]`, the ask's: sold, or off by its quote) is asked
+    nothing, and a ladder whose top passes it is dropped;
   - the grid holds every level's end but the last's, and the middle of each level: between two sizes the walk is on one
     level, at one price. On a listing that reads no price the ends are exact, but for that 1/2048; on one that reads a
     print the fence can hold the first levels to its price, and a size then lies near its level's end. A listing with a
-    credit mode gets no level sizes, but a few about the end of its pool's own tokens (below), and once it has a ladder
-    none past its side's last level.
+    credit mode gets the levels' ends without their middles, a few sizes about the end of its pool's own tokens (below),
+    and once it has a ladder none past its side's last level.
 - The grid starts a little over the listing's minimum fill (credit mode or none), read from its settings word in the
   head read, so a route planned at a ladder's first point still fills where a little less arrives. With the quote in the
   minimum is an input, and the size is 1/1024 over it; with the base in it is an output, and the size is 1/256 over the
@@ -191,16 +189,15 @@ pinned to that block:
   refuses the read, as one behind the block does, or runs the first read of a `/state` answer outside the answer's
   block, fails the refresh, and the state held stands. One that refuses block overrides altogether fails every refresh
   on Base, Arbitrum One and Robinhood Chain.
-- The simulator never pays more than the door at the refresh block. The front's output is a floored concave function
-  of the input: at a sampled size the simulator pays the door's answer, between two sizes the floored chord, and under
-  the smallest or past the largest nothing. A fill is all or nothing: the front refuses an order its walk does not take
-  whole.
+- The simulator never pays more than the door at the refresh block. The front's output is a floored concave function of
+  the input: at a sampled size the simulator pays the door's answer, between two sizes the floored chord (the point
+  below, where the span bends the other way), and under the smallest or past the largest nothing. A fill is all or
+  nothing: the front refuses an order its walk does not take whole.
 - **Exact-out (`CalcAmountIn`).** Inverts `CalcAmountOut` through the public exact-in entry under the same gates,
   custody and shared swap limits, returning the least input whose quote reaches the requested output (or
   `RemainingTokenAmountOut` where capped); `CanSwapFrom`/`CanSwapTo` list only quotable directions.
 - A size the pool pays from its own tokens is no more than it holds of the output token; a routed size draws the rest
-  from the pool's lender. Listings of one pool share a swap limit keyed by
-  pool and token.
+  from the pool's lender. Listings of one pool share a swap limit keyed by pool and token.
 - **One fill a direction in a route.** The front moves a side's board by each fill's output, rounded up to a board
   unit of the output token, so a later fill of the same side can start past a level's end, or find the side's total
   reached, where the route's own amounts would not. A listing with a credit mode takes one fill a route in all, since
@@ -226,7 +223,8 @@ pinned to that block:
   more, at once. It depends on the state alone, so it falls due whether it is asked once or many times. What that asks
   of the urls and the node is bounded by the router's scheduler tick and by the front's shared `/state` fetch and head
   probe (100 ms on BNB Chain). A listing not quoted for a standing reason (its desk not approved, its tip cap, its
-  credit mode, tied, its pool's version or compliance hook, not live) is read every 5 s. A retired listing never fills again, and its `timestamp` stays its last live block's.
+  credit mode, tied, its pool's version or compliance hook, not live) is read every 5 s. A retired listing never fills
+  again, and its `timestamp` stays its last live block's.
 - **Logs.** The event parser (a `poolfactory` decoder) maps the logs that move a listing to its door, a batch at a time
   (`Decode`, which maps the last of a contract's logs of one event that name the same listing, desk or caller) or one
   log at a time (`DecodePoolAddressesFromFactoryLog`, which maps the first of them in each block where a log carries its
@@ -238,28 +236,36 @@ pinned to that block:
   `LaneFill`, so a post it does not log is quoted at the listing's next scheduled refresh. A refresh its logs ask for
   fails where the node is behind their block.
 - **Node load.** The tracker keeps, a listing, what the chain's head fixes, under the head's hash (never its number, so
-  a head replaced at the same height reads again), and the result priced under the bytes of the listing's own override.
-  The head's hash is asked of the node once a front per 250 ms, 100 ms on BNB Chain (`eth_getBlockByNumber`), whatever
-  the number of its listings, and once more where a log names a block past it. The head read under an override asks, in
-  its own multicall, the door's quotes at the sizes the listing's last quoted refresh drew for the next, and beside it,
-  in the same batch, the window's samples at them. A refresh takes them where each is within 1/2048 of the size it draws
-  itself; after a fill, or a larger move of the price, it reads the pinned read after the head read, 1 `eth_call` more
-  (`TestBuilderAsksAheadAcrossASmallPriceMove`). Every gate is decided on the head read as before, and a listing a gate
-  refused under its answer asks nothing ahead until it is quoted again. At a new head the head read is asked beside the
-  head's facts, on the binding and slots of the head before, and is asked again where the facts name others. A refresh
-  of a quoted listing that reads a price source (a primary and a backup), on Ethereum, then makes at a new head 2
-  `eth_call` and 3 `eth_getStorageAt` (on a tracker's first refresh, which reads the front's code hashes and holds no
-  sizes, 5 and 7; 6 and 7 where the listing and its word carry into the next block); at a new head no answer covers yet,
-  1 `eth_call` and 3 `eth_getStorageAt`; at the same head under a new override (the maker's update), 1 `eth_call`; at
-  the same head under the same override, no node call (`TestBuilderRefreshNodeLoad`,
-  `TestBuilderHeadCacheSavesTheNodeCalls`, `TestBuilderPrefetchedReadIsTheReadItSaves`,
-  `TestBuilderNewHeadAsksTheHeadReadBesideTheFacts`, `TestBuilderListingNoAnswerCoversReadsTheFactsAlone`,
-  `TestPrefetchedReadPassesNoGate`, `TestBuilderListingsRefreshedTogetherShareOneStateFetch`). The listings of a front
-  refreshed within 250 ms (100 ms on BNB Chain) share one `/state` read of each url, and one more where a log names a
-  newer block. On BNB Chain the window also samples the second after the target block's, and the head read asks the
-  millisecond precompile, one more call in the facts read, the head read and every window sample. At the head a refresh
-  makes 3 to 16 `eth_call` by the listing's kind, and on a guarded source one more for each block of its lane's hold, at
-  most 2 s of them.
+  a head replaced at the same height reads again), and the result priced under the listing's own words: another
+  listing's new word on the same desk contract costs nothing. The head's hash is asked of the node once a front per 250
+  ms, 100 ms on BNB Chain, whatever the number of its listings, and once more where a log names a block past it; the
+  `/state` urls are asked at the same pace. The head read under an override asks, in its own multicall, the door's
+  quotes at the sizes the last quoted refresh drew for the next, and beside it, in the same batch, the window's samples
+  at them. A refresh takes them where each is within 1/2048 of the size it draws itself; after a fill, or a larger move
+  of the price, it asks again, one read more. A refresh of a quoted listing that reads a price source (a primary and
+  a backup), on Ethereum, then makes these reads, each one `eth_call`, or one for every 48 calls where its sizes ask more
+  than that (below):
+
+  | At | reads | `eth_getStorageAt` |
+  |---|---:|---:|
+  | a new head | 2 | 3 |
+  | a tracker's first refresh (6 calls where the listing and its word carry) | 5 | 7 |
+  | a new head no answer covers yet | 1 | 3 |
+  | the same head, a new word of the listing's | 1 | 0 |
+  | the same head, the same word | 0 | 0 |
+
+  On BNB Chain the window also samples the second after the target block's, and the millisecond precompile is one more
+  call in each read. At the head a refresh makes 3 to 16 reads by the listing's kind, and on a guarded source one
+  more for each block of its lane's hold, at most 2 s of them.
+- **What a node must allow.** The sizes of both directions go in `eth_call`s of at most 48 of their calls each, which
+  name no gas limit, all in one JSON-RPC batch, pinned to one block and under the same overrides. Each opens with the
+  block's own reads, and where one is refused or ran in another block the whole read fails, so no side is shown with
+  sizes missing. A credit listing asks up to three calls a size: 45 sizes and 135 calls on the tests' listing of one
+  level a side, some 75 and 225 with the most levels a side can have (17). That is 3 to 5 `eth_call`s for each block
+  sampled, of about 40 to 70 kB of calldata together. A batch holds at most 50 requests, and a larger one goes in
+  several at once. On a copy of BNB Chain with new loans open at Venus on both sides, the dearest `eth_call` of 48 took
+  13.7 million gas. A node grants 50 million by default (geth's `--rpc.gascap`). Where one runs out all the same, that
+  refresh fails and the tracker's next ones ask half as many calls in one, down to 12.
 
 ## Execution and gas
 
@@ -273,41 +279,56 @@ Two execution routes are supported, selected per listing at refresh time:
   for exactly the input and calls `swapSender`, which pulls it whole. The front's build decides.
 - **Fee door route** (when `feeDoorFactory` is set on the front in config and the listing's fee door is open and
   verified): the tracker reads `FRONT()` and `DOOR_CODEHASH()` once from `feeDoorFactory`, derives each listing's
-  `PropAMMFeeDoor` address locally via CREATE2 (no `doorOf` call), verifies deployed contract bytecode (rejecting
-  empty code and 23-byte EIP-7702 delegations) and matching immutables (`FRONT`, `LISTING`, `TOKEN0`, `TOKEN1`,
-  `MAX_EXTRA_FEE_PPM == 50_000`), and carries the verified address in `Extra.FeeDoor` and
-  `PoolMeta.feeDoor` (`Extra` is the sole source of truth, so emptying `feeDoorFactory` switches every pool back to
-  the front on its next refresh). Of `CLAIMANT`, the account the door's fees go to, it checks only that it is set and is
-  not the front: check it is yours before setting `feeDoorFactory`. Any factory or door lookup failure logs once, backs
-  off (`backoff`), and routes that
+  `PropAMMFeeDoor` address locally via CREATE2 (no `doorOf` call), verifies deployed contract bytecode (rejecting empty
+  code and 23-byte EIP-7702 delegations) and matching immutables (`FRONT`, `LISTING`, `TOKEN0`, `TOKEN1`,
+  `MAX_EXTRA_FEE_PPM == 50_000`), and carries the verified address in `Extra.FeeDoor` and `PoolMeta.feeDoor` (`Extra` is
+  the sole source of truth, so emptying `feeDoorFactory` switches every pool back to the front on its next refresh). Of
+  `CLAIMANT`, the account the door's fees go to, it checks only that it is set and is not the front: check it is yours
+  before setting `feeDoorFactory`. Any factory or door lookup failure logs once, backs off (`backoff`), and routes that
   listing to the front without failing the refresh. On a door route, `PoolMeta.approvalAddress` is the fee door, and
   executor data is four words: `abi.encode(front, listing, feeDoor, extraFeePpm)` (or five words with `minAmountOut`).
-  **Word 3 (0-indexed; 4th word, bytes 96..127: `extraFeePpm`) is written by the router's encoder per swap and is
-  never carried in `PoolMeta`; this source always quotes GROSS output (identical to the front route's quote).** The
-  adapter checks the door has contract code and that its `FRONT()` and `LISTING()` match words 0 and 1, and then pays
-  as on the front route: the pool the front names, ahead of the door's `swapPaidWithExtraFees`, or, where it names
-  none, through an approval of `feeDoor` for exactly the input and `swapWithExtraFees`.
+  **Word 3 (0-indexed; 4th word, bytes 96..127: `extraFeePpm`) is written by the router's encoder per swap and is never
+  carried in `PoolMeta`; this source always quotes GROSS output (identical to the front route's quote).** The adapter
+  checks the door has contract code and that its `FRONT()` and `LISTING()` match words 0 and 1, and then pays as on the
+  front route: the pool the front names, ahead of the door's `swapPaidWithExtraFees`, or, where it names none, through
+  an approval of `feeDoor` for exactly the input and `swapWithExtraFees`.
 
 Quotes come from the door's `quote`, which answers the gross output the front's fill pays.
 
-**Gas by size.** On a credit listing the tracker calls `swapSteps(tokenIn, tokenOut, 0)` in both
-directions. Each reply with bit 255 set supplies its direction's step ceiling, crossing flag
-(bit 253) and multiple-lender flag (bit 254). A size must match its own direction's reply.
-A missing or invalid reply leaves direct custody available in that direction. The simulator uses the same charge for exact input and exact
-output at that size. It leaves a gap between samples with different charges.
+**Gas by size.** On a credit listing the tracker calls `swapSteps(tokenIn, tokenOut, 0)` in both directions. Each reply
+with bit 255 set supplies its direction's step ceiling, crossing flag (bit 253) and multiple-lender flag (bit 254). A
+size must match its own direction's reply. A missing or invalid reply leaves direct custody available in that direction.
+The simulator uses the same charge for exact input and exact output. Between two samples of different charges, as about
+the size of the loan, it pays the chord at the lower charge: the front plans the output before the pool picks its step.
+It quotes nothing between two samples where a size between them was left out or its output fell, where the number of
+lender steps changes, or, on a pair with a Lista lender or with two lenders that lend, where a step is another. Lista
+leaves no loan under about 15 dollars, so a pool can refuse a payback that would leave less: of a small loan, where the
+collateral left over doesn't cover the 15 dollars, or of any loan while the pool is stopped. With two lenders a pool can
+split a loan, refuse a larger one, and give one larger still from the second alone. On such pairs the sizes past a
+refused one are quoted where they take another step; elsewhere a refused size ends the side. Nor is anything quoted
+between the end of the pool's own part and the first size past it.
+Each refresh samples every such gap at its two ends and at two sizes between them, so within a few refreshes it narrows
+to about 1/128 of the size, or to at most three times the stretch the pool itself refuses there.
 
-A direct fill from the pool costs 112,000 gas. A fill from its own tokens through its swap costs
-230,000. For a single lender step the charge depends on the operation.
+A direct fill from the pool costs 112,000 gas. A fill from its own tokens through its swap costs 230,000. A single
+lender step is charged by its operation and its lender:
 
-| Operation | Morpho Blue | Venus |
-|---|---:|---:|
-| Repay part of a loan | 490,000 | 1,265,000 |
-| Repay in full and release collateral | 515,000 | 1,300,000 |
-| Release collateral with no debt | 440,000 | 1,265,000 |
-| Take a first loan | 555,000 | 1,700,000 |
-| Add to a loan | 565,000 | 1,500,000 |
+| Operation | Morpho Blue | Aave V3 | Lista | Venus |
+|---|---:|---:|---:|---:|
+| Repay part of a loan | 490,000 | 650,000 | 705,000 | 1,265,000 |
+| Repay in full and release collateral | 515,000 | 650,000 | 670,000 | 1,300,000 |
+| Release collateral with no debt | 440,000 | 440,000 (not measured) | 650,000 | 1,265,000 |
+| Take a first loan | 555,000 | 690,000 | 780,000 | 1,700,000 |
+| Add to a loan | 565,000 | 690,000 | 725,000 | 1,500,000 |
 
-Other eligible one-step lenders retain the flat charge. Two Morpho Blue steps are charged in execution order.
+A step of any other lender is charged the flat 440,000 until it is measured, and may cost more, as may Aave V3's release
+of collateral. Morpho Blue's figures stand under the least first fill measured of their kind on Ethereum; Venus's are
+estimates from fewer fills on BNB Chain. On Base's live pool the first loan at Morpho Blue cost about 549,000, 1% less
+than its charge, and in simulations there a later first loan and a full repayment cost 13 to 15% less. Lista's come from
+the pool's own swap on a copy of BNB Chain, not through the front, at the cheapest of three BTCB markets, plus what the
+front and the adapter add; Aave V3's from swaps at the pool on Base's state, plus the same.
+
+Two Morpho Blue steps are charged in execution order:
 
 | First step | Second step | Net gas |
 |---|---|---:|
@@ -324,12 +345,13 @@ Other eligible one-step lenders retain the flat charge. Two Morpho Blue steps ar
 | Release collateral | Add to a loan | 805,000 |
 | Repay in full | Add to a loan | 735,000 |
 
-A full repayment followed by a first loan on Venus costs 2,430,000. Other eligible two-step
-combinations without a row use that same upper charge. For Morpho Blue these include a release
-followed by a repayment and a partial repayment followed by another step. The tracker sets `SwapInfo.GasLimit`
-separately for each direction, including sizes filled from the pool. It uses 3,500,000 for up
-to one step or two Morpho Blue steps and 4,000,000 where another two-step combination is reachable or two steps are possible and
-the lender list is unreadable. An unreadable header uses the two-step ceiling for the limit.
+A full repayment followed by a first loan on Venus costs 2,430,000. No other pair of steps was measured, among them any
+with Lista or Aave V3, and on Morpho Blue a release followed by a repayment. Each is charged the larger of its two steps'
+own charges, which a swap that does both costs at least.
+
+The tracker sets `SwapInfo.GasLimit` for each direction, sizes filled from the pool included: 3,500,000 for up to one
+step or two Morpho Blue steps, and 4,500,000 where another pair of steps is reachable, or two steps are and the lender
+list is unreadable. An unreadable header uses the two-step ceiling for the limit.
 
 **Flat gas.** If both zero-input calls revert, the tracker skips per-size step reads and retains
 the two-class ladder. The following figures apply to those pools.
@@ -341,34 +363,29 @@ the two-class ladder. The following figures apply to those pools.
 | its lender (a credit route), Venus (`venueInfo` kind 2, a cToken market) | 1,100,000 | 1,355,579 | 1,146,263 more |
 | its lender, of any other kind | 440,000 | 443,192 (Morpho Blue) | 213,120 more (Morpho Blue) |
 
-A new pool, pair, price source, chain or lender asks for no figure of its own: a lender without one is charged 440,000.
-Where a route may draw on several lenders of the pair the front picks one at the fill, and the least of their figures is
-charged. The front answers alike, as routed, for a size the pool's own swap pays from its own tokens and for one it pays
-through a lender. While the pool is neither paused nor stopped by a safety hook (tripped or used up), that swap neither
-borrows nor repays for a size its own tokens cover, though near their end, within the pool's price band (1 % on the
-pools measured), it reads its lender. So on a side the front routes whole, a size the pool's balance covers is charged
-the second figure and any larger one its lender's. On a side the pool pays straight in part, every routed size is
-charged its lender's: where that part ends short of the balance, the same bucket or cap holds the pool's own swap, or
-the rest is tokens it does not spend, and it borrows.
+A new pool, pair, price source, chain or lender asks for no setting. Where a route may draw on several lenders of the
+pair the front picks one at the fill, and the least of their figures is charged. The front answers alike, as routed, for
+a size the pool's own swap pays from its own tokens and for one it pays through a lender. While the pool is neither
+paused nor stopped by a safety hook (tripped or used up), that swap neither borrows nor repays for a size its own tokens
+cover, though near their end, within the pool's price band (1 % on the pools measured), it reads its lender. So on a
+side the front routes whole, a size the pool's balance covers is charged the second figure and any larger one its
+lender's. On a side the pool pays straight in part, every routed size is charged its lender's: where that part ends
+short of the balance, the same bucket or cap holds the pool's own swap, or the rest is tokens it does not spend, and it
+borrows.
 
 - **What was measured** (`gas_test.go` holds the extremes): what a fill adds to its transaction's receipt, that is the
   adapter call frame's gas less the refund the fill earns through Kyber's executor, which keeps one base unit of each
   token it has routed; the first fill of its pool and of its lender in the block, to a receiver that holds some of the
   token already, on forks of Ethereum (blocks 26685400 and 26685860, wstETH/WETH on Morpho Blue) and of BNB Chain (block
-  140838285, USDT/USDC on Venus). No fill was measured on Base, Arbitrum One or Robinhood Chain: in the contracts' own
-  tests a fill on a price print costs 7,000 to 8,000 more gas on the build those chains run, and one on a maker's word
-  alone was not compared.
-- **The least fills.** From the pool's own tokens, 112,523: a listing with no credit mode, on a stored price, a fill
-  that takes all the pool holds of the output. Through Morpho Blue, 443,192: a pool that owes nothing, a fill that takes
-  all its collateral back, which the lender pays to the taker itself. Through Venus, 1,355,579: a pool that owes nothing
-  and can borrow in one direction only, a fill that takes all its collateral back.
-- **By way of the pool's own swap**, measured in simulated blocks on the pools of the two chains, their cheap fill
-  switched off: on Ethereum's wstETH/WETH pool (block 26694768) 276,649 with wstETH in and 277,550 with WETH in; on BNB
-  Chain's USDT/USDC pool (block 141069933) 239,280 with USDC in and 245,830 with USDT in, and 232,581 as the least, once
-  its cap a swap and the proxy in front of USDC are taken away. That swap reads the pool's price feed, which takes
-  88,818 gas where wstETH is priced by way of stETH and 47,608 for two plain feeds: the two pools differ by less than
-  that. The dearest took all the pool held of the output: 372,441 on the fork of Ethereum at block 26685400, to a
-  receiver that held none of it, and 1,220,404 on BNB Chain, where the swap read Venus.
+  140838285, USDT/USDC on Venus). On Base only the parts named above were measured, on Arbitrum One and Robinhood Chain
+  nothing: in the contracts' own tests a fill on a price print costs 7,000 to 8,000 more gas on the build those chains
+  run, and one on a maker's word alone was not compared.
+- **The least and the dearest.** From the pool's own tokens the least fill, 112,523, was on a stored price and took all
+  the pool held of the output. By way of its own swap it was 232,581, on BNB Chain with no cap a swap and no proxy
+  token: most of that swap's difference between two pools is the price feed it reads (47,608 gas for two plain feeds,
+  88,818 where wstETH is priced by way of stETH); near the end of its own tokens it reads its lender, 1,220,404 at
+  Venus. Through a lender the least fills, 443,192 on Morpho Blue and 1,355,579 on Venus, each took all the collateral
+  back from a pool that owes nothing.
 - **What can cost less than its figure.** A route after another that touched its lender in the same block, 413,324 on
   Morpho Blue. At the second figure, a pool that reads a lighter price feed than two plain ones, or none, having no
   price band: no such pool was measured.
@@ -384,8 +401,8 @@ the rest is tokens it does not spend, and it borrows.
   safety hooks), 380,041 from them by way of the pool's own swap (1,228,021 where it read Venus) and 2,315,263 through a
   lender. Every size of a flat-gas credit listing carries a limit, `SwapInfo.GasLimit`, of 3,500,000, that route and
   half of it: a size quoted inside the custody too, since the front classes a fill as it lands, and sends it through the
-  route where another fill has taken the custody since. The limit was measured on Morpho Blue and Venus, on pools with
-  one lender a direction.
+  route where another fill has taken the custody since. The limit covers the dearest fill measured at each lender of the
+  table, on pools with one lender a direction.
 
 ## Ethereum
 
@@ -394,20 +411,23 @@ print) lands only in a block a builder built with it ahead of a fill, and stands
 quote, for the block after it too. At the head a door refuses every size, or answers at the price of a block that is
 over. So on chain 1 the source reads the state the next block will hold:
 
-- **The read path.** Each front names a `titan` block: the urls answering `titan_getPammStateOverrides` (or
+- **The read path.** Each front has a `titan` block, the protocol's own url where the config names none. A builder's own
+  url is nearer to its blocks: name those you have, and put them first. They answer `titan_getPammStateOverrides` (or
   `titan_getPammVenues`, set by the front's `stateMethod`; the old method stays the default, and either answer shape is
   read whichever method asked), dialled and awaited in parallel as Kyber's `titan` package does, until every url has
   answered or failed, or until the merge window expires after the first answer that holds an account, or the fetch
   timeout (`defaultStateTimeout`, 1 s on Ethereum; 400 ms on BNB Chain). Where no url answers, the refresh fails and the
-  state held stands to its own end. An answer names its target block, its beacon
-  slot and, per quote contract, the slots that block's update writes; a venues answer names them per venue, and its
-  venues are grouped by block and slot, each read at the slot it names. An answer above 4 MiB (`maxStateBytes`),
-  counted unpacked and whole, whatever stands behind its JSON, is a failed read of its url, and so is a redirect. A
-  log names a url by its scheme, its host and its place in `titan.urls`. So a key in the host's name is shown, and one
-  in the user name, the path or the query only where the host's own error page repeats it outside a url.
-- **One answer per listing.** The answers are never merged: a listing is read from the first answer, in the configured
-  url order, of those for the head's next block, that holds the listing's own update whole. Another url's answer has no
-  part in it. Another entry of the same answer has one only where it writes one of the listing's own two contracts: its
+  state held stands to its own end. An answer names its target block, its beacon slot and, per quote contract, the slots
+  that block's update writes; a venues answer names them per venue, and its venues are grouped by block and slot, each
+  read at the slot it names. An answer above 4 MiB (`maxStateBytes`), counted unpacked and whole, whatever stands behind
+  its JSON, is a failed read of its url, and so is a redirect. A log names a url by its scheme, its host and its place
+  in `titan.urls`. So a key in the host's name is shown, and one in the user name, the path or the query only where the
+  host's own error page repeats it outside a url.
+- **One answer per listing.** The answers are never merged: a listing is read from one answer of those for the head's
+  next block that hold the listing's own update whole. Where several do it is the one whose word would stand on chain:
+  the largest version, then the latest maker time, as the desk contract orders the words of one block, then the url
+  order; a word carried from the block before gives way to any for the block itself. Another url's answer has no part in
+  it. Another entry of the same answer has one only where it writes one of the listing's own two contracts: its
   desk contract or, for a listing that reads a print, its price contract. Where two entries write the listing's words
   there differently, or any entry writes a slot of the desk contract that is no quote or firm word, the listing is not
   read from that answer. It is not quoted where its source keeps the print at another address than its own. A
@@ -419,21 +439,22 @@ over. So on chain 1 the source reads the state the next block will hold:
   entry whose `stateOverride` cannot be read is the account's it stands under: its key, or its `quoteAddress` in a
   venues answer. An answer that names either contract for the next block at two slots covers none of those listings.
 - **The slot rule** (`slot_rule.go`). A maker has one desk contract, the CREATE2 child of the front under its
-  `CELL_CODEHASH()`. An answer covers a listing only where it
-  writes the listing's quote word with the target block's stamp, of the desk epoch the head holds, with the desk not
-  stopped. An answer that writes any other kind of slot of the desk contract covers none of that desk's listings.
+  `CELL_CODEHASH()`. An answer covers a listing only where it writes the listing's quote word with the target block's
+  stamp, of the desk epoch the head holds, with the desk not stopped. An answer that writes any other kind of slot of
+  the desk contract covers none of that desk's listings.
 - **What is read.** A listing is read only from an answer whose block is the head's next and whose `slot` is the head's
   slot plus one: after a missed slot nothing new is read until the next block. Every sample runs pinned to the head with
-  the target block's number and time as block overrides and, as state overrides, the listing's quote contract and bound
-  price contracts alone. Where both the listing and the quote carry, the next block is sampled too and the lower output
-  of each size kept.
+  the target block's number and time as block overrides and, as state overrides, the listing's own words of its desk
+  contract and its bound price contracts alone. Where both the listing and the quote carry, the next block is sampled
+  too and the lower output of each size kept.
 - **Validity.** The maker writes a new word for each block. A route is found on a state some seconds old and lands
   blocks later, where its fill reads that block's word. So a state is quoted until a newer one replaces it, for at most
   10 s past its own block (`validUntilMs`) less the allowance (`allowanceMs`: `inclusionAllowance`, 1 s by default
   here). A refresh that no answer covers, which each new head begins with, leaves the state it finds, unless the head
   itself stops the listing: its desk stopped or no longer approved, the listing retired, frozen, paused by its maker or
-  refused for its controls, or one of the standing reasons (Refresh) as last read. `validUntil`, in whole seconds, is
-  for a reader that predates `validUntilMs`.
+  refused for its controls, or one of the standing reasons (Refresh) as last read. A pause of the whole front shows in
+  no such field: the door's quote refuses under it, so the state goes with the next covered refresh, or at its end.
+  `validUntil`, in whole seconds, is for a reader that predates `validUntilMs`.
 - **The `NoWord` exposure.** A fill that lands in a block without the maker's update reverts at the front (`NoWord`),
   and the taker pays the reverted transaction's gas. The route's minimum output does not prevent it. A maker that stops
   posting without a word on chain, or whose pool is paused while none of its updates comes, is quoted until its last
@@ -451,13 +472,16 @@ adapter fills both; the gas differs several times over, so each size is charged 
 - The tracker reads `venueCount()` and up to eight `venueInfo` entries. It matches the pair in either
   direction. Loans and repayments count only live, unfenced lenders without bad debt. Only their
   kinds enter the gas limit.
-- A loan size needs a readable count of at most eight and an eligible lender at each original
-  venue ID named by the plan. An unreadable slot or a Moolah lender (kind 3) rules out sizes
-  that name it. Two lenders offering new loans on the same pair ID require bit 254 in the
-  direction using that pair. Flat routes need the complete list and no such duplicates.
-  Direct custody remains available.
-- When `swapSteps` reports a two-step boundary the tracker samples 1/256 below and above it.
-  It skips a size that changes class across the quote window and keeps the gap between classes.
+- A loan size needs a readable count of at most eight and an eligible lender at each original venue ID named by the
+  plan. An unreadable slot rules out sizes that name it. Lista (Moolah, kind 3) gives no loan under a least size, about
+  15 dollars: a pool that answers `swapSteps` refuses such a size in its own quote, so it is left out and the larger
+  ones stand, and on a pool that does not answer it a Lista lender rules out every routed size. So do two lenders
+  offering new loans on the same pair ID there, and an entry that can't be read. A pool that answers it names each
+  size's lender, so both are quoted, and a loan split between them where bit 254 is set in that direction. Sizes that
+  only the second one gives can stay unquoted, where no size a refresh asks falls among them. Direct custody remains
+  available.
+- The tracker skips a size whose number of lender steps or charge changes across the quote window, and quotes nothing
+  between the sizes beside it.
 - **Credit mode 3** also routes what the custody holds, at a fraction of a route's gas, and is not quoted.
 
 How a size is classed and quoted:
@@ -471,8 +495,9 @@ How a size is classed and quoted:
   as where the pool's cheap fill is off, the custody points are those the pool's balance covers.
 - No read says where the custody's part ends, so from its second refresh on a side is asked 1/256 under the input that
   pays the pool's balance and 1/256 over it. Where the front routes a size the balance would pay (a bucket, a cap or a
-  fee owed ends the part sooner), the sizes are about the middle of the two points, and the gap halves at each refresh,
-  down to about 0.8 %. A side that ends where its lender does is also asked its last top, and 7/8, 17/16 and 5/4 of it.
+  fee owed ends the part sooner), the gap between the two points narrows like every other (Gas by size). A side that
+  ends where its lender does is also asked its last top, and 7/8, 65/64, 17/16 and 5/4 of it: within a few refreshes at
+  most 1/64 of what it fills stays out.
 - The state's reserve of a token is what the pool holds of it, or the top of the ladder that pays it where that is more,
   so a pool that holds none of a token it may borrow still shows what it can pay. It is 0 where no ladder pays the
   token.
@@ -488,14 +513,17 @@ transactions that read it. A fill in another builder's block finds no update, un
 (`NoWord`). The source is in `valueobject`'s fallback set, so the router embeds a candidate edge and a fallback route:
 the swap then runs on another source instead.
 
-The builder is 48club, which only pushes its quotes: a front sets `stateMethod` to `pamm_subscribe` and names its
-websocket in `titan.urls` (`wss://pamm.48.club`). `club48.apiKey` is sent with the subscription: without a key 48club
-pushes only some of the venues. A frame's `blockNumber` is the block its quotes are for, as an answer's is. Where no
+The builder is 48club. With no setting the front is read from the protocol's own `/state` url. 48club's stream is
+nearer: set `stateMethod` to `pamm_subscribe` and name its websocket in `titan.urls` (`wss://pamm.48.club`). It then
+stands in place of the `/state` url: a front is read one way or the other, not both.
+`club48.apiKey` is sent with the subscription: without a key 48club pushes only some of the venues. A frame's
+`blockNumber` is the block its quotes are for, as an answer's is. The last frame of each of the last three blocks is
+kept, so a node that shows its head up to about a second late still finds the frame for the block after it. Where no
 frame came in the last 2 s, a refresh does not fail as it does where no url answers: it is one that no answer covers
-(Ethereum, Validity). A url that answers `titan_getPammStateOverrides` for chain 56 is read as on Ethereum.
+(Ethereum, Validity).
 
-BNB Chain's front is the builder build with Ethereum's desk code, so it is read as on Ethereum, through `/state`
-(`titan` is required), on BNB Chain's own clock:
+BNB Chain's front is the builder build with Ethereum's desk code, so it is read as on Ethereum, through `/state`, on BNB
+Chain's own clock:
 
 - **Blocks.** 450 ms apart (450.4 ms on average over the 30,000 blocks to 135,693,393). An answer's `slot` is its
   block's number, or absent, and gives no time. Its block must be the head's next. The target block is taken at the
@@ -511,8 +539,8 @@ BNB Chain's front is the builder build with Ethereum's desk code, so it is read 
   while that answers nothing, falls back to the block's second plus `ageSlackMs`. On live BSC geth, `0x70` answers the
   block's exact `milliTimestamp` at the head, and `eth_call` block overrides place the sub-second remainder (`0..999`)
   via `prevRandao` (`BEP-520`/`BEP-706`). Every refresh verifies `0x70` at the head (recovering `headMs` from `0x70`
-  when `eth_getBlockByNumber` omits `milliTimestamp`, and refusing if `0x70` disagrees with `milliTimestamp` — even
-  across seconds — or falls outside the head's second) and in each target, late (`(T+1).999`, covering the whole late
+  when `eth_getBlockByNumber` omits `milliTimestamp`, and refusing if `0x70` disagrees with `milliTimestamp`, even
+  across seconds, or falls outside the head's second) and in each target, late (`(T+1).999`, covering the whole late
   second) and carried (`+450 ms`) block override, failing closed if the node ignores `prevRandao`.
 - **Tip cap.** `minTipCapWei` defaults to 0.1 gwei. BNB Chain's base fee is 0; on 25 Nov 2026 a block's tips were 0.05
   gwei at the 10th percentile and 0.1 gwei at the 90th. A cap of 0 is no cap, as on Ethereum.
@@ -544,90 +572,61 @@ whole-second timestamp, on Arbitrum One and Robinhood Chain), so `inclusionAllow
   log is quoted at the listing's next scheduled refresh, a second after its state's block. A fill through the front's
   entries logs the front's `PoolFill` alone, which maps to the door.
 - **Tip cap.** A listing whose tip cap is 0 fills nothing on this build, so with no ladder it is idle.
+- **Short words.** A word's end counts in whole seconds, one of them kept for the fill to land: one posted in second M
+  that lives L seconds is quoted through second M + L - 2. A word of 2 s is hardly quoted at all: give it 5 s or more.
 
 ## Config
 
-A front takes where it is, its door factory and, on a builder chain, the `/state` urls; `approvedDesks` names the makers
-whose listings are quoted. Every address is a config field with no default. A `dexID` other than `efficient-prop` (or
-none) is refused: route finding knows the source by that id. What asks for a change of these settings later: a new maker
-(its desk), a chain's new front, and a pool version past 5. With `implementations` and `approvedSources` unset, a new
-pool, pair, lender, price source or safety hook, and an upgrade of a front, ask for none.
+On Ethereum, BNB Chain, Base, Arbitrum One and Robinhood Chain the chain is all a config needs:
 
-Ethereum's front, read through `/state`:
+```json
+{"dexID": "efficient-prop", "chainID": 8453}
+```
+
+What is left unset is then the protocol's own: the front and its door factory, Base's millisecond-time contract, the
+approved desks' list (`https://api.efficientdex.com/v1/<chain id>/approved-desks`) and, on Ethereum and BNB Chain, the
+`/state` url (`https://api.efficientdex.com/v1/<chain id>/state`). Whatever is set stands. Any other chain needs its
+fronts, their factories and its desks named. A `dexID` other than `efficient-prop` (or none) is refused: route finding
+knows the source by that id.
+
+**Enabling the source means the protocol's list decides whose desks are quoted.** A new maker, pool, pair, lender, price
+source or safety hook then asks for no change here. To choose the desks yourself, set `approvedDesksURL` to `"none"` and
+name them in `approvedDesks`: only those are quoted.
+
+Ethereum with a builder's own url first, and BNB Chain on 48club's stream:
 
 ```json
 {
   "dexID": "efficient-prop",
   "chainID": 1,
-  "approvedDesks": ["0x7B5E145257eCb84Aa35c748b9941df564750a1d0"],
-  "fronts": [
-    {
-      "address": "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
-      "doorFactory": "0x96aff8335B2Ad024557885e76338A519DE788e95",
-      "titan": {"urls": ["https://<api host>/v1/1/state"]}
-    }
-  ]
+  "fronts": [{"titan": {"urls": ["https://<builder's data host>", "https://api.efficientdex.com/v1/1/state"]}}]
 }
 ```
-
-The sample leaves `approvedDesksURL` out: it is added when the api serves the path, and until then `approvedDesks`
-rules. A desk's contract is the front's `deskCellOf` of its id: the CREATE2 child of the front under the front's
-`CELL_CODEHASH()`, at salt `(1 << 252) | desk`. The optional `feeDoorFactory` (landed Ethereum factory
-`0x85eCC0d5747c76d928AB50AC7697D3B8d99120A4`; keep unset until a listing's fee door is opened on chain) routes fills
-through a fee door where one is open.
-
-A front on Base (`8453`) is read at the head. It names no `titan`, but the chain's millisecond-time predeploy:
-
-```json
-{
-  "dexID": "efficient-prop",
-  "chainID": 8453,
-  "approvedDesks": ["<desk 1's contract>"],
-  "fronts": [
-    {
-      "address": "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
-      "doorFactory": "0x96aff8335B2Ad024557885e76338A519DE788e95",
-      "baseTime": "0x4200000000000000000000000000000000000030"
-    }
-  ]
-}
-```
-
-A front on Arbitrum One (`42161`) or Robinhood Chain (`4663`) takes the same config with `chainID` set to `42161` or
-`4663` and `baseTime` omitted (both run `clockMode=0`, whole-second timestamp).
-
-A front on BNB Chain is read as on Ethereum, from 48club's stream:
 
 ```json
 {
   "dexID": "efficient-prop",
   "chainID": 56,
-  "approvedDesks": ["<desk 1's contract>"],
   "club48": {"apiKey": "<your 48club key>"},
-  "fronts": [
-    {
-      "address": "0x0000000000aA12e24c43369A03A4b916D3Cd7CED",
-      "doorFactory": "0x96aff8335B2Ad024557885e76338A519DE788e95",
-      "stateMethod": "pamm_subscribe",
-      "titan": {"urls": ["wss://pamm.48.club"]}
-    }
-  ]
+  "fronts": [{"stateMethod": "pamm_subscribe", "titan": {"urls": ["wss://pamm.48.club"]}}]
 }
 ```
 
-**`approvedDesks` is empty by default. Empty, with no `approvedDesksURL`, means nothing is listed or quoted.** A
-listing's maker is its desk, and a desk's contract is the front's `deskCellOf` of the listing's desk; a listing bound to
-no desk is never quoted. `approvedDesksURL` (optional, https only) answers the chain's approved desks as
-`{"chainId":1,"updatedAt":<unix s>,"version":<n>,"bundleSha256":"0x…","desks":["0x…"]}`: `chainId`, `updatedAt` and
-`desks` are read, any other field is ignored, an address is taken in either case, and an empty `desks` (`[]`) is a list
-that approves nobody. Any other status than 200 is a failed fetch. It is fetched in the background every 15 s at most (a
-failure is logged once a minute at most, and no refresh waits for the fetch; a poll for new pools does, 3 s at most,
-where no list it holds rules), and its list rules while its last fetch is at most `approvedDesksMaxAge` old (seconds, 30
-to 86,400, 600 by default), so a desk it drops is quoted no more within one fetch. Once the list is older (the url
-failing, or answering a list that is refused), `approvedDesks` rules, less the desks that list had left out: a failing
-url never brings a desk in. A process that has read no list since it started goes by `approvedDesks` alone. A list is
-refused whole where it names another chain, is above 64 KiB or 1,024 desks, names a bad address, no `desks` (absent or
-`null`) or no `updatedAt`, is stamped more than a minute ahead of the clock, or is older than the one held.
+**The approved desks.** A listing's maker is its desk, and a desk's contract is the front's `deskCellOf` of the
+listing's desk: the CREATE2 child of the front under its `CELL_CODEHASH()`, at salt `(1 << 252) | desk`. A listing bound
+to no desk is never quoted. The list's url (https only) answers `{"chainId":1,"updatedAt":<seconds>,"desks":["0x…"]}`:
+any other field is ignored, an address is taken in either case, and an empty `desks` (`[]`) is a list that approves
+nobody. Any other status than 200 is a failed fetch. It is fetched in the background every 15 s at most (a failure is
+logged once a minute at most, and no refresh waits for the fetch; a poll for new pools does, 3 s at most, where no list
+it holds rules), and its list rules while its last fetch is at most `approvedDesksMaxAge` old, so a desk it drops is
+quoted no more within one fetch. Once the list is older (the url failing, or answering a list that is refused),
+`approvedDesks` rules, less the desks that list had left out: a failing url never brings a desk in.
+
+A process that has read no list since it started judges no desk that `approvedDesks` does not name: a refresh of such a
+desk's listing fails (`ErrNoDeskList`), as a poll does where `approvedDesks` is empty, the states held stand to their
+own end, and the list is asked again every 2 s. A list is refused whole where it names another chain, is above 64 KiB or
+1,024 desks, names a bad address, no `desks` (absent or `null`) or no `updatedAt`, is stamped more than a minute ahead
+of the clock, or is older than the one held.
 
 Approve a desk per chain: the same address can be another party's desk on another chain. Approving a desk means
 trusting the pools it binds to. A pool's operator can change its hook or price source after a delay. A fill may then
@@ -641,18 +640,21 @@ One that is misspelled or stands elsewhere is ignored, and nothing says so unles
 
 | Field | Meaning |
 |---|---|
-| `fronts[].address`, `doorFactory` | Required. No code hash is configured: the source reads the doors' from the factory (`DOOR_CODEHASH()`) and the desks' from the front (`CELL_CODEHASH()`) |
+| `fronts[].address`, `doorFactory` | The protocol's where unset. No code hash is configured: the source reads the doors' from the factory (`DOOR_CODEHASH()`) and the desks' from the front (`CELL_CODEHASH()`) |
+| `approvedDesksURL` | The approved desks' list, https. Unset: the protocol's. `"none"`: no list |
+| `approvedDesks` | Desk contracts approved where no list rules. Empty by default |
+| `approvedDesksMaxAge` | How long a fetched list rules, seconds, 30 to 86,400. Unset: 86,400 |
 | `feeDoorFactory` | Optional `PropAMMFeeDoors` factory for the fee-door route; unset routes every listing directly to the front. The tracker derives each listing's door locally from CREATE2, verifies code and immutables, and quotes gross (the router writes `extraFeePpm` into data word 3 (0-indexed; 4th word, bytes 96..127) per swap) |
 | `implementations` | Optional. Where it names any, the front is quoted only while it runs one of them: name the one it runs and the one an upgrade installs together, so it is quoted across the upgrade and a rollback |
 | `approvedSources` | Optional. Where it names any, a listing that reads a price source is quoted only on those |
 | `poolCodeVersions` | Pool versions read as 5 is, beside it; none by default. Refused: any up to 5, or one named twice |
-| `titan` | Required on Ethereum and BNB Chain, refused elsewhere. Each of `titan.urls` is an http or https url (`stateMethod` `pamm_subscribe`: ws or wss) with a host and no white space around it; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at least 1 ms, at most 10 s on Ethereum and 450 ms on BNB Chain) |
-| `stateMethod` | Builder chains alone: what `titan.urls` are asked, `titan_getPammStateOverrides` where unset, or `titan_getPammVenues`. On BNB Chain also `pamm_subscribe`: the urls are 48club's websocket, `ws` or `wss` |
+| `titan` | Ethereum and BNB Chain alone, refused elsewhere. No urls: the protocol's `/state`. Each of `titan.urls` is an http or https url (`stateMethod` `pamm_subscribe`: ws or wss) with a host and no white space around it; `titan.timeout` is in nanoseconds (unset: 1 s on Ethereum, 400 ms on BNB Chain; at least 1 ms, at most 10 s on Ethereum and 450 ms on BNB Chain) |
+| `stateMethod` | Builder chains alone: what `titan.urls` are asked, `titan_getPammStateOverrides` where unset, or `titan_getPammVenues`. On BNB Chain also `pamm_subscribe`: the urls, which must then be named, are 48club's websocket, `ws` or `wss` |
 | `club48.apiKey` | BNB Chain's stream: the key sent to 48club with the subscription |
-| `minTipCapWei` | The least nonzero tip cap listed. Unset, 2 gwei on Ethereum, 0.1 gwei on BNB Chain and none elsewhere; `1` lists every listing |
+| `minTipCapWei` | The least nonzero tip cap listed. Unset, 2 gwei on Ethereum and 0.1 gwei on the other four chains; `1` lists every listing |
 | `inclusionAllowance` | Seconds a routed fill takes to land, under 12 on Ethereum and under 30 elsewhere. Unset: 1 on Ethereum and on Base, Arbitrum One and Robinhood Chain, 3 elsewhere. Refused on BNB Chain, whose block is under a second: `inclusionAllowanceMs` applies there |
 | `inclusionAllowanceMs` | Builder chains alone, in place of `inclusionAllowance`: the same in milliseconds, under one block and at least 1,000 on Ethereum, 50 on BNB Chain. Unset, 1,000 on Ethereum and 100 on BNB Chain |
-| `baseTime` | Head chains with a block-count clock (`clockMode=2`, Base): the chain's millisecond-time predeploy; omit on `clockMode=0` storage chains (Arbitrum One, Robinhood Chain) |
+| `baseTime` | Head chains with a block-count clock (`clockMode=2`, Base): the chain's millisecond-time predeploy, Base's where unset; omit on `clockMode=0` storage chains (Arbitrum One, Robinhood Chain) |
 
 The 2 gwei default: over the day to block 26,486,699 the 90th-percentile priority fee of a block was at most 2.0 gwei
 in 90% of blocks. The 0.1 gwei default on BNB Chain: BNB Chain, Tip cap.
@@ -663,12 +665,9 @@ in 90% of blocks. The 0.1 gwei default on BNB Chain: BNB Chain, Tip cap.
 go test ./pkg/liquidity-source/efficient-prop
 ```
 
-The tests run offline: the front's ladder rules against the front's own test vectors (`quote_high_test.go`: each side's
-total and place, the tiers and step bases, the walk to the unit, a refused front), the lister and the tracker against a
-fake chain whose doors walk concave levels and whose views are the front's 25 words, the simulator against the door at
-random sizes, and the Ethereum and BNB Chain paths against fake `/state` servers and a fake node (`TestBNB*`: the head's
-milliseconds, the late and carried blocks, the precompile's mode, the tip floor and a cap of 0, the 48club stream, the
-fetch's merge window and timeout, the whole-second end, the refresh schedule and a quote seconds past its block). The
-`TestFork*` tests that need a fork, skipped unless their variables name one of a chain holding the front (each test's
-comment lists them), price the simulator against the door at every sampled size, between them and past them, and on a builder chain
-fill each side's first size, paying the state's output to the wei.
+The tests run offline: the front's ladder rules against the front's own test vectors (`quote_high_test.go`), the lister
+and the tracker against a fake chain whose doors walk concave levels, the simulator against the door at random sizes,
+and the Ethereum and BNB Chain paths against fake `/state` servers, a fake stream and a fake node. The `TestFork*`
+tests, skipped unless their variables name one of a chain holding the front (each test's comment lists them), price the
+simulator against the door at every sampled size, between them and past them, and on a builder chain fill each side's
+first size, paying the state's output to the wei.

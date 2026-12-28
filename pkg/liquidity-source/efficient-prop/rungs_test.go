@@ -375,7 +375,7 @@ func bookGrid(b *fakeBook, prev []Point, edges bool) []*big.Int {
 		sizes = withSize(sizes, top)
 	}
 	if edges {
-		sizes = withEdges(sizes, b.edges())
+		sizes = withEdges(sizes, b.edges(), true)
 		var first Point
 		if len(prev) > 0 {
 			first = prev[0]

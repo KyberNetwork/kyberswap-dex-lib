@@ -87,9 +87,8 @@ type Credit struct {
 	// StepGas is, per direction, each ladder point's execution gas from the pool's step inspector (swapSteps).
 	// Nil on pools without swapSteps. These retain the two-class Gas layout.
 	StepGas *[2][]int64 `json:"stepGas,omitempty"`
-	// StepGaps, when set, lists interior ladder indices k (0 < k < len(Ladders[dir])) whose span (k-1, k)
-	// must not be interpolated even when StepGas[dir][k] == StepGas[dir][k-1] (e.g., across a tier
-	// transition sharing a gas figure or an unstable window boundary point skipped between them).
+	// StepGaps, when set, lists interior ladder indices k (0 < k < len(Ladders[dir])) whose span (k-1, k) must not be
+	// interpolated: a size between was left out or its output fell, or the lenders' steps change (collectStepRun).
 	StepGaps *[2][]int `json:"stepGaps,omitempty"`
 }
 

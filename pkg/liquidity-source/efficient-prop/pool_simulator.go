@@ -307,12 +307,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-// validAt reports whether route finding quotes the state in unix second now (Extra.validAt).
-func (s *PoolSimulator) validAt(now uint64) bool {
-	return s.validAtMs(now * 1000)
-}
-
-// validAtMs is validAt for a quote at unix millisecond now (Extra.validAt).
+// validAtMs reports whether route finding quotes the state at unix millisecond now (Extra.validAt).
 func (s *PoolSimulator) validAtMs(now uint64) bool {
 	return Extra{ValidUntil: s.validUntil, Allowance: s.allowance, ValidUntilMs: s.validUntilMs,
 		AllowanceMs: s.allowanceMs}.validAt(now)

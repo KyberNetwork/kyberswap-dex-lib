@@ -174,86 +174,6 @@ func (k *ladderBook) levelEnds() (tier, rung uint256.Int) {
 	return tier, rung
 }
 
-// walk is PropAMMFront._ladder: the input the side takes, at most k.inBound, and the output it buys, scaled by D, which
-// the caller floors (n / D); level j is priced at rate(c + j x step). From the side's place, bound by the least of
-// what the ladder has left, the room and the output cap, each level takes the lesser of what it and the bound have
-// left: where the remaining input is worth less at the level's rate it pays that worth and stops, else it pays the
-// level's part for ceil(part x D / rate) of input and goes on. The fill refuses an order whose input x does not reach
-// k.inBound (NotEnoughDepth): every fill is whole. A total is under 2^100 base units, the room under 2^96, the input
-// under 2^128 and a rate under 2^200, so no product here leaves 256 bits.
-func (k *ladderBook) walk(rate func(d uint64) uint256.Int, D *uint256.Int) (x, n uint256.Int) {
-	pos := k.cursor
-	if !pos.Lt(&k.total) {
-		return x, n
-	}
-	var bound uint256.Int
-	bound.Sub(&k.total, &pos)
-	if k.room.Lt(&bound) {
-		bound.Set(&k.room)
-	}
-	if k.outBound.Lt(&bound) {
-		bound.Set(&k.outBound)
-	}
-	x.Set(&k.inBound)
-	d := k.c
-	if k.safe {
-		q0 := rate(d)
-		if q0.IsZero() {
-			return uint256.Int{}, uint256.Int{}
-		}
-		var most uint256.Int
-		most.Mul(&bound, D)
-		most.Div(&most, &q0)
-		if x.Gt(&most) {
-			x.Set(&most)
-		}
-	}
-	input := x
-	end, rung := k.levelEnds()
-	for j := uint64(0); ; j++ {
-		if j == k.rungs {
-			end.Set(&k.total)
-		}
-		if pos.Lt(&end) {
-			var part, need, t uint256.Int
-			part.Sub(&end, &pos)
-			if part.Gt(&bound) {
-				part.Set(&bound)
-			}
-			q := rate(d)
-			if q.IsZero() {
-				break
-			}
-			need.Mul(&part, D)
-			need.Add(&need, &q)
-			need.SubUint64(&need, 1)
-			need.Div(&need, &q)
-			if input.Lt(&need) {
-				// the remaining input is worth less than the level's part: it pays that worth
-				t.Mul(&input, &q)
-				n.Add(&n, &t)
-				input.Clear()
-				break
-			}
-			t.Mul(&part, D)
-			n.Add(&n, &t)
-			input.Sub(&input, &need)
-			bound.Sub(&bound, &part)
-			pos.Add(&pos, &part)
-			if input.IsZero() || bound.IsZero() {
-				break
-			}
-		}
-		if j == k.rungs {
-			break
-		}
-		end.Add(&end, &rung)
-		d += k.step
-	}
-	x.Sub(&x, &input)
-	return x, n
-}
-
 // edges are the inputs at which the walk leaves each level it reaches from the side's place, ascending, at most 17: at
 // each, the walk ends exactly on a level's end, and one unit of input more buys at the next level's price. No bound but
 // the side's total is read (the bucket's room and the pool's caps are the door's to answer). Sizes, never prices.
@@ -316,43 +236,37 @@ func ladderHigh(v DoorView) (uint64, bool) {
 }
 
 // ladderLefts is each direction's "left" as the chain answers it in doorView (the bid's depth[2],
-// the ask's depth[3]: base units of the token the side pays), where the view's own words say the same: each side's
+// the ask's depth[3]: base units of the token the side pays), and whether the view's own words say the same: each side's
 // highLeft of the quote's high half (depth[0]) over the board read beside it (r, the head read's extSloads: the bid's
 // board word 8, the ask's 9, their running amount at bits 52-91) times the board unit of the token the side pays
 // (PropAMMLandingCore._left: 10 to the pair word's board exponent of the other side), held at zero while highCut
 // holds on that side (PropAMMWords.hCut, using the front's sight grace sightMs). When only one side's exponent was
 // cut inside the grace, that side matches doorView's 0 and stays held while the healthy opposite side keeps quoting.
-// ok is false where the view holds no high half (ladderHigh), r was not read, or any of it disagrees: the decode is
-// then not the chain's, and the listing is not quoted.
+// ok is false where the view holds no high half (ladderHigh), r was not read, or any of it disagrees, as on a front
+// upgraded to store its words another way: the decode is then not the chain's, and no size is drawn from it.
 func ladderLefts(v DoorView, r rungRead, sightMs uint64) (left [2]*big.Int, ok bool) {
 	h, isLadder := ladderHigh(v)
-	if !isLadder || !r.ok {
-		return left, false
-	}
+	ok = isLadder && r.ok
 	ts := bits(v.Word, 72, 48)
 	for dir := range 2 {
 		bid := sideIsBid(v.PairWord, dir)
-		side, want := 1, v.Depth[3]
+		side := 1
 		if bid {
-			side, want = 0, v.Depth[2]
+			side = 0
 		}
+		left[dir] = v.Depth[2+side]
 		exp, expOK := boardExp(v.PairWord, !bid)
-		if !expOK || want == nil || r.board[side] == nil {
-			return [2]*big.Int{}, false
+		if ok = ok && expOK && left[dir] != nil && r.board[side] != nil; !ok {
+			continue
 		}
-		var l *big.Int
-		if highCut(h, bid, r.board[side], ts, sightMs) {
-			l = new(big.Int)
-		} else {
-			l = new(big.Int).SetUint64(highLeft(h, bid, bits(r.board[side], 52, 40)))
+		l := new(big.Int)
+		if !highCut(h, bid, r.board[side], ts, sightMs) {
+			l.SetUint64(highLeft(h, bid, bits(r.board[side], 52, 40)))
 			l.Mul(l, tenTo(uint64(exp)))
 		}
-		if l.Cmp(want) != 0 {
-			return [2]*big.Int{}, false
-		}
-		left[dir] = l
+		ok = l.Cmp(left[dir]) == 0
 	}
-	return left, true
+	return left, ok
 }
 
 // ladderEdges are direction dir's sizes at each level's end from its side's place (ladderBook.edges): the side's quote from the view's high half and step base, its place from the board read

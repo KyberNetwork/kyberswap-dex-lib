@@ -3,9 +3,12 @@ package efficientprop
 import (
 	"math/big"
 	"math/rand"
+	"slices"
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -164,8 +167,8 @@ func rateAt(edges []*big.Int, rates []*uint256.Int, x *big.Int) *uint256.Int {
 	return rates[len(rates)-1]
 }
 
-// buildCurve runs the real PoolTracker askInputs.sizes grid against s and constructs curve.
-func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int, []*uint256.Int) {
+// asked is what the tracker draws s's sizes from, the pool with no state, and s's direction.
+func (s contractLadderSpec) asked(t *testing.T) (ask *askInputs, ep entity.Pool, dir int) {
 	t.Helper()
 	edges, rates := s.activeEdges()
 	require.NotEmpty(t, edges)
@@ -192,7 +195,7 @@ func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int
 		outExp = s.quoteExp
 	}
 	left := new(big.Int).Mul(new(big.Int).SetUint64(highLeft(s.high, s.bid, s.filled)), tenTo(outExp))
-	dir := 1
+	dir = 1
 	if s.bid {
 		dir = 0
 	}
@@ -223,14 +226,14 @@ func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int
 	}
 	reserves := [2]*big.Int{new(big.Int), new(big.Int)}
 	reserves[1-dir] = left
-	ep := entity.Pool{
+	ep = entity.Pool{
 		Tokens: []*entity.PoolToken{
 			{Address: "0x0000000000000000000000000000000000000001", Decimals: dec0},
 			{Address: "0x0000000000000000000000000000000000000002", Decimals: dec1},
 		},
 		Reserves: entity.PoolReserves{reserves[0].String(), reserves[1].String()},
 	}
-	ask := &askInputs{
+	ask = &askInputs{
 		view:     view,
 		rungs:    rr,
 		reserves: reserves,
@@ -240,7 +243,15 @@ func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int
 	ask.tops[dir] = fillableOut{FillableAmountIn: fillable}
 	ask.topsOK[dir] = true
 	ask.lefts[dir] = left
+	return ask, ep, dir
+}
 
+// buildCurve runs the real PoolTracker askInputs.sizes grid against s and constructs curve.
+func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int, []*uint256.Int) {
+	t.Helper()
+	edges, rates := s.activeEdges()
+	ask, ep, dir := s.asked(t)
+	fillable := ask.tops[dir].FillableAmountIn
 	sizes := ask.sizes(&PoolTracker{}, ep)[dir]
 	var pts []Point
 	for _, sz := range sizes {
@@ -261,7 +272,7 @@ func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int
 	if s.credit && s.creditCut > 0 && s.creditCut < len(pts) {
 		from = s.creditCut
 	}
-	cv, err := newCurve(pts, from)
+	cv, err := newStepCurve(pts, from, nil, nil)
 	require.NoError(t, err)
 	return cv, pts, edges, rates
 }
@@ -327,7 +338,7 @@ func assertNeverOverquotesAndBoundedGap(t *testing.T, label string, s contractLa
 		}
 		checked++
 	}
-	// On a true PropAMMFront._ladder, steeper must never spuriously disable any chord.
+	// On a true PropAMMFront._ladder, steepens must never spuriously disable any chord.
 	for k := 1; k < len(pts); k++ {
 		require.True(t, cv.chord[k], "%s: span %d [%s..%s] chord spuriously disabled", label, k, pts[k-1][0], pts[k][0])
 	}
@@ -493,4 +504,165 @@ func TestCurveNeverOverquotesContractLadder_Property(t *testing.T) {
 		}
 	}
 	require.Greater(t, totalChecked, 10_000)
+}
+
+// The first span of a routed regime is quoted on its chord: a route takes its fee on the whole amount, so the step
+// into it is flatter than any span behind it, and it judges none. Points as a credit listing of USDC in has them, its
+// pool's own tokens paying up to 58,000, the side taking 180,000, at one price of 3,000.
+func TestCurveQuotesTheFirstRoutedSpan(t *testing.T) {
+	const from = 3
+	for feePpm, first := range map[int64]int64{10: 58_227e6, 10_000: 58_500e6} {
+		xs := []int64{14_443e6, 28_886e6, 57_773e6, first, 157_346e6, 179_000e6}
+		door := func(x int64) *big.Int {
+			y := new(big.Int).Mul(big.NewInt(x), tenTo(12))
+			if x > 58_000e6 {
+				y.Mul(y, big.NewInt(1e6-feePpm)).Quo(y, big.NewInt(1e6))
+			}
+			return y.Quo(y, big.NewInt(3_000))
+		}
+		pts := make([]Point, len(xs))
+		for k, x := range xs {
+			pts[k] = Point{uint256.NewInt(uint64(x)), uint256.MustFromBig(door(x))}
+		}
+		cv, err := newStepCurve(pts, from, nil, nil)
+		require.NoError(t, err)
+		var out uint256.Int
+		for x := xs[from] + 1; x < xs[from+1]; x += 9_876_543_210 {
+			require.NoError(t, cv.quote(uint256.NewInt(uint64(x)), &out))
+			want := door(x)
+			require.LessOrEqual(t, out.ToBig().Cmp(want), 0, "fee %d ppm: %d is quoted above the door", feePpm, x)
+			short := new(big.Int).Sub(want, out.ToBig())
+			require.LessOrEqual(t, short.Mul(short, big.NewInt(1e6)).Cmp(want), 0,
+				"fee %d ppm: %d is quoted %s, over 1 ppm under the door's %s", feePpm, x, out.ToBig(), want)
+		}
+	}
+}
+
+// Any ladder of the front's, split in regimes with a fee on each routed one: every span but the steps is quoted on its
+// chord, never above the door.
+func TestCurveIsNeverFlatBehindAStep(t *testing.T) {
+	rng := rand.New(rand.NewSource(28))
+	routed := 0
+	for trial := range 200 {
+		bid := trial%2 == 0
+		side := qhSide{m: uint64(64 + rng.Intn(448)), x: uint64(rng.Intn(3)), tier: uint64(rng.Intn(8)),
+			rungs: uint64(1 + rng.Intn(16)), stepM: uint64(rng.Intn(8)), stepX: uint64(rng.Intn(4))}
+		spec := contractLadderSpec{bid: bid, inDec: 6, outDec: 18, baseExp: 6, quoteExp: 16, unitExp: 36,
+			mantissa: uint64(200_000_001 + 2*rng.Intn(150_000_000)), c: uint64(rng.Intn(500)), stepPpm: 10, credit: true,
+			high: qhHigh(side, qhSide{m: 100, rungs: 1})}
+		if !bid {
+			spec.inDec, spec.outDec, spec.high = 18, 6, qhHigh(qhSide{m: 100, rungs: 1}, side)
+		}
+		_, pts, _, _ := spec.buildCurve(t)
+		m := len(pts)
+		if m < 6 {
+			continue
+		}
+		// custody, a route paying back and a route borrowing, each route with a fee of its own on the whole amount
+		from := 1 + rng.Intn(m-4)
+		second := from + 2 + rng.Intn(m-from-2)
+		fee := [2]int64{rng.Int63n(3_001), rng.Int63n(3_001)}
+		slices.Sort(fee[:])
+		door := func(x *big.Int, k int) *big.Int { // k the regime's first point or any of its
+			_, y := spec.eval(x)
+			switch {
+			case k >= second:
+				y.Mul(y, big.NewInt(1e6-fee[1])).Quo(y, big.NewInt(1e6))
+			case k >= from:
+				y.Mul(y, big.NewInt(1e6-fee[0])).Quo(y, big.NewInt(1e6))
+			}
+			return y
+		}
+		gas := make([]int64, m)
+		ok := true
+		for k := range pts {
+			gas[k] = gasCustody
+			if k >= from {
+				gas[k] = gasRoute
+			}
+			if k >= second {
+				gas[k] = gasVenus
+			}
+			pts[k][1] = uint256.MustFromBig(door(pts[k][0].ToBig(), k))
+			ok = ok && (k == 0 || !pts[k][1].Lt(pts[k-1][1]))
+		}
+		if !ok {
+			continue // a fee above the step's growth: the tracker keeps no such size
+		}
+		cv, err := newStepCurve(pts, from, gas, []int{second})
+		require.NoError(t, err)
+		for k := 1; k < m; k++ {
+			if k == from || k == second {
+				continue
+			}
+			require.True(t, cv.chord[k], "trial %d: span %d of %d is flat (routed from %d and %d, fees %v ppm)", trial, k, m,
+				from, second, fee)
+			x0, x1 := pts[k-1][0].ToBig(), pts[k][0].ToBig()
+			for range 5 {
+				x := new(big.Int).Rand(rng, new(big.Int).Sub(x1, x0))
+				x.Add(x, x0)
+				var out uint256.Int
+				require.NoError(t, cv.quote(uint256.MustFromBig(x), &out))
+				// one unit for the second floor, of the fee
+				require.LessOrEqual(t, out.ToBig().Cmp(new(big.Int).Add(door(x, k), big.NewInt(1))), 0,
+					"trial %d: %s is quoted above the door", trial, x)
+			}
+			if k > from {
+				routed++
+			}
+		}
+	}
+	require.Greater(t, routed, 500)
+}
+
+// A credit listing's side of the most levels there are is asked at every level's end but the last's, on a first refresh
+// and on a later one: between two sizes the walk is on one level, so no size is quoted under it by more than the floors
+// and the chord's 16 units of input. With all that a later refresh asks, a side stays under the ladder's bound, its top
+// among the sizes.
+func TestACreditSideIsAskedAtEveryLevelsEnd(t *testing.T) {
+	for _, bid := range []bool{true, false} {
+		side := qhSide{m: 400, x: 2, tier: 2, rungs: 16, stepM: 4, stepX: 2}
+		spec := contractLadderSpec{bid: bid, inDec: 6, outDec: 18, baseExp: 6, quoteExp: 16, unitExp: 36,
+			mantissa: 250_000_001, c: 100, stepPpm: 10, credit: true, high: qhHigh(side, qhSide{m: 100, rungs: 1})}
+		if !bid {
+			spec.inDec, spec.outDec, spec.high = 18, 6, qhHigh(qhSide{m: 100, rungs: 1}, side)
+		}
+		cv, pts, edges, rates := spec.buildCurve(t)
+		require.Len(t, edges, 17)
+		prev := new(big.Int)
+		for i, e := range edges[:16] {
+			assert.True(t, slices.ContainsFunc(pts, func(p Point) bool { return p[0].ToBig().Cmp(e) == 0 }), "level %d's end", i)
+			x := new(big.Int).Add(prev, e)
+			x.Rsh(x, 1)
+			prev = e
+			if x.Cmp(pts[0][0].ToBig()) < 0 {
+				continue
+			}
+			var got uint256.Int
+			require.NoError(t, cv.quote(uint256.MustFromBig(x), &got))
+			_, want := spec.eval(x)
+			short := new(big.Int).Sub(want, got.ToBig())
+			most := new(big.Int).Mul(big.NewInt(maxLadderRungs+1), rates[i].ToBig())
+			most.Quo(most, spec.scale().ToBig()).Add(most, big.NewInt(2))
+			assert.LessOrEqual(t, short.Cmp(most), 0, "level %d: %s under the walk's %s", i, short, want)
+		}
+
+		ask, ep, dir := spec.asked(t)
+		from := len(pts) / 2
+		last := Extra{CreditMode: 2, Credit: &Credit{}}
+		last.Credit.Ladders[dir], last.Credit.From[dir] = pts, from
+		last.Credit.StepGaps = &[2][]int{}
+		last.Credit.StepGaps[dir] = []int{from + 2}
+		b, err := json.Marshal(last)
+		require.NoError(t, err)
+		ep.Extra = string(b)
+		ask.reserves[1-dir] = new(big.Int).Rsh(ask.reserves[1-dir], 1)
+		ask.rungs.settings = new(big.Int).Lsh(big.NewInt(1_000|3<<18), 160)
+		sizes := ask.sizes(&PoolTracker{}, ep)[dir]
+		assert.LessOrEqual(t, len(sizes), maxLadderPoints)
+		t.Logf("%d sizes", len(sizes))
+		for i, e := range edges[:16] {
+			assert.True(t, slices.ContainsFunc(sizes, func(s *big.Int) bool { return s.Cmp(e) == 0 }), "level %d's end", i)
+		}
+	}
 }
