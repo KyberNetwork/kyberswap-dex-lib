@@ -96,7 +96,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			return nil, metadataBytes, err
 		}
 
-		createdAt, err := strconv.ParseUint(p.CreatedAt, 10, 64)
+		createdAt, err := strconv.ParseInt(p.CreatedAt, 10, 64)
 		if err != nil {
 			return nil, metadataBytes, errors.Errorf("invalid createdAt %q for pool %s", p.CreatedAt, address)
 		}
@@ -107,7 +107,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			SwapFee:     float64(fee),
 			Exchange:    d.config.DexID,
 			Type:        DexType,
-			Timestamp:   int64(createdAt),
+			Timestamp:   createdAt,
 			Reserves:    entity.PoolReserves{"0", "0"},
 			Tokens:      []*entity.PoolToken{{Address: strings.ToLower(p.Token0.Address), Swappable: true}, {Address: strings.ToLower(p.Token1.Address), Swappable: true}},
 			Extra:       string(extra),
