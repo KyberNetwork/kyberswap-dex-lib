@@ -4,16 +4,11 @@ import (
 	"bytes"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/samber/lo"
-
-	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/abis"
 )
 
 var (
-	uniswapV2PairABI         abi.ABI
-	uniswapV2FactoryABI      abi.ABI
-	uniswapV2FactoryFilterer *uniswapv2.UniswapV2FactoryFilterer
+	uniswapV2PairABI    abi.ABI
+	uniswapV2FactoryABI abi.ABI
 )
 
 func init() {
@@ -36,5 +31,4 @@ func init() {
 			panic(err)
 		}
 	}
-	uniswapV2FactoryFilterer = lo.Must(uniswapv2.NewUniswapV2FactoryFilterer(common.Address{}, nil))
 }
