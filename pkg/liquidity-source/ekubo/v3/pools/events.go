@@ -62,16 +62,9 @@ func parseSwappedEventIfMatching(data []byte, poolKey IPoolKey) (*swappedEvent, 
 }
 
 func parsePositionUpdatedEventIfMatching(data []byte, poolKey IPoolKey) (*positionUpdatedEvent, error) {
-	var values struct {
-		Locker         common.Address
-		PoolId         [32]byte
-		PositionId     [32]byte
-		LiquidityDelta *int256.Int
-		BalanceUpdate  [32]byte
-		StateAfter     [32]byte
-	}
-	if err := ethrpcabi.UnpackArgs(abis.PositionUpdatedEvent.Inputs, &values, data); err != nil {
-		return nil, fmt.Errorf("unpacking event data: %w", err)
+	values, err := UnpackPositionUpdated(data)
+	if err != nil {
+		return nil, err
 	}
 
 	expectedPoolId, err := poolKey.NumId()
@@ -94,4 +87,23 @@ func parsePositionUpdatedEventIfMatching(data []byte, poolKey IPoolKey) (*positi
 		lower:          int32(binary.BigEndian.Uint32(params[24:28])),
 		upper:          int32(binary.BigEndian.Uint32(params[28:32])),
 	}, nil
+}
+
+// PositionUpdated is the data of a Core PositionUpdated event.
+type PositionUpdated struct {
+	Locker         common.Address
+	PoolId         [32]byte
+	PositionId     [32]byte
+	LiquidityDelta *int256.Int
+	BalanceUpdate  [32]byte
+	StateAfter     [32]byte
+}
+
+// UnpackPositionUpdated decodes the data of a Core PositionUpdated event.
+func UnpackPositionUpdated(data []byte) (*PositionUpdated, error) {
+	var values PositionUpdated
+	if err := ethrpcabi.UnpackArgs(abis.PositionUpdatedEvent.Inputs, &values, data); err != nil {
+		return nil, fmt.Errorf("unpacking event data: %w", err)
+	}
+	return &values, nil
 }

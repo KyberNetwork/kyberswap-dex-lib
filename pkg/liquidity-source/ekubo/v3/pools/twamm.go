@@ -223,14 +223,9 @@ func (p *TwammPool) ApplyEvent(event Event, data []byte, blockTimestamp uint64) 
 		p.token0SaleRate.SetBytes(data[32:46])
 		p.token1SaleRate.SetBytes(data[46:60])
 	case EventOrderUpdated:
-		var values struct {
-			Owner         common.Address
-			Salt          [32]byte
-			OrderKey      TwammOrderKeyAbi
-			SaleRateDelta *int256.Int
-		}
-		if err := ethrpcabi.UnpackArgs(abis.OrderUpdatedEvent.Inputs, &values, data); err != nil {
-			return fmt.Errorf("unpacking event data: %w", err)
+		values, err := UnpackOrderUpdated(data)
+		if err != nil {
+			return err
 		}
 
 		if values.SaleRateDelta.IsZero() {
@@ -346,4 +341,21 @@ func NewTwammPool(key *FullRangePoolKey, state *TwammPoolState) *TwammPool {
 		lastExecutionTime:  state.LastExecutionTime,
 		virtualOrderDeltas: state.VirtualDeltas,
 	}
+}
+
+// OrderUpdated is the data of a TWAMM OrderUpdated event.
+type OrderUpdated struct {
+	Owner         common.Address
+	Salt          [32]byte
+	OrderKey      TwammOrderKeyAbi
+	SaleRateDelta *int256.Int
+}
+
+// UnpackOrderUpdated decodes the data of a TWAMM OrderUpdated event.
+func UnpackOrderUpdated(data []byte) (*OrderUpdated, error) {
+	var values OrderUpdated
+	if err := ethrpcabi.UnpackArgs(abis.OrderUpdatedEvent.Inputs, &values, data); err != nil {
+		return nil, fmt.Errorf("unpacking event data: %w", err)
+	}
+	return &values, nil
 }

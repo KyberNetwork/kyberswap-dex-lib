@@ -72,17 +72,12 @@ func (e *EventParser) handleCoreLog(log types.Log) ([]string, error) {
 	}
 
 	if log.Topics[0] == abis.PositionUpdatedEvent.ID {
-		values, err := abis.PositionUpdatedEvent.Inputs.Unpack(log.Data)
+		values, err := pools.UnpackPositionUpdated(log.Data)
 		if err != nil {
 			return nil, err
 		}
 
-		poolId, ok := values[1].([32]byte)
-		if !ok {
-			return nil, fmt.Errorf("failed to parse poolId from PositionUpdated event data")
-		}
-
-		return []string{"0x" + common.Bytes2Hex(poolId[:])}, nil
+		return []string{"0x" + common.Bytes2Hex(values.PoolId[:])}, nil
 	}
 
 	return nil, nil
