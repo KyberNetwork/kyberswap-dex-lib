@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -73,17 +76,12 @@ func (e *EventParser) handleCoreLog(log types.Log) ([]string, error) {
 	}
 
 	if log.Topics[0] == abis.PositionUpdatedEvent.ID {
-		values, err := abis.PositionUpdatedEvent.Inputs.Unpack(log.Data)
+		values, err := pools.UnpackPositionUpdated(log.Data)
 		if err != nil {
 			return nil, err
 		}
 
-		poolId, ok := values[1].([32]byte)
-		if !ok {
-			return nil, fmt.Errorf("failed to parse poolId from PositionUpdated event data")
-		}
-
-		return []string{hexutil.Encode(poolId[:])}, nil
+		return []string{hexutil.Encode(values.PoolId[:])}, nil
 	}
 
 	return nil, nil
@@ -99,16 +97,11 @@ func (e *EventParser) handleTwammLog(log types.Log, twamm common.Address) ([]str
 	}
 
 	if log.Topics[0] == abis.OrderUpdatedEvent.ID {
-		values, err := abis.OrderUpdatedEvent.Inputs.Unpack(log.Data)
+		values, err := pools.UnpackOrderUpdated(log.Data)
 		if err != nil {
 			return nil, err
 		}
-
-		orderKeyAbi, ok := values[2].(pools.TwammOrderKeyAbi)
-		if !ok {
-			return nil, fmt.Errorf("failed to parse orderKey")
-		}
-		orderKey := pools.TwammOrderKey{TwammOrderKeyAbi: orderKeyAbi}
+		orderKey := pools.TwammOrderKey{TwammOrderKeyAbi: values.OrderKey}
 
 		poolKey := pools.NewPoolKey(orderKey.Token0, orderKey.Token1,
 			pools.NewPoolConfig(twamm, orderKey.Fee(), pools.NewFullRangePoolTypeConfig()))
@@ -151,19 +144,20 @@ func (e *EventParser) handleVe33Log(log types.Log) ([]string, error) {
 	if len(log.Topics) == 0 || log.Topics[0] != abis.VoteWeightAppliedEvent.ID {
 		return nil, nil
 	}
-	values, err := abis.VoteWeightAppliedEvent.Inputs.Unpack(log.Data)
-	if err != nil {
+	var values struct {
+		Owner                 common.Address
+		StakeId, PoolId       [32]byte
+		Weight                uint256.Int // uint128
+		VotedSwapFee, SwapFee uint64
+	}
+	if err := ethabi.UnpackArgs(abis.VoteWeightAppliedEvent.Inputs, &values, log.Data); err != nil {
 		return nil, fmt.Errorf(
 			"decoding VoteWeightApplied event data of length %d: %w",
 			len(log.Data), err,
 		)
 	}
-	poolID, ok := values[2].([32]byte)
-	if !ok {
-		return nil, fmt.Errorf("failed to parse poolId from VoteWeightApplied event data")
-	}
 
-	return []string{hexutil.Encode(poolID[:])}, nil
+	return []string{hexutil.Encode(values.PoolId[:])}, nil
 }
 
 func (e *EventParser) IsEventSupported(event common.Hash) bool {

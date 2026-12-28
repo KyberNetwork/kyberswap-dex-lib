@@ -58,22 +58,9 @@ func parseSwappedEventIfMatching(data []byte, poolKey *PoolKey) (*swappedEvent, 
 }
 
 func parsePositionUpdatedEventIfMatching(data []byte, poolKey *PoolKey) (*positionUpdatedEvent, error) {
-	var values struct {
-		Locker common.Address
-		PoolId [32]byte
-		Params struct {
-			Salt   [32]byte
-			Bounds struct {
-				Lower int32
-				Upper int32
-			}
-			LiquidityDelta *int256.Int
-		}
-		Delta0 *int256.Int
-		Delta1 *int256.Int
-	}
-	if err := ethrpcabi.UnpackArgs(abis.PositionUpdatedEvent.Inputs, &values, data); err != nil {
-		return nil, fmt.Errorf("unpacking event data: %w", err)
+	values, err := UnpackPositionUpdated(data)
+	if err != nil {
+		return nil, err
 	}
 
 	expectedPoolId, err := poolKey.NumId()
@@ -95,6 +82,31 @@ func parsePositionUpdatedEventIfMatching(data []byte, poolKey *PoolKey) (*positi
 		lower:          params.Bounds.Lower,
 		upper:          params.Bounds.Upper,
 	}, nil
+}
+
+// PositionUpdated is the data of a Core PositionUpdated event.
+type PositionUpdated struct {
+	Locker common.Address
+	PoolId [32]byte
+	Params struct {
+		Salt   [32]byte
+		Bounds struct {
+			Lower int32
+			Upper int32
+		}
+		LiquidityDelta *int256.Int
+	}
+	Delta0 *int256.Int
+	Delta1 *int256.Int
+}
+
+// UnpackPositionUpdated decodes the data of a Core PositionUpdated event.
+func UnpackPositionUpdated(data []byte) (*PositionUpdated, error) {
+	var values PositionUpdated
+	if err := ethrpcabi.UnpackArgs(abis.PositionUpdatedEvent.Inputs, &values, data); err != nil {
+		return nil, fmt.Errorf("unpacking event data: %w", err)
+	}
+	return &values, nil
 }
 
 // OrderUpdated is the data of a TWAMM OrderUpdated event.
