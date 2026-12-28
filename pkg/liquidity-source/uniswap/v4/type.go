@@ -1,12 +1,11 @@
 package uniswapv4
 
 import (
-	"github.com/samber/lo"
-
 	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
@@ -200,4 +199,19 @@ type PoolKey struct {
 	Fee         uint32 // uint24
 	TickSpacing int32  // int24
 	Hooks       common.Address
+}
+
+type initializeEvent struct {
+	Id                          [32]byte
+	Currency0, Currency1, Hooks common.Address
+	Fee                         uint32
+	TickSpacing, Tick           int32
+	SqrtPriceX96                *uint256.Int
+}
+
+type modifyLiquidityEvent struct {
+	Id, Salt             [32]byte
+	Sender               common.Address
+	TickLower, TickUpper int32
+	LiquidityDelta       int256.Int
 }
