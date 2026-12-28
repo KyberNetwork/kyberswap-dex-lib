@@ -2,7 +2,6 @@ package v3
 
 import (
 	"fmt"
-	"math/big"
 	"strconv"
 
 	"github.com/KyberNetwork/int256"
@@ -68,8 +67,8 @@ type (
 	}
 
 	TicksResp struct {
-		LiquidityGross                 *big.Int
-		LiquidityNet                   *big.Int
+		LiquidityGross                 *uint256.Int
+		LiquidityNet                   *int256.Int
 		FeeGrowthOutside0X128          *uint256.Int
 		FeeGrowthOutside1X128          *uint256.Int
 		TickCumulativeOutside          int64
@@ -162,4 +161,11 @@ func transformTickRespToTick(tickResp TickResp) (Tick, error) {
 		LiquidityGross: liquidityGross,
 		LiquidityNet:   liquidityNet,
 	}, nil
+}
+
+// mintBurnEvent is the pool's Mint or Burn; only Mint has a Sender.
+type mintBurnEvent struct {
+	Sender, Owner            common.Address
+	TickLower, TickUpper     int32
+	Amount, Amount0, Amount1 uint256.Int
 }
