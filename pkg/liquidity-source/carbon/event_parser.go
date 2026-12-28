@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
@@ -60,7 +61,8 @@ func (ep *EventParser) getPoolAddresses(ctx context.Context, log types.Log) ([]s
 
 	switch log.Topics[0] {
 	case controllerABI.Events["TokensTraded"].ID:
-		e, err := controllerFilterer.ParseTokensTraded(log)
+		var e tokensTradedEvent
+		err := ethabi.UnpackLog(&controllerABI, &e, "TokensTraded", &log)
 		if err != nil {
 			return nil, nil
 		}
@@ -68,7 +70,8 @@ func (ep *EventParser) getPoolAddresses(ctx context.Context, log types.Log) ([]s
 		return []string{ep.getPoolAddress(e.SourceToken, e.TargetToken)}, nil
 
 	case controllerABI.Events["StrategyCreated"].ID:
-		e, err := controllerFilterer.ParseStrategyCreated(log)
+		var e strategyEvent
+		err := ethabi.UnpackLog(&controllerABI, &e, "StrategyCreated", &log)
 		if err != nil {
 			return nil, err
 		}
@@ -76,7 +79,8 @@ func (ep *EventParser) getPoolAddresses(ctx context.Context, log types.Log) ([]s
 		return []string{ep.getPoolAddress(e.Token0, e.Token1)}, nil
 
 	case controllerABI.Events["StrategyDeleted"].ID:
-		e, err := controllerFilterer.ParseStrategyDeleted(log)
+		var e strategyEvent
+		err := ethabi.UnpackLog(&controllerABI, &e, "StrategyDeleted", &log)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +88,8 @@ func (ep *EventParser) getPoolAddresses(ctx context.Context, log types.Log) ([]s
 		return []string{ep.getPoolAddress(e.Token0, e.Token1)}, nil
 
 	case controllerABI.Events["StrategyUpdated"].ID:
-		e, err := controllerFilterer.ParseStrategyUpdated(log)
+		var e strategyEvent
+		err := ethabi.UnpackLog(&controllerABI, &e, "StrategyUpdated", &log)
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +97,8 @@ func (ep *EventParser) getPoolAddresses(ctx context.Context, log types.Log) ([]s
 		return []string{ep.getPoolAddress(e.Token0, e.Token1)}, nil
 
 	case controllerABI.Events["PairTradingFeePPMUpdated"].ID:
-		e, err := controllerFilterer.ParsePairTradingFeePPMUpdated(log)
+		var e pairFeeEvent
+		err := ethabi.UnpackLog(&controllerABI, &e, "PairTradingFeePPMUpdated", &log)
 		if err != nil {
 			return nil, err
 		}

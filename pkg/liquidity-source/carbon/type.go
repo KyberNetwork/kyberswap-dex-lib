@@ -107,3 +107,25 @@ type StrategyByPairResp struct {
 		B uint64
 	}
 }
+
+// events
+
+type tokensTradedEvent struct {
+	Trader, SourceToken, TargetToken             common.Address
+	SourceAmount, TargetAmount, TradingFeeAmount uint256.Int
+	ByTargetAmount                               bool
+}
+
+// strategyEvent is StrategyCreated, StrategyDeleted (no Reason) or StrategyUpdated (no Owner).
+type strategyEvent struct {
+	Id             uint256.Int
+	Owner          common.Address
+	Token0, Token1 common.Address
+	Order0, Order1 Order
+	Reason         uint8
+}
+
+type pairFeeEvent struct {
+	Token0, Token1        common.Address
+	PrevFeePPM, NewFeePPM uint32
+}
