@@ -94,6 +94,14 @@ var nativeFeePolicies = map[common.Address]struct{}{
 	common.HexToAddress("0xE99ee179f1Cc62d4A1d3e67dD5541Ecb63acA396"): {}, // Yield Basis tBTC
 }
 
+// zeroFeePolicies lists verified v3.0.0 POLICY contracts whose get_fee returns 0 for public swaps
+// (so the pool charges its own dynamic fee) and that do not share YBTwocryptoPolicy's state/immutable ABI.
+var zeroFeePolicies = map[common.Address]struct{}{
+	// FyndPolicy (0x30059cf6...): get_fee returns 0 unless an intra-tx grant is armed (cleared by update_pool_state),
+	// and get_price_scale is pure 0.
+	common.HexToAddress("0xeA8e17d7709143EBCb08158FE3a70C755c23c778"): {},
+}
+
 // policyFeeCap is the highest fee a verified YBOraclizedPolicy returns: set_config asserts
 // fallback_fee <= FEE_PRECISION/10 and _get_fee never exceeds fallback_fee.
 var policyFeeCap = uint256.NewInt(1e9)
@@ -115,6 +123,9 @@ func FetchPolicy(
 	block *big.Int,
 ) (*PolicyState, error) {
 	if _, ok := nativeFeePolicies[policy]; ok {
+		return nil, nil
+	}
+	if _, ok := zeroFeePolicies[policy]; ok {
 		return nil, nil
 	}
 	var (
