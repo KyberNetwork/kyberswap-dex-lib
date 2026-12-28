@@ -65,3 +65,14 @@ type SwapInfo struct {
 	frPoolNewState NablaPoolState
 	toPoolNewState NablaPoolState
 }
+
+// events. Pointers: nil on a log with no data, as abigen's were.
+
+type reserveUpdatedEvent struct {
+	NewReserve, NewReserveWithSlippage, NewTotalLiabilities *uint256.Int
+}
+
+type swapFeesSetEvent struct {
+	Sender                          common.Address
+	LpFee, BackstopFee, ProtocolFee *uint256.Int
+}

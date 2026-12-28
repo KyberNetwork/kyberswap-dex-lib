@@ -1,6 +1,9 @@
 package liquiditybookv21
 
-import "github.com/holiman/uint256"
+import (
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
+)
 
 type Metadata struct {
 	Offset int `json:"offset"`
@@ -109,4 +112,50 @@ type variableFeeParamsResp struct {
 type bin struct {
 	BinReserveX *uint256.Int
 	BinReserveY *uint256.Int
+}
+
+// events. Read fields outside the topics are pointers: a log with no data leaves them nil, as abigen did.
+
+// lbPairCreated is LBPairCreated or LBPairCreated0, which adds NativePriceUSD.
+type lbPairCreated struct {
+	TokenX, TokenY common.Address
+	BinStep        uint256.Int
+	LBPair         common.Address
+	Pid            uint256.Int
+	NativePriceUSD uint256.Int
+}
+
+// priceData is the trailing tuple of the events suffixed 0.
+type priceData struct {
+	TokenX, TokenY, Native uint256.Int
+}
+
+type swapEvent struct {
+	Sender, To              common.Address
+	Id                      *uint32
+	AmountsIn, AmountsOut   [32]byte
+	VolatilityAccumulator   uint32
+	TotalFees, ProtocolFees [32]byte
+	PriceData               priceData
+}
+
+// binsEvent is DepositedToBins(0) or WithdrawnFromBins(0).
+type binsEvent struct {
+	Sender, To common.Address
+	Ids        []uint256.Int
+	Amounts    [][32]byte
+	PriceData  priceData
+}
+
+type flashLoanEvent struct {
+	Sender, Receiver        common.Address
+	ActiveId                *uint32
+	Amounts                 [32]byte
+	TotalFees, ProtocolFees [32]byte
+	PriceData               priceData
+}
+
+type transferBatchEvent struct {
+	Sender, From, To common.Address
+	Ids, Amounts     []uint256.Int
 }

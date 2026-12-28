@@ -59,16 +59,10 @@ func liveTracker(t *testing.T, cfg Config) (*PoolTracker, []entity.Pool) {
 	factory := NewPoolFactory(&cfg)
 	pools := make([]entity.Pool, 0, len(configs))
 	for _, c := range configs {
-		p, err := factory.newPool(&abis.FluidDexV2LogInitialize{
-			DexType: c.DexType.ToBig(),
+		p, err := factory.newPool(&logInitializeEvent{
+			DexType: *c.DexType,
 			DexId:   c.DexId,
-			DexKey: abis.DexKey{
-				Token0:      c.DexKey.Token0,
-				Token1:      c.DexKey.Token1,
-				Fee:         c.DexKey.Fee.ToBig(),
-				TickSpacing: c.DexKey.TickSpacing.ToBig(),
-				Controller:  c.DexKey.Controller,
-			},
+			DexKey:  c.DexKey,
 		}, 0)
 		require.NoError(t, err)
 		pools = append(pools, *p)

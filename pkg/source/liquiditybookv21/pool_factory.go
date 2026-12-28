@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -33,14 +34,14 @@ func NewPoolFactory(config *Config) *PoolFactory {
 func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error) {
 	switch event.Topics[0] {
 	case factoryABI.Events["LBPairCreated"].ID:
-		p, err := factoryFilterer.ParseLBPairCreated(event)
-		if err != nil {
+		var p lbPairCreated
+		if err := ethabi.UnpackLog(&factoryABI, &p, "LBPairCreated", &event); err != nil {
 			return nil, err
 		}
 		return f.newPool(p.LBPair, p.TokenX, p.TokenY, event.BlockNumber)
 	case factoryABI.Events["LBPairCreated0"].ID:
-		p, err := factoryFilterer.ParseLBPairCreated0(event)
-		if err != nil {
+		var p lbPairCreated
+		if err := ethabi.UnpackLog(&factoryABI, &p, "LBPairCreated0", &event); err != nil {
 			return nil, err
 		}
 		return f.newPool(p.LBPair, p.TokenX, p.TokenY, event.BlockNumber)

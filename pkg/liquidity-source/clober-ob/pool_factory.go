@@ -4,13 +4,12 @@ import (
 	"context"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
-	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	abis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clober-ob/abi"
 	cloberlib "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clober-ob/libraries"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
@@ -34,12 +33,12 @@ func NewPoolFactory(config *Config) *PoolFactory {
 }
 
 func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
-	p, err := bookManagerFilterer.ParseOpen(event)
-	if err != nil {
+	var p openEvent
+	if err := ethabi.UnpackLog(&bookManagerABI, &p, "Open", &event); err != nil {
 		return nil, err
 	}
 
-	return f.newPool(p, event.BlockNumber)
+	return f.newPool(&p, event.BlockNumber)
 }
 
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
@@ -47,13 +46,13 @@ func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	return ok
 }
 
-func (f *PoolFactory) newPool(p *abis.BookManagerOpen, blockNumber uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newPool(p *openEvent, blockNumber uint64) (*entity.Pool, error) {
 	staticExtraBytes, err := json.Marshal(StaticExtra{
 		Base:        p.Base,
 		Quote:       p.Quote,
 		UnitSize:    p.UnitSize,
-		MakerPolicy: cloberlib.FeePolicy(p.MakerPolicy.Uint64()),
-		TakerPolicy: cloberlib.FeePolicy(p.TakerPolicy.Uint64()),
+		MakerPolicy: cloberlib.FeePolicy(*p.MakerPolicy),
+		TakerPolicy: cloberlib.FeePolicy(*p.TakerPolicy),
 		Hooks:       p.Hooks,
 		BookManager: f.config.BookManager,
 	})
@@ -62,7 +61,7 @@ func (f *PoolFactory) newPool(p *abis.BookManagerOpen, blockNumber uint64) (*ent
 	}
 
 	return &entity.Pool{
-		Address:   p.Id.String(),
+		Address:   p.Id.Dec(),
 		Exchange:  GetExchangeByHook(p.Hooks),
 		Type:      DexType,
 		Timestamp: time.Now().Unix(),
@@ -90,45 +89,50 @@ func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, log t
 
 	switch log.Topics[0] {
 	case bookManagerABI.Events["Open"].ID:
-		openEvent, err := bookManagerFilterer.ParseOpen(log)
+		var opened openEvent
+		err := ethabi.UnpackLog(&bookManagerABI, &opened, "Open", &log)
 		if err != nil {
 			return nil, err
 		}
 
-		return []string{openEvent.Id.String()}, nil
+		return []string{opened.Id.Dec()}, nil
 
 	case bookManagerABI.Events["Make"].ID:
-		makeEvent, err := bookManagerFilterer.ParseMake(log)
+		var made makeEvent
+		err := ethabi.UnpackLog(&bookManagerABI, &made, "Make", &log)
 		if err != nil {
 			return nil, err
 		}
 
-		return []string{makeEvent.BookId.String()}, nil
+		return []string{made.BookId.Dec()}, nil
 
 	case bookManagerABI.Events["Take"].ID:
-		takeEvent, err := bookManagerFilterer.ParseTake(log)
+		var taken takeEvent
+		err := ethabi.UnpackLog(&bookManagerABI, &taken, "Take", &log)
 		if err != nil {
 			return nil, err
 		}
 
-		return []string{takeEvent.BookId.String()}, nil
+		return []string{taken.BookId.Dec()}, nil
 
 	case bookManagerABI.Events["Claim"].ID:
-		event, err := bookManagerFilterer.ParseClaim(log)
+		var claimed orderEvent
+		err := ethabi.UnpackLog(&bookManagerABI, &claimed, "Claim", &log)
 		if err != nil {
 			return nil, err
 		}
 
-		bookId, _ := cloberlib.DecodeOrderId(uint256.MustFromBig(event.OrderId))
+		bookId, _ := cloberlib.DecodeOrderId(&claimed.OrderId)
 		return []string{bookId}, nil
 
 	case bookManagerABI.Events["Cancel"].ID:
-		event, err := bookManagerFilterer.ParseCancel(log)
+		var canceled orderEvent
+		err := ethabi.UnpackLog(&bookManagerABI, &canceled, "Cancel", &log)
 		if err != nil {
 			return nil, err
 		}
 
-		bookId, _ := cloberlib.DecodeOrderId(uint256.MustFromBig(event.OrderId))
+		bookId, _ := cloberlib.DecodeOrderId(&canceled.OrderId)
 		return []string{bookId}, nil
 	}
 

@@ -173,3 +173,36 @@ type CalculatedVars struct {
 	Token1SupplyExchangePrice *uint256.Int
 	Token1BorrowExchangePrice *uint256.Int
 }
+
+// events
+
+type logInitializeEvent struct {
+	DexType      uint256.Int
+	DexId        [32]byte
+	DexKey       DexKey
+	SqrtPriceX96 uint256.Int
+}
+
+// positionEvent is LogDeposit, LogWithdraw, LogBorrow or LogPayback; only one of the raw
+// liquidity deltas is filled. Read fields are pointers: nil on a log with no data, as abigen's.
+type positionEvent struct {
+	DexType                            uint256.Int
+	DexId                              [32]byte
+	User                               common.Address
+	TickLower, TickUpper               *int32
+	PositionSalt                       [32]byte
+	Amount0, Amount1                   uint256.Int
+	FeeAccruedToken0, FeeAccruedToken1 uint256.Int
+	LiquidityIncreaseRaw               *uint256.Int
+	LiquidityDecreaseRaw               *uint256.Int
+}
+
+// swapEvent is LogSwapIn or LogSwapOut.
+type swapEvent struct {
+	DexType             uint256.Int
+	DexId               [32]byte
+	User                common.Address
+	Swap0To1            bool
+	AmountIn, AmountOut uint256.Int
+	Word6, Word7        uint256.Int
+}

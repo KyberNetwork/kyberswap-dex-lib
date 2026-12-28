@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -11,12 +12,15 @@ import (
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	abis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/dsp/abi"
 	shared "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 )
 
 var _ = poolfactory.RegisterFactoryC(PoolType, NewPoolFactory)
+
+type newPoolEvent struct {
+	BaseToken, QuoteToken, Creator, DSP common.Address
+}
 
 type PoolFactory struct {
 	cfg                 *shared.Config
@@ -33,12 +37,12 @@ func NewPoolFactory(config *shared.Config) *PoolFactory {
 }
 
 func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
-	p, err := factoryFilterer.ParseNewDSP(event)
-	if err != nil {
+	var p newPoolEvent
+	if err := ethabi.UnpackLog(&factoryABI, &p, "NewDSP", &event); err != nil {
 		return nil, err
 	}
 
-	return f.newPool(p, event.BlockNumber)
+	return f.newPool(&p, event.BlockNumber)
 }
 
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
@@ -46,7 +50,7 @@ func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	return ok
 }
 
-func (f *PoolFactory) newPool(p *abis.DSPFactoryNewDSP, blockNumber uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newPool(p *newPoolEvent, blockNumber uint64) (*entity.Pool, error) {
 	poolAddress := strings.ToLower(hexutil.Encode(p.DSP[:]))
 	staticExtraBytes, err := json.Marshal(shared.StaticExtra{
 		PoolId: poolAddress,

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -95,8 +96,8 @@ func (t *PoolTracker) shouldUpdate(p entity.Pool, params pool.GetNewPoolStatePar
 		}
 
 		if log.Address.Cmp(factoryAddress) == 0 {
-			event, err := registryFilterer.ParsePoolsPreKEvent(log)
-			if err != nil {
+			var event poolsPreKEvent
+			if err := ethabi.UnpackLog(&registryABI, &event, "PoolsPreKEvent", &log); err != nil {
 				continue
 			}
 

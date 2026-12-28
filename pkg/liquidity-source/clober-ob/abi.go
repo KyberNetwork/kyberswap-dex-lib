@@ -5,19 +5,11 @@ import (
 	_ "embed"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/samber/lo"
-
-	abis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clober-ob/abi"
 )
 
 var (
 	bookManagerABI abi.ABI
 	bookViewerABI  abi.ABI
-)
-
-var (
-	bookManagerFilterer *abis.BookManagerFilterer
 )
 
 func init() {
@@ -36,6 +28,4 @@ func init() {
 			panic(err)
 		}
 	}
-
-	bookManagerFilterer = lo.Must(abis.NewBookManagerFilterer(common.Address{}, nil))
 }

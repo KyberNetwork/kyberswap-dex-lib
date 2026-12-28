@@ -9,7 +9,6 @@ import (
 	"github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/KyberNetwork/ethrpc"
 	ethabi "github.com/KyberNetwork/ethrpc/abi"
-	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -420,8 +419,8 @@ func (t *PoolTracker) handleEvents(ctx context.Context, p *entity.Pool, extra *E
 
 		switch event.Topics[0] {
 		case swapPoolABI.Events["ReserveUpdated"].ID:
-			data, err := swapPoolFilterer.ParseReserveUpdated(event)
-			if err != nil {
+			var data reserveUpdatedEvent
+			if err := ethabi.UnpackLog(&swapPoolABI, &data, "ReserveUpdated", &event); err != nil {
 				logger.Errorf("failed to parse ReserveUpdated event, error %v", err)
 				continue
 			}
@@ -433,13 +432,13 @@ func (t *PoolTracker) handleEvents(ctx context.Context, p *entity.Pool, extra *E
 				continue
 			}
 
-			extra.Pools[idx].State.Reserve = int256.MustFromBig(data.NewReserve)
-			extra.Pools[idx].State.ReserveWithSlippage = int256.MustFromBig(data.NewReserveWithSlippage)
-			extra.Pools[idx].State.TotalLiabilities = int256.MustFromBig(data.NewTotalLiabilities)
+			extra.Pools[idx].State.Reserve = i256.SafeToInt256(data.NewReserve)
+			extra.Pools[idx].State.ReserveWithSlippage = i256.SafeToInt256(data.NewReserveWithSlippage)
+			extra.Pools[idx].State.TotalLiabilities = i256.SafeToInt256(data.NewTotalLiabilities)
 
 		case swapPoolABI.Events["SwapFeesSet"].ID:
-			data, err := swapPoolFilterer.ParseSwapFeesSet(event)
-			if err != nil {
+			var data swapFeesSetEvent
+			if err := ethabi.UnpackLog(&swapPoolABI, &data, "SwapFeesSet", &event); err != nil {
 				logger.Errorf("failed to parse swap SwapFeesSet event, error %v", err)
 				continue
 			}
@@ -451,9 +450,9 @@ func (t *PoolTracker) handleEvents(ctx context.Context, p *entity.Pool, extra *E
 				continue
 			}
 
-			extra.Pools[idx].Meta.LpFee = int256.MustFromBig(data.LpFee)
-			extra.Pools[idx].Meta.ProtocolFee = int256.MustFromBig(data.ProtocolFee)
-			extra.Pools[idx].Meta.BackstopFee = int256.MustFromBig(data.BackstopFee)
+			extra.Pools[idx].Meta.LpFee = i256.SafeToInt256(data.LpFee)
+			extra.Pools[idx].Meta.ProtocolFee = i256.SafeToInt256(data.ProtocolFee)
+			extra.Pools[idx].Meta.BackstopFee = i256.SafeToInt256(data.BackstopFee)
 
 		case swapPoolABI.Events["DynamicFeeProviderSet"].ID:
 			data, err := swapPoolABI.Unpack("DynamicFeeProviderSet", event.Data)

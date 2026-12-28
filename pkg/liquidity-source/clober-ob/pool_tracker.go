@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
@@ -251,37 +252,41 @@ func (t *PoolTracker) getTicksFromLogs(logs []types.Log) ([]cloberlib.Tick, erro
 
 		switch event.Topics[0] {
 		case bookManagerABI.Events["Make"].ID:
-			makeEvent, err := bookManagerFilterer.ParseMake(event)
+			var made makeEvent
+			err := ethabi.UnpackLog(&bookManagerABI, &made, "Make", &event)
 			if err != nil {
 				return nil, err
 			}
 
-			ticks[cloberlib.Tick(makeEvent.Tick.Int64())] = struct{}{}
+			ticks[*made.Tick] = struct{}{}
 
 		case bookManagerABI.Events["Take"].ID:
-			takeEvent, err := bookManagerFilterer.ParseTake(event)
+			var taken takeEvent
+			err := ethabi.UnpackLog(&bookManagerABI, &taken, "Take", &event)
 			if err != nil {
 				return nil, err
 			}
 
-			ticks[cloberlib.Tick(takeEvent.Tick.Int64())] = struct{}{}
+			ticks[*taken.Tick] = struct{}{}
 
 		case bookManagerABI.Events["Cancel"].ID:
-			cancelEvent, err := bookManagerFilterer.ParseCancel(event)
+			var canceled orderEvent
+			err := ethabi.UnpackLog(&bookManagerABI, &canceled, "Cancel", &event)
 			if err != nil {
 				return nil, err
 			}
 
-			_, tick := cloberlib.DecodeOrderId(uint256.MustFromBig(cancelEvent.OrderId))
+			_, tick := cloberlib.DecodeOrderId(&canceled.OrderId)
 			ticks[tick] = struct{}{}
 
 		case bookManagerABI.Events["Claim"].ID:
-			claimEvent, err := bookManagerFilterer.ParseClaim(event)
+			var claimed orderEvent
+			err := ethabi.UnpackLog(&bookManagerABI, &claimed, "Claim", &event)
 			if err != nil {
 				return nil, err
 			}
 
-			_, tick := cloberlib.DecodeOrderId(uint256.MustFromBig(claimEvent.OrderId))
+			_, tick := cloberlib.DecodeOrderId(&claimed.OrderId)
 			ticks[tick] = struct{}{}
 
 		default:
