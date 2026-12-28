@@ -5,6 +5,9 @@ import (
 	"errors"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -51,15 +54,19 @@ func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
 	if event.Address != f.factory || len(event.Topics) != 3 || event.Topics[0] != ev.ID {
 		return nil, errors.New("event is not supported")
 	}
-	values, err := ev.Inputs.NonIndexed().Unpack(event.Data)
-	if err != nil {
+	var data struct {
+		Pair             common.Address
+		Tier             uint32 // uint24
+		Salt, TotalPairs uint256.Int
+	}
+	if err := ethabi.UnpackArgs(ev.Inputs, &data, event.Data); err != nil {
 		return nil, err
 	}
 	staticExtra, err := json.Marshal(StaticExtra{CreationBlock: event.BlockNumber})
 	if err != nil {
 		return nil, err
 	}
-	pair := values[0].(common.Address)
+	pair := data.Pair
 	return &entity.Pool{
 		Address:   hexutil.Encode(pair[:]),
 		Exchange:  f.config.DexID,
