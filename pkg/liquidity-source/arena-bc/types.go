@@ -1,7 +1,10 @@
 package arenabc
 
 import (
+	"math/big"
+
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -87,4 +90,14 @@ type SwapInfo struct {
 	remainingTokenIn *pool.TokenAmt
 	totalSupply      *uint256.Int
 	nativeBalance    *uint256.Int
+}
+
+// MarshalJSON writes the token id as a plain number: releases that hold it in a *big.Int cannot read a
+// quoted one, and a route can be quoted by one version and built by another.
+func (s SwapInfo) MarshalJSON() ([]byte, error) {
+	type fields SwapInfo
+	return json.Marshal(struct {
+		fields
+		TokenId *big.Int `json:"tI"`
+	}{fields(s), s.TokenId.ToBig()})
 }
