@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"reflect"
 	"strings"
 	"time"
 
@@ -218,16 +219,20 @@ func fetchSelectedRPCState(ctx context.Context, coreAddress string, chainID valu
 		}
 		call := req.Calls[i]
 		method := call.ABI.Methods[call.Method]
-		values, err := method.Outputs.Unpack(item.ReturnData)
-		if err != nil || len(values) != len(method.Outputs) {
-			return nil, fmt.Errorf("lunarbase snapshot: getter %s has malformed output", call.Method)
+		if err := kabi.UnpackIntoInterface(&call.ABI, call.Output[0], call.Method, item.ReturnData); err != nil {
+			return nil, fmt.Errorf("lunarbase snapshot: getter %s has malformed output: %w", call.Method, err)
 		}
-		canonical, err := method.Outputs.Pack(values...)
+		values := []any{call.Output[0]}
+		if len(method.Outputs) > 1 { // the struct's fields are in output order
+			out := reflect.ValueOf(call.Output[0]).Elem()
+			values = values[:0]
+			for j := range method.Outputs {
+				values = append(values, out.Field(j).Interface())
+			}
+		}
+		canonical, err := kabi.PackArgs(method.Outputs, values...)
 		if err != nil || !bytes.Equal(canonical, item.ReturnData) {
 			return nil, fmt.Errorf("lunarbase snapshot: getter %s has noncanonical output", call.Method)
-		}
-		if err := kabi.UnpackIntoInterface(&call.ABI, call.Output[0], call.Method, item.ReturnData); err != nil {
-			return nil, fmt.Errorf("lunarbase snapshot getter %s: %w", call.Method, err)
 		}
 	}
 	if aggregate.ReturnData[idxConcentrationK].Success == aggregate.ReturnData[idxMaxPunishmentX24].Success {
