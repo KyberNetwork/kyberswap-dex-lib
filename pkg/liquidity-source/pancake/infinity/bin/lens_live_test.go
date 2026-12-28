@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/bin/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
@@ -82,14 +81,14 @@ func liveLens(t *testing.T, rpcURL string, chainID valueobject.ChainID, manager,
 	head, err := client.GetETHClient().BlockNumber(ctx)
 	require.NoError(t, err)
 	block := head - 3
-	created, err := NewPoolFactory(cfg).newPool(&abi.PancakeInfinityPoolManagerInitialize{
+	created, err := NewPoolFactory(cfg).newPool(&initializeEvent{
 		Id:         common.HexToHash(id),
 		Currency0:  key[0].(common.Address),
 		Currency1:  key[1].(common.Address),
 		Hooks:      key[2].(common.Address),
-		Fee:        key[4].(*big.Int),
+		Fee:        uint32(key[4].(*big.Int).Uint64()),
 		Parameters: key[5].([32]byte),
-		ActiveId:   big.NewInt(1 << 23),
+		ActiveId:   1 << 23,
 	}, 1)
 	require.NoError(t, err)
 	require.False(t, hasState(*created), "a pool factory leaves the bins out")

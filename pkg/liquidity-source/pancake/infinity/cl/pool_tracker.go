@@ -9,21 +9,21 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/KyberNetwork/int256"
-	"github.com/holiman/uint256"
-
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc/pool"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -44,8 +44,6 @@ type PoolTracker struct {
 	graphqlClient *graphqlpkg.Client
 	lensGuard     *ephemeral.Guard
 }
-
-var poolFilterer = lo.Must(abi.NewPancakeInfinityPoolManagerFilterer(common.Address{}, nil))
 
 func NewPoolTracker(
 	config *Config,
@@ -780,8 +778,11 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 
 		switch event.Topics[0] {
 		case shared.CLPoolManagerABI.Events["ModifyLiquidity"].ID:
-			modifyLiquidity, err := poolFilterer.ParseModifyLiquidity(event)
-			if err != nil {
+			if len(event.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+				return nil, uniswapv3.ErrMalformedLog
+			}
+			var modifyLiquidity modifyLiquidityEvent
+			if err := ethabi.UnpackLog(&shared.CLPoolManagerABI, &modifyLiquidity, "ModifyLiquidity", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -794,8 +795,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   modifyLiquidity,
 			}).Debug("decode ModifyLiquidity event")
 
-			tickSet[int(modifyLiquidity.TickLower.Int64())] = struct{}{}
-			tickSet[int(modifyLiquidity.TickUpper.Int64())] = struct{}{}
+			tickSet[int(modifyLiquidity.TickLower)] = struct{}{}
+			tickSet[int(modifyLiquidity.TickUpper)] = struct{}{}
 
 		default:
 			metrics.IncrUnprocessedEventTopic(DexType, event.Topics[0].Hex())

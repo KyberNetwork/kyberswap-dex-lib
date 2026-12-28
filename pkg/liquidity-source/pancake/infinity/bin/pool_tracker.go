@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/kutils"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -20,8 +21,8 @@ import (
 	"github.com/sourcegraph/conc/pool"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/bin/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
@@ -34,8 +35,6 @@ import (
 )
 
 var _ = pooltrack.RegisterFactoryCEG0(DexType, NewPoolTracker)
-
-var poolFilterer = lo.Must(abi.NewPancakeInfinityPoolManagerFilterer(common.Address{}, nil))
 
 type PoolTracker struct {
 	config        *Config
@@ -629,15 +628,18 @@ func (t *PoolTracker) binIDsFromLogs(currentActiveBinID uint32, currentBins []Bi
 
 		switch event.Topics[0] {
 		case shared.BinPoolManagerABI.Events["Swap"].ID:
-			swap, err := poolFilterer.ParseSwap(event)
-			if err != nil {
+			if len(event.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+				return nil, nil, uniswapv3.ErrMalformedLog
+			}
+			var swap swapEvent
+			if err := ethabi.UnpackLog(&shared.BinPoolManagerABI, &swap, "Swap", &event); err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
 				}).Error("failed to parse Swap event")
 				return nil, nil, err
 			}
 
-			newActiveBinId := uint32(swap.ActiveId.Uint64())
+			newActiveBinId := swap.ActiveId
 			if newActiveBinId == currentActiveBinID {
 				binSet[currentActiveBinID] = struct{}{}
 				continue
@@ -648,8 +650,8 @@ func (t *PoolTracker) binIDsFromLogs(currentActiveBinID uint32, currentBins []Bi
 			}
 
 		case shared.BinPoolManagerABI.Events["Mint"].ID:
-			mint, err := poolFilterer.ParseMint(event)
-			if err != nil {
+			var mint mintBurnEvent
+			if err := ethabi.UnpackLog(&shared.BinPoolManagerABI, &mint, "Mint", &event); err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
 				}).Error("failed to parse Mint event")
@@ -657,15 +659,13 @@ func (t *PoolTracker) binIDsFromLogs(currentActiveBinID uint32, currentBins []Bi
 			}
 
 			for _, binId := range mint.Ids {
-				if binId != nil {
-					binSet[uint32(binId.Int64())] = struct{}{}
-					minted[uint32(binId.Int64())] = struct{}{}
-				}
+				binSet[uint32(binId.Uint64())] = struct{}{}
+				minted[uint32(binId.Uint64())] = struct{}{}
 			}
 
 		case shared.BinPoolManagerABI.Events["Burn"].ID:
-			burn, err := poolFilterer.ParseBurn(event)
-			if err != nil {
+			var burn mintBurnEvent
+			if err := ethabi.UnpackLog(&shared.BinPoolManagerABI, &burn, "Burn", &event); err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
 				}).Error("failed to parse Burn event")
@@ -673,9 +673,7 @@ func (t *PoolTracker) binIDsFromLogs(currentActiveBinID uint32, currentBins []Bi
 			}
 
 			for _, binId := range burn.Ids {
-				if binId != nil {
-					binSet[uint32(binId.Int64())] = struct{}{}
-				}
+				binSet[uint32(binId.Uint64())] = struct{}{}
 			}
 
 		default:

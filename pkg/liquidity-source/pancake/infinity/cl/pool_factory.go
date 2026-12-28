@@ -4,17 +4,15 @@ import (
 	"context"
 	"time"
 
-	"github.com/holiman/uint256"
-	"github.com/samber/lo"
-
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
@@ -40,12 +38,15 @@ func NewPoolFactory(config *Config, ethrpcClient *ethrpc.Client) *PoolFactory {
 }
 
 func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error) {
-	p, err := shared.CLPoolManagerFilterer.ParseInitialize(event)
-	if err != nil {
+	if len(event.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+		return nil, uniswapv3.ErrMalformedLog
+	}
+	var p initializeEvent
+	if err := ethabi.UnpackLog(&shared.CLPoolManagerABI, &p, "Initialize", &event); err != nil {
 		return nil, err
 	}
 
-	return f.newPool(p, event.BlockNumber)
+	return f.newPool(&p, event.BlockNumber)
 }
 
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
@@ -53,25 +54,25 @@ func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	return ok
 }
 
-func (f *PoolFactory) newPool(p *abi.PancakeInfinityPoolManagerInitialize, blockNbr uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newPool(p *initializeEvent, blockNbr uint64) (*entity.Pool, error) {
 	chainId := valueobject.ChainID(f.config.ChainID)
 
-	swapFee, _ := p.Fee.Float64()
+	swapFee := float64(p.Fee)
 	params := p.Parameters[:]
 	tickSpacing := GetTickSpacing(params)
 	hasSwapPermissions := shared.HasSwapPermissions(params)
 
 	extraBytes, _ := json.Marshal(Extra{
 		Extra: &uniswapv3.Extra{
-			SqrtPriceX96: uint256.MustFromBig(p.SqrtPriceX96),
+			SqrtPriceX96: p.SqrtPriceX96,
 			TickSpacing:  tickSpacing,
-			Tick:         lo.ToPtr(int(p.Tick.Int64())),
+			Tick:         lo.ToPtr(int(p.Tick)),
 		},
 	})
 	staticExtra := StaticExtra{
 		HasSwapPermissions: hasSwapPermissions,
 		IsNative:           [2]bool{valueobject.IsZeroAddress(p.Currency0), valueobject.IsZeroAddress(p.Currency1)},
-		Fee:                uint32(p.Fee.Uint64()),
+		Fee:                p.Fee,
 		TickSpacing:        tickSpacing,
 		Parameters:         hexutil.Encode(params),
 		HooksAddress:       p.Hooks,
