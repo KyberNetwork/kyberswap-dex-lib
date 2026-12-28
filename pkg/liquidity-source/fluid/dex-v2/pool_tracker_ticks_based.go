@@ -6,7 +6,9 @@ import (
 	"sort"
 	"time"
 
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -452,32 +454,36 @@ func (t *PoolTracker) extractEventData(event ethtypes.Log) (int, int, *int256.In
 
 	switch event.Topics[0] {
 	case abis.DexV2ABI.Events["LogDeposit"].ID:
-		deposit, err := abis.DexV2PoolFilterer.ParseLogDeposit(event)
+		var deposit positionEvent
+		err := ethabi.UnpackLog(&abis.DexV2ABI, &deposit, "LogDeposit", &event)
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		return int(deposit.TickLower.Int64()), int(deposit.TickUpper.Int64()), int256.MustFromBig(deposit.LiquidityIncreaseRaw), nil
+		return int(*deposit.TickLower), int(*deposit.TickUpper), i256.SafeToInt256(deposit.LiquidityIncreaseRaw), nil
 
 	case abis.DexV2ABI.Events["LogWithdraw"].ID:
-		withdraw, err := abis.DexV2PoolFilterer.ParseLogWithdraw(event)
+		var withdraw positionEvent
+		err := ethabi.UnpackLog(&abis.DexV2ABI, &withdraw, "LogWithdraw", &event)
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		return int(withdraw.TickLower.Int64()), int(withdraw.TickUpper.Int64()), new(int256.Int).Neg(int256.MustFromBig(withdraw.LiquidityDecreaseRaw)), nil
+		return int(*withdraw.TickLower), int(*withdraw.TickUpper), new(int256.Int).Neg(i256.SafeToInt256(withdraw.LiquidityDecreaseRaw)), nil
 
 	case abis.DexV2ABI.Events["LogBorrow"].ID:
-		borrow, err := abis.DexV2PoolFilterer.ParseLogBorrow(event)
+		var borrow positionEvent
+		err := ethabi.UnpackLog(&abis.DexV2ABI, &borrow, "LogBorrow", &event)
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		return int(borrow.TickLower.Int64()), int(borrow.TickUpper.Int64()), int256.MustFromBig(borrow.LiquidityIncreaseRaw), nil
+		return int(*borrow.TickLower), int(*borrow.TickUpper), i256.SafeToInt256(borrow.LiquidityIncreaseRaw), nil
 
 	case abis.DexV2ABI.Events["LogPayback"].ID:
-		payback, err := abis.DexV2PoolFilterer.ParseLogPayback(event)
+		var payback positionEvent
+		err := ethabi.UnpackLog(&abis.DexV2ABI, &payback, "LogPayback", &event)
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		return int(payback.TickLower.Int64()), int(payback.TickUpper.Int64()), new(int256.Int).Neg(int256.MustFromBig(payback.LiquidityDecreaseRaw)), nil
+		return int(*payback.TickLower), int(*payback.TickUpper), new(int256.Int).Neg(i256.SafeToInt256(payback.LiquidityDecreaseRaw)), nil
 
 	default:
 		return 0, 0, new(int256.Int), nil
