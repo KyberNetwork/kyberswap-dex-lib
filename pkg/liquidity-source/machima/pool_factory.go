@@ -5,15 +5,24 @@ import (
 	"strings"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/abis"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 )
+
+type poolCreatedEvent struct {
+	Token0, Token1 common.Address
+	Fee            uint32
+	TickSpacing    int32
+	Pool           common.Address
+}
 
 // PoolFactory decodes PoolCreated logs so the ticks-based worker can pick up pools created after
 // the initial subgraph backfill.
@@ -56,8 +65,11 @@ func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 }
 
 func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error) {
-	created, err := abis.UniswapV3FactoryFilterer.ParsePoolCreated(event)
-	if err != nil {
+	if len(event.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+		return nil, uniswapv3.ErrMalformedLog
+	}
+	var created poolCreatedEvent
+	if err := ethabi.UnpackLog(&abis.UniswapV3FactoryABI, &created, "PoolCreated", &event); err != nil {
 		return nil, err
 	}
 
@@ -85,18 +97,16 @@ func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error
 
 	// tickSpacing comes straight off the event, so the tracker's first tick sweep needs no extra
 	// RPC to learn it.
-	extra, err := json.Marshal(Extra{TickSpacing: created.TickSpacing.Uint64()})
+	extra, err := json.Marshal(Extra{TickSpacing: uint64(max(created.TickSpacing, -created.TickSpacing))})
 	if err != nil {
 		return nil, err
 	}
-
-	swapFee, _ := created.Fee.Float64()
 
 	return &entity.Pool{
 		Address:   hexutil.Encode(created.Pool[:]),
 		Exchange:  f.config.DexID,
 		Type:      DexType,
-		SwapFee:   swapFee,
+		SwapFee:   float64(created.Fee),
 		Timestamp: time.Now().Unix(),
 		// Placeholders; the tracker fills real reserves on the first refresh.
 		Reserves: entity.PoolReserves{"0", "0"},
