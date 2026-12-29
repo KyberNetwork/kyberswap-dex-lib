@@ -98,7 +98,7 @@ func (t *PoolTracker) getNewPoolState(
 	scalingFactors := oldExtra.ScalingFactors
 
 	// call RPC
-	rpcRes, err := t.queryRPC(ctx, p.Address, staticExtra.PoolID, staticExtra.Vault, staticExtra.PoolType, overrides)
+	rpcRes, err := t.queryRPC(ctx, p.Address, p.Tokens, staticExtra.PoolID, staticExtra.Vault, staticExtra.PoolType, overrides)
 	if err != nil {
 		return p, err
 	}
@@ -181,6 +181,7 @@ func (t *PoolTracker) initReserves(
 func (t *PoolTracker) queryRPC(
 	ctx context.Context,
 	poolAddress string,
+	tokens []*entity.PoolToken,
 	poolID string,
 	vault string,
 	poolType string,
@@ -192,6 +193,7 @@ func (t *PoolTracker) queryRPC(
 		pausedState                                  PausedState
 		ampParams                                    AmplificationParameter
 		scalingFactors                               []*uint256.Int
+		rateCaches                                   = make([]priceRateCache, len(tokens))
 	)
 
 	req := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides)
@@ -227,6 +229,14 @@ func (t *PoolTracker) queryRPC(
 			Target: poolAddress,
 			Method: poolMethodGetScalingFactors,
 		}, []any{&scalingFactors})
+		for i, token := range tokens {
+			req.AddCall(&ethrpc.Call{
+				ABI:    poolABI,
+				Target: poolAddress,
+				Method: poolMethodGetPriceRateCache,
+				Params: []any{common.HexToAddress(token.Address)},
+			}, []any{&rateCaches[i]})
+		}
 	}
 
 	if t.config.ProtocolFeesCollector != "" {
@@ -248,6 +258,10 @@ func (t *PoolTracker) queryRPC(
 		return nil, err
 	}
 
+	if fresh := t.refreshedScalingFactors(ctx, poolAddress, tokens, rateCaches, overrides); fresh != nil {
+		scalingFactors = fresh
+	}
+
 	return &rpcRes{
 		Amp:                       ampParams.Value,
 		PoolTokens:                poolTokens,
@@ -257,6 +271,51 @@ func (t *PoolTracker) queryRPC(
 		PausedState:               pausedState,
 		BlockNumber:               res.BlockNumber.Uint64(),
 	}, nil
+}
+
+type priceRateCache struct {
+	Rate, Duration, Expires *uint256.Int
+}
+
+// refreshedScalingFactors returns the scaling factors a swap would use when a cached rate has expired, else nil.
+// The swap refreshes such a rate first, so the same call does it before it reads the factors.
+// It reads the latest block: on Arbitrum the multicall returns the L1 block number, which cannot be pinned.
+func (t *PoolTracker) refreshedScalingFactors(
+	ctx context.Context,
+	poolAddress string,
+	tokens []*entity.PoolToken,
+	rateCaches []priceRateCache,
+	overrides map[common.Address]gethclient.OverrideAccount,
+) []*uint256.Int {
+	req := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides)
+	now := uint256.NewInt(uint64(time.Now().Unix()))
+	for i, cache := range rateCaches {
+		if cache.Rate == nil || cache.Rate.IsZero() || cache.Expires == nil || !now.Gt(cache.Expires) {
+			continue
+		}
+		req.AddCall(&ethrpc.Call{
+			ABI:    poolABI,
+			Target: poolAddress,
+			Method: poolMethodUpdatePriceRateCache,
+			Params: []any{common.HexToAddress(tokens[i].Address)},
+		}, []any{&struct{}{}}) // returns nothing
+	}
+	if len(req.Calls) == 0 {
+		return nil
+	}
+
+	var scalingFactors []*uint256.Int
+	req.AddCall(&ethrpc.Call{
+		ABI:    poolABI,
+		Target: poolAddress,
+		Method: poolMethodGetScalingFactors,
+	}, []any{&scalingFactors})
+	if _, err := req.TryAggregate(); err != nil {
+		logger.WithFields(logger.Fields{"poolAddress": poolAddress, "error": err}).
+			Warn("can not refresh the expired rates, keeping the cached ones")
+		return nil
+	}
+	return scalingFactors
 }
 
 func isNotPaused(pausedState PausedState) bool {
