@@ -5,6 +5,7 @@ import (
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velocore-v2/math"
@@ -25,6 +26,7 @@ type PoolSimulator struct {
 	pool.Sim
 
 	amp             *uint256.Int
+	fee1e18         *uint256.Int
 	lpTokenBalances map[string]*uint256.Int
 	tokenInfo       map[string]tokenInfo
 
@@ -56,6 +58,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	return &PoolSimulator{
 		Sim:             sim,
 		amp:             extra.Amp,
+		fee1e18:         lo.CoalesceOrEmpty(extra.Fee1e18, new(uint256.Int)),
 		lpTokenBalances: extra.LpTokenBalances,
 		tokenInfo:       extra.TokenInfo,
 		vault:           staticExtra.Vault,
@@ -88,8 +91,17 @@ func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 		return nil, ErrNonPositiveAmountOut
 	}
 
+	// The pool pays out the full amount; the fee part of it goes to the gauge.
+	paidOut := amountOut.Clone()
+	var fee uint256.Int
+	fee.MulDivOverflow(amountOut, p.fee1e18, big256.BONE)
+	if _, underflow := amountOut.SubOverflow(amountOut, &fee); underflow || amountOut.IsZero() {
+		return nil, ErrNonPositiveAmountOut
+	}
+
 	return &pool.CalcAmtOutResult{
 		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		SwapInfo:       SwapInfo{PaidOut: paidOut},
 		Gas:            p.gas(params),
 	}, nil
 }
@@ -110,13 +122,17 @@ func (p *PoolSimulator) gas(params pool.CalcAmtOutParams) int64 {
 }
 
 func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	paidOut := &params.TokenAmountOut.Amount
+	if si, ok := params.SwapInfo.(SwapInfo); ok && si.PaidOut != nil {
+		paidOut = si.PaidOut
+	}
 	for idx, token := range p.Info.Tokens {
 		if token == params.TokenAmountIn.Token {
 			p.Info.Reserves[idx].Add(&p.Info.Reserves[idx], &params.TokenAmountIn.Amount)
 		}
 		if token == params.TokenAmountOut.Token {
-			// amountOut = Au - newAu <= reserve, as newAu >= 0
-			p.Info.Reserves[idx].Sub(&p.Info.Reserves[idx], &params.TokenAmountOut.Amount)
+			// paidOut = Au - newAu <= reserve, as newAu >= 0
+			p.Info.Reserves[idx].Sub(&p.Info.Reserves[idx], paidOut)
 		}
 	}
 }

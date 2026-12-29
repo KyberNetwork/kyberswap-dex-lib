@@ -18,6 +18,11 @@ type Meta struct {
 	BlockNumber uint64            `json:"blockNumber"`
 }
 
+// SwapInfo.PaidOut is what leaves the pool: the amount out plus the fee.
+type SwapInfo struct {
+	PaidOut *uint256.Int `json:"paidOut"`
+}
+
 type Gas struct {
 	SwapNoConvert  int64
 	SwapConvertIn  int64
