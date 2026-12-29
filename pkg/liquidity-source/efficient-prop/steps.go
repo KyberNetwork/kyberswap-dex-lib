@@ -73,9 +73,27 @@ const (
 // Lender kinds shared by venueInfo and swapSteps. The other named kinds
 // used by the tracker are declared in credit.go.
 const (
-	lenderMorphoBlue uint8 = 0
-	lenderAaveV3     uint8 = 1
+	lenderMorphoBlue  uint8 = 0
+	lenderAaveV3      uint8 = 1
+	lenderMorphoProof uint8 = 4 // Morpho Blue with price proofs
+	lenderAaveV4      uint8 = 16
 )
+
+// lenderAs is the lender whose figures stand for one of kind, in what a swap costs and in its limits: a family's kinds
+// share them. A lender that isn't known counts as the dearest.
+func lenderAs(kind uint8) (cost, limit uint8) {
+	switch {
+	case kind == lenderMorphoBlue || kind == lenderMoolah:
+		return kind, kind
+	case kind == lenderMorphoProof: // what its proofs can take wasn't measured
+		return lenderMorphoBlue, lenderVenus
+	case kind == lenderAaveV3 || kind >= 7 && kind <= 15:
+		return lenderAaveV3, lenderAaveV3
+	case kind >= lenderAaveV4 && kind < lenderAaveV4+8:
+		return lenderAaveV4, lenderAaveV4
+	}
+	return lenderVenus, lenderVenus
+}
 
 // stepMaxCount is the maximum number of lender steps a swap may execute.
 const stepMaxCount uint8 = 2
@@ -324,7 +342,8 @@ const (
 	gasLista1StepBorrowFirst  int64 = 800_000
 	gasLista1StepBorrowOwing  int64 = 750_000
 
-	// Swaps from the pool's own tokens for which it reads its lender first. With Morpho Blue that adds nothing here.
+	// Swaps from the pool's own tokens for which it reads its lender first. At Morpho Blue the read isn't charged: such a
+	// swap cost 291,621 on Base.
 	gasAaveOwnRead  int64 = 430_000
 	gasVenusOwnRead int64 = 800_000
 	gasListaOwnRead int64 = 440_000
@@ -425,25 +444,20 @@ func stepGasOn(chain valueobject.ChainID) stepGasTable {
 	return g
 }
 
-// gasForStep prices a swap whose one lender operation is s. A lender not measured is taken as Aave V3.
+// gasForStep prices a swap whose one lender operation is s. Aave V4 wasn't measured and is taken as Aave V3.
 func (g *stepGasTable) gasForStep(s stepDesc) int64 {
-	if v := g.step1Gas[step1Key{op: s.op, kind: s.kind}]; v > 0 {
-		return v
+	kind, _ := lenderAs(s.kind)
+	if kind == lenderAaveV4 {
+		kind = lenderAaveV3
 	}
-	if v := g.step1Gas[step1Key{op: s.op, kind: lenderAaveV3}]; v > 0 {
-		return v
-	}
-	return g.flatGas(s.kind)
+	return g.step1Gas[step1Key{op: s.op, kind: kind}]
 }
 
 // flatGas is a swap through a lender of kind whose step isn't known: the cheapest one's.
 func (g *stepGasTable) flatGas(kind uint8) int64 {
-	switch kind {
+	switch as, _ := lenderAs(kind); as {
 	case lenderMorphoBlue:
-		if v := g.step1Gas[step1Key{op: stepOpFreeZeroDebtPledge, kind: kind}]; v > 0 {
-			return v
-		}
-		return gasRoute
+		return g.step1Gas[step1Key{op: stepOpFreeZeroDebtPledge, kind: as}]
 	case lenderVenus:
 		return gasVenus
 	}
@@ -452,7 +466,7 @@ func (g *stepGasTable) flatGas(kind uint8) int64 {
 
 // ownReadGas is a swap from the pool's own tokens that reads a lender of kind first.
 func (g *stepGasTable) ownReadGas(kind uint8) int64 {
-	switch kind {
+	switch as, _ := lenderAs(kind); as {
 	case lenderMorphoBlue:
 		return g.ownRoute
 	case lenderVenus:
@@ -487,10 +501,9 @@ func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8, ownRead int64) 
 		case 1:
 			return g.gasForStep(p.step1)
 		case 2:
-			if v := g.step2Gas[step2Key{
-				op1: p.step1.op, kind1: p.step1.kind,
-				op2: p.step2.op, kind2: p.step2.kind,
-			}]; v > 0 {
+			as1, _ := lenderAs(p.step1.kind)
+			as2, _ := lenderAs(p.step2.kind)
+			if v := g.step2Gas[step2Key{op1: p.step1.op, kind1: as1, op2: p.step2.op, kind2: as2}]; v > 0 {
 				return v
 			}
 			return max(g.gasForStep(p.step1), g.gasForStep(p.step2)) + gasSecondStep
@@ -509,24 +522,22 @@ func gasLimitOf(kinds []uint8) int64 {
 	if len(kinds) == 0 {
 		return gasLimitOwn
 	}
-	switch kinds[0] {
+	switch _, as := lenderAs(kinds[0]); as {
 	case lenderMorphoBlue:
 		return gasLimitMorpho
 	case lenderAaveV3:
 		return gasLimitAave
-	case lenderVenus:
-		return gasLimitMax
 	case lenderMoolah:
 		return gasLimitLista
+	case lenderAaveV4:
+		return gasLimitOther
 	}
-	return gasLimitOther
+	return gasLimitMax
 }
 
-// readGas is what reading a lender of kind which a fill doesn't use costs, and readGasLimit the most that it takes.
-func readGas(kind uint8) int64 { return defaultStepGasTable.ownReadGas(kind) - gasOwnRoute }
-
+// readGasLimit is the most that reading a lender of kind which a fill doesn't use takes.
 func readGasLimit(kind uint8) int64 {
-	switch kind {
+	switch _, as := lenderAs(kind); as {
 	case lenderMorphoBlue:
 		return 90_000
 	case lenderAaveV3:
@@ -547,12 +558,14 @@ type stepRead struct {
 	// ownRead is what a swap from the pool's own tokens costs where it reads a lender first. It doesn't say which: the
 	// dearest counts, and one that can't be read as the dearest there is.
 	ownRead [2]int64
-	// moreGas goes on top of a lender step's gas, and moreReads on top of the limit. The pool can read every lender of both
-	// its pairs for a step at one of them, and those figures hold one lender a pair, of the step's own kind. It isn't
-	// known which kind that is, so the cheapest is taken off.
-	moreGas, moreReads [2]int64
-	route              [2]int64
-	kinds              [2][]uint8
+	// hooks is whether the pool has safety hooks. It is then charged as one that reads its lender: hookReads is whether its
+	// own swap in that direction is, though its plan names no read.
+	hooks     bool
+	hookReads [2]bool
+	// moreReads goes on top of the limit (routableLenders)
+	moreReads [2]int64
+	route     [2]int64
+	kinds     [2][]uint8
 }
 
 // Match a step to its exact venue even when lenders share a kind.
@@ -592,6 +605,9 @@ func (sr *stepRead) readStepPlans(rets [][]byte, points [2][]*big.Int) (plans [2
 				p, valid := decodeSwapSteps(rets[k])
 				if valid && sr.caps.matches(dir, p) &&
 					sr.accepts(dir, p.step1) && sr.accepts(dir, p.step2) {
+					if p.poolPath == stepPathOwnSwap && sr.hookReads[dir] {
+						p.poolPath = stepPathOwnSwapRead
+					}
 					plans[dir][i], ok[dir][i] = p, true
 				}
 			}

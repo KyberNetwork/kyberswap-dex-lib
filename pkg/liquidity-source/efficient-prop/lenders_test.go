@@ -51,19 +51,20 @@ func lent(t *testing.T, p entity.Pool, kind uint8, limit int64) {
 
 // routable is defaultStepGasTable's gas of a route at a pool without swapSteps.
 func routable(views [][]byte, base, quote uint8) int64 {
-	gas, _ := defaultStepGasTable.routable(views, base, quote)
+	gas, _, _ := defaultStepGasTable.routable(views, base, quote)
 	return gas
 }
 
-// routableLenders is defaultStepGasTable's.
-func routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int) (int64, []uint8) {
-	return defaultStepGasTable.routableLenders(views, base, quote, steps, dir)
+// routableLenders is defaultStepGasTable's gas and kinds.
+func routableLenders(views [][]byte, in, out uint8, steps *stepRead, dir int) (int64, []uint8) {
+	gas, kinds, _ := defaultStepGasTable.routableLenders(views, in, out, steps, dir)
+	return gas, kinds
 }
 
 // A listing with a credit mode is quoted by its pool's lenders, as the pool answers them in the head read, and a new
 // one of any kind asks for no setting: its routed sizes stand where a route can draw on one (live, not fenced, not in
 // bad debt) that takes one of the listing's two tokens and lends the other. They are charged by the lender's kind, one
-// of no figure of its own by the default, and by the dearest where the front picks between several. A Moolah lender (kind
+// that isn't known as the dearest, and by the dearest where the front picks between several. A Moolah lender (kind
 // 3) gives no loan under a least size, and these pools answer no swapSteps to refuse one: where a route may draw on
 // one, or where the pool's answers are not whole, the listing is quoted inside the custody alone. A tokenized stock's
 // pair (its pair word's bit 15) is quoted as any other. Credit mode 3 is not, for a reason no new block lifts.
@@ -99,14 +100,15 @@ func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 	}{
 		{"Venus", []fakeLender{venus}, as, byVenus, 0},
 		{"Morpho Blue", []fakeLender{morpho}, as, byDefault, 0},
-		{"both", []fakeLender{venus, morpho}, as, byVenus, gasLimitMax},
+		{"both", []fakeLender{venus, morpho}, as, byVenus, gasLimitMax + 1_370_000},
+		{"two at Morpho Blue, neither of which lends", []fakeLender{morpho, morpho}, as, byDefault, gasLimitMorpho + 90_000},
 		{"a kind nobody knows", []fakeLender{{0, 1, 40}}, as, byOther, 0},
 		{"a fenced Venus beside Morpho Blue", []fakeLender{venus, morpho}, answer("venueInfo0", flagged(venus, 1|2)),
 			byDefault, 0},
 		{"a retired Morpho Blue beside Venus", []fakeLender{venus, morpho}, answer("venueInfo1", flagged(morpho, 0)),
 			byVenus, 0},
 		{"one that takes the quote and lends the base", []fakeLender{{1, 0, 2}}, as, byVenus, 0},
-		{"eight", slices.Repeat([]fakeLender{venus}, maxLenders), as, byVenus, 0},
+		{"eight", slices.Repeat([]fakeLender{venus}, maxLenders), as, byVenus, gasLimitMax + 7*1_370_000},
 		{"another pair's beside it", []fakeLender{{0, 2, lenderMoolah}, venus, {2, 1, 0}}, as, byVenus, 0},
 		{"a retired Moolah one beside it", []fakeLender{venus, moolah}, answer("venueInfo1", flagged(moolah, 0)), byVenus, 0},
 		{"a fenced Moolah one beside it", []fakeLender{venus, moolah}, answer("venueInfo1", flagged(moolah, 1|2)),
@@ -120,7 +122,7 @@ func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 			view(func(v *DoorView) { v.PairWord = big.NewInt(1<<8 | 1<<15) }), byVenus, 0},
 
 		{"Moolah alone", []fakeLender{moolah}, as, custody, gasLimitMax},
-		{"Moolah beside another", []fakeLender{venus, moolah}, as, custody, gasLimitMax},
+		{"Moolah beside another", []fakeLender{venus, moolah}, as, custody, gasLimitMax + 1_370_000},
 		{"another pair's alone", []fakeLender{{0, 2, 2}}, as, custody, gasLimitOwn},
 		{"none", nil, as, custody, gasLimitOwn},
 		{"a fenced one alone", []fakeLender{venus}, answer("venueInfo0", flagged(venus, 1|2)), custody, gasLimitOwn},
@@ -174,13 +176,13 @@ func TestLendersOfLaunchedPools(t *testing.T) {
 		answer("0x8153674858838f94d94df4766c7d37dbebfebffe", "0x1", "0x1", "0x0", "0x2", "0x5", "0x415fe", "0x0",
 			"0xa968163f0a57b400000", "0x0"))
 	onEthereum, onBNB := stepGasOn(valueobject.ChainIDEthereum), stepGasOn(valueobject.ChainIDBSC)
-	gas, kinds := onEthereum.routable(ethereum, 0, 1)
+	gas, kinds, _ := onEthereum.routable(ethereum, 0, 1)
 	assert.Equal(t, int64(440_000), gas)
 	assert.Equal(t, gasLimitMorpho, gasLimitOf(kinds))
-	gas, kinds = onBNB.routable(bnb, 0, 1)
+	gas, kinds, _ = onBNB.routable(bnb, 0, 1)
 	assert.Equal(t, gasVenus, gas)
 	assert.Equal(t, gasLimitMax, gasLimitOf(kinds))
-	gas, kinds = onBNB.routable(bnb, 0, 2)
+	gas, kinds, _ = onBNB.routable(bnb, 0, 2)
 	assert.Zero(t, gas, "no lender of a pair the pool does not borrow for")
 	assert.Equal(t, gasLimitOwn, gasLimitOf(kinds))
 }
@@ -220,7 +222,7 @@ func TestALenderAddedIsSeenAtTheNextRefresh(t *testing.T) {
 			lentBy(r.chain, fakeLender{0, 1, 2})
 			lent(t, r.refresh(1), lenderVenus, gasLimitMax)
 			lentBy(r.chain, fakeLender{0, 1, 2}, fakeLender{0, 1, lenderMoolah})
-			lent(t, r.refresh(1), noLender, gasLimitMax)
+			lent(t, r.refresh(1), noLender, gasLimitMax+readGasLimit(lenderVenus))
 		})
 	}
 }

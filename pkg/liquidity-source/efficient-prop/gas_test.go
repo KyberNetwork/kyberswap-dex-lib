@@ -133,7 +133,8 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 		// from its own tokens by its own swap, without a lender's read and behind one
 		{"Ethereum, all the pool holds of the output", eth, noLender, stepOpNone, 0, 276_288, 380_041, measured},
 		{"BNB Chain, the same", others, noLender, stepOpNone, 0, 232_749, 301_242, measured},
-		{"Morpho Blue, a small rest of a pledge left", others, lenderMorphoBlue, stepOpNone, 0, 232_749, 480_000 + poolToFill, measured},
+		// each of these three costs the least where new loans are shut
+		{"Morpho Blue, a small rest of a pledge left", others, lenderMorphoBlue, stepOpNone, 0, 291_621, 480_000 + poolToFill, measured},
 		{"Aave V3, the same", others, lenderAaveV3, stepOpNone, 0, 461_928, 740_000 + poolToFill, measured},
 		{"Venus, the same, its first price source late", others, lenderVenus, stepOpNone, 0, 814_876, 1_657_870, measured},
 		// the last term is what a swap needs over one that differs in that read alone
@@ -151,8 +152,10 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 			charge = chargeOf(m.g, m.kind, m.first, m.second)
 		}
 		assert.LessOrEqual(t, charge, m.cost, "%s: charged more than it costs", m.name)
-		if m.first != stepOpNone || m.kind != lenderAaveV3 && m.kind != lenderVenus {
+		if m.first != stepOpNone || m.kind == noLender || m.kind == lenderMoolah {
 			assert.Less(t, m.cost, charge+5_000, "%s: far under what it costs", m.name)
+		} else { // the pool may read its lender without a loan to take there, and Morpho Blue's read isn't charged
+			assert.Less(t, m.cost*3, charge*4, "%s: a third over its charge", m.name)
 		}
 		assert.GreaterOrEqual(t, limit*10, m.need*11, "%s: runs out of gas, or nearly", m.name)
 		assert.LessOrEqual(t, m.need*2, charge*5, "%s: needs more than two and a half times its charge", m.name)
@@ -171,11 +174,12 @@ func TestLimitsHoldTheCharges(t *testing.T) {
 	for _, chain := range []valueobject.ChainID{valueobject.ChainIDEthereum, valueobject.ChainIDBase, valueobject.ChainIDBSC} {
 		g := stepGasOn(chain)
 		assert.LessOrEqual(t, max(gasPlain, g.custody, g.ownRoute), gasLimitOf([]uint8{}))
-		for _, kind := range []uint8{lenderMorphoBlue, lenderAaveV3, lenderVenus, lenderMoolah, 16, 40} {
+		for _, kind := range []uint8{lenderMorphoBlue, lenderAaveV3, lenderVenus, lenderMoolah,
+			lenderMorphoProof, lenderAaveV4, 40} {
 			limit := gasLimitOf([]uint8{kind})
 			assert.LessOrEqual(t, limit, gasLimitMax)
 			assert.LessOrEqual(t, max(g.custody, g.ownRoute, g.ownReadGas(kind), g.flatGas(kind)), limit)
-			assert.LessOrEqual(t, readGas(kind), readGasLimit(kind))
+			assert.LessOrEqual(t, defaultStepGasTable.ownReadGas(kind)-gasOwnRoute, readGasLimit(kind))
 			for a := stepOpRepayPartial; a <= stepOpBorrowOwing; a++ {
 				if kind != lenderMoolah { // no loan of it is quoted at a pool without swapSteps
 					assert.LessOrEqual(t, g.flatGas(kind), chargeOf(&g, kind, a, stepOpNone), "kind %d", kind)
@@ -190,36 +194,35 @@ func TestLimitsHoldTheCharges(t *testing.T) {
 	}
 }
 
-// A pool can read every lender of both its pairs for a step at one of them, and a step's figures hold one lender a pair,
-// of the step's own kind. So a further one, or one of a dearer kind, adds its read: what it costs to a lender step's gas,
-// and what it can take to the limit. The kind isn't known before the step is named: the cheapest is taken as held.
-func TestAFurtherLenderOnAPairAddsItsRead(t *testing.T) {
-	type reads struct{ gas, limit int64 }
-	const aave, venus, lista = gasAaveOwnRead - gasOwnRoute, gasVenusOwnRead - gasOwnRoute, gasListaOwnRead - gasOwnRoute
+// A pool can read every lender of both its pairs for a step at one of them, and a limit holds one lender a pair, of the
+// step's own kind. So a further one, or one of a dearer kind, adds what its read can take to the limit, at a pool with
+// swapSteps or without. The kind isn't known before the step is named: the cheapest is taken as held.
+func TestAFurtherLenderOnAPairAddsItsReadToTheLimit(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		lenders []fakeLender
 		pairs   []uint8
-		more    reads
+		more    int64
 	}{
-		{"one", []fakeLender{{0, 1, lenderVenus}}, []uint8{0}, reads{}},
-		{"one on each pair, of one kind", []fakeLender{{0, 1, lenderVenus}, {1, 0, lenderVenus}}, []uint8{0, 1}, reads{}},
+		{"one", []fakeLender{{0, 1, lenderVenus}}, []uint8{0}, 0},
+		{"one on each pair, of one kind", []fakeLender{{0, 1, lenderVenus}, {1, 0, lenderVenus}}, []uint8{0, 1}, 0},
 		{"one on each pair, of two kinds", []fakeLender{{0, 1, lenderMorphoBlue}, {1, 0, lenderAaveV3}}, []uint8{0, 1},
-			reads{aave, 380_000 - 90_000}},
+			380_000 - 90_000},
 		{"the same, the other way round", []fakeLender{{0, 1, lenderVenus}, {1, 0, lenderMoolah}}, []uint8{0, 1},
-			reads{venus - lista, 1_370_000 - 850_000}},
+			1_370_000 - 850_000},
 		{"two on one pair, a dearer one on the other", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderMorphoBlue},
-			{1, 0, lenderAaveV3}}, []uint8{0, 0, 1}, reads{aave, 380_000}},
+			{1, 0, lenderAaveV3}}, []uint8{0, 0, 1}, 380_000},
 		{"two at Morpho Blue", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderMorphoBlue}}, []uint8{0, 0},
-			reads{0, 90_000}},
+			90_000},
 		{"Morpho Blue, then Aave V3", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderAaveV3}}, []uint8{0, 0},
-			reads{aave, 380_000}},
+			380_000},
 		{"Aave V3, then Morpho Blue", []fakeLender{{0, 1, lenderAaveV3}, {0, 1, lenderMorphoBlue}}, []uint8{0, 0},
-			reads{aave, 380_000}},
+			380_000},
 		{"three, and another pair's two", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderAaveV3}, {0, 1, lenderVenus},
 			{1, 0, lenderMorphoBlue}, {1, 0, lenderMorphoBlue}}, []uint8{0, 0, 0, 1, 1},
-			reads{aave + venus, 90_000 + 380_000 + 1_370_000}},
-		{"a further one of another pair of tokens", []fakeLender{{0, 1, lenderMorphoBlue}, {2, 1, lenderVenus}}, []uint8{0, 1}, reads{}},
+			90_000 + 380_000 + 1_370_000},
+		{"Morpho Blue, then one that isn't known", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, 40}}, []uint8{0, 0}, 1_370_000},
+		{"a further one of another pair of tokens", []fakeLender{{0, 1, lenderMorphoBlue}, {2, 1, lenderVenus}}, []uint8{0, 1}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			views := [][]byte{packOut(fakePoolABI, "venueCount", big.NewInt(int64(len(c.lenders))))}
@@ -228,11 +231,12 @@ func TestAFurtherLenderOnAPairAddsItsRead(t *testing.T) {
 				info[32+31] = c.pairs[i]
 				views = append(views, info)
 			}
+			_, _, more := defaultStepGasTable.routable(views, 0, 1)
+			assert.Equal(t, c.more, more)
 			steps := &stepRead{}
 			for dir := range 2 {
-				steps.moreGas[dir], steps.moreReads[dir] = 7, 7 // an earlier refresh's
-				routableLenders(views, 0, 1, steps, dir)
-				assert.Equal(t, c.more, reads{steps.moreGas[dir], steps.moreReads[dir]})
+				_, _, more = defaultStepGasTable.routableLenders(views, 0, 1, steps, dir)
+				assert.Equal(t, c.more, more)
 				assert.False(t, steps.incomplete[dir])
 			}
 		})

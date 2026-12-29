@@ -709,9 +709,9 @@ func TestDirectionalHeadersAndLoanSizes(t *testing.T) {
 					assert.Equal(t, gasCustody, c.StepGas[dir][0])
 					wantLoan := dir != special || mode == "independent" || mode == "duplicate lenders"
 					assert.Equal(t, wantLoan, c.From[dir] < len(c.Ladders[dir]))
-					more, limit := int64(0), gasLimitMax
+					limit := gasLimitMax
 					if mode == "duplicate lenders" { // the pair's other lender
-						more, limit = gasVenusOwnRead-gasOwnRoute, limit+readGasLimit(lenderVenus)
+						limit += readGasLimit(lenderVenus)
 					}
 					assert.Equal(t, limit, c.Limit[dir])
 					last := c.Ladders[dir][len(c.Ladders[dir])-1]
@@ -720,9 +720,9 @@ func TestDirectionalHeadersAndLoanSizes(t *testing.T) {
 					assert.Equal(t, SwapInfo{Routed: wantLoan, GasLimit: limit}, res.SwapInfo)
 					switch {
 					case dir != special:
-						assert.Equal(t, gasVenus1StepBorrowFirst+gasSecondStep+more, res.Gas)
+						assert.Equal(t, gasVenus1StepBorrowFirst+gasSecondStep, res.Gas)
 					case wantLoan:
-						assert.Equal(t, gasVenus1StepBorrowFirst+more, res.Gas)
+						assert.Equal(t, gasVenus1StepBorrowFirst, res.Gas)
 					default:
 						assert.Equal(t, gasCustody, res.Gas)
 					}
@@ -1608,6 +1608,35 @@ func TestUnavailableLendersKeepCustody(t *testing.T) {
 	})
 }
 
+// A lender whose record can't be read may lend beside a known one, and the pool then refuses sizes between two it fills:
+// nothing is quoted between two samples whose steps differ.
+func TestALenderThatCantBeReadCountsAsOneThatLends(t *testing.T) {
+	for _, unread := range []bool{false, true} {
+		ch := creditChain()
+		lentBy(ch, fakeLender{0, 1, lenderVenus}, fakeLender{0, 1, lenderVenus})
+		if unread {
+			ch.poolAnswer(testPoolA, "venueInfo1", nil)
+		}
+		ch.swapStepsAt = func(_ common.Address, in, _ common.Address, x *big.Int, _, _ uint64) (bool, *big.Int) {
+			op := stepOpRepayPartial
+			switch {
+			case x.Sign() == 0:
+				return true, capOnlyWord(true, true, 2)
+			case in != testWETH || x.Cmp(big.NewInt(2e18)) <= 0:
+				return true, ownCoinsWord(true, true, 2, stepPathCustody)
+			case x.Cmp(big.NewInt(4e18)) > 0:
+				op = stepOpRepayFullAndFree
+			}
+			return true, oneStepWord(true, true, 2, stepDesc{op, lenderVenus, 0})
+		}
+		c := extraOf(t, creditSettled(t, ch)).Credit
+		require.NotNil(t, c.StepGas)
+		require.Contains(t, c.StepGas[0], gasVenus1StepRepayPartial)
+		require.Contains(t, c.StepGas[0], gasVenus1StepRepayFull)
+		assert.Equal(t, unread, c.StepGaps != nil)
+	}
+}
+
 func TestOwnSwapWithoutReadableLenders(t *testing.T) {
 	ch := creditChain()
 	ch.poolAnswer(testPoolA, "venueCount", nil)
@@ -1636,24 +1665,31 @@ func TestOwnSwapWithoutReadableLenders(t *testing.T) {
 	assert.Equal(t, SwapInfo{Routed: false, GasLimit: gasLimitMax}, result.SwapInfo)
 }
 
-// A lender not measured is charged as Aave V3, and a pair of steps not measured the dearer of the two alone and
-// gasSecondStep. Each stays inside the gas limit of the lenders it uses. Only a step op outside 1..5 or an invalid
-// two-step pairing closes that size/route.
+// A family's lenders share its figures. A lender that isn't known counts as the dearest, and a pair of steps not measured
+// as the dearer of the two alone and gasSecondStep. Each stays inside the gas limit of the lenders it uses. Only a step op
+// outside 1..5 or an invalid two-step pairing closes that size/route.
 func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	step := func(op, kind, id uint8) stepDesc { return stepDesc{op, kind, id} }
-	for kind, want := range map[uint8]struct{ gas, limit int64 }{
-		lenderMorphoBlue: {gasMorpho1StepBorrowFirst, 1_200_000},
-		lenderAaveV3:     {gasAave1StepBorrowFirst, 1_760_000},
-		lenderVenus:      {gasVenus1StepBorrowFirst, 4_940_000},
-		lenderMoolah:     {gasLista1StepBorrowFirst, 3_400_000},
-		4:                {gasAave1StepBorrowFirst, 3_560_000},
-		5:                {gasAave1StepBorrowFirst, 3_560_000},
-		16:               {gasAave1StepBorrowFirst, 3_560_000},
-		23:               {gasAave1StepBorrowFirst, 3_560_000},
-		254:              {gasAave1StepBorrowFirst, 3_560_000},
+	type figures struct{ flat, first, cross, ownRead, limit, readLimit int64 }
+	morpho := figures{410_000, 480_000, 795_000, 230_000, 1_200_000, 90_000}
+	aaveV3 := figures{695_000, 775_000, 1_195_000, 430_000, 1_760_000, 380_000}
+	aaveV4 := figures{695_000, 775_000, 775_000 + 115_000, 430_000, 3_560_000, 850_000}
+	venus := figures{1_270_000, 1_720_000, 2_435_000, 800_000, 4_940_000, 1_370_000}
+	proof := morpho // Morpho Blue's cost, and the dearest limits
+	proof.limit, proof.readLimit = venus.limit, venus.readLimit
+	for kind, want := range map[uint8]figures{
+		lenderMorphoBlue: morpho,
+		lenderMoolah:     {695_000, 800_000, 800_000 + 115_000, 440_000, 3_400_000, 850_000},
+		4:                proof,
+		lenderAaveV3:     aaveV3, 7: aaveV3, 15: aaveV3,
+		16: aaveV4, 23: aaveV4,
+		lenderVenus: venus, 24: venus, 31: venus,
+		5: venus, 6: venus, 32: venus, 39: venus, 40: venus, 254: venus, // not known
 	} {
-		assert.Equal(t, want.gas, chargeOf(&defaultStepGasTable, kind, stepOpBorrowFirst, stepOpNone), "lender kind %d", kind)
-		assert.Equal(t, want.limit, gasLimitOf([]uint8{kind}), "lender kind %d", kind)
+		g := &defaultStepGasTable
+		assert.Equal(t, want, figures{g.flatGas(kind), chargeOf(g, kind, stepOpBorrowFirst, stepOpNone),
+			chargeOf(g, kind, stepOpRepayFullAndFree, stepOpBorrowFirst), g.ownReadGas(kind), gasLimitOf([]uint8{kind}),
+			readGasLimit(kind)}, "lender kind %d", kind)
 	}
 	assert.Equal(t, int64(550_000), gasLimitOf([]uint8{}), "no open lender")
 	assert.Equal(t, int64(4_940_000), gasLimitOf(nil), "the lenders aren't known")
@@ -1679,8 +1715,7 @@ func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 			gasVenus1StepBorrowFirst + gasSecondStep},
 		{"Lista + Morpho Blue", step(stepOpBorrowFirst, lenderMoolah, 0), step(stepOpBorrowFirst, lenderMorphoBlue, 1),
 			gasLista1StepBorrowFirst + gasSecondStep},
-		{"two unknown lenders", step(stepOpRepayFullAndFree, 5, 0), step(stepOpBorrowFirst, 6, 1),
-			gasAave1StepBorrowFirst + gasSecondStep},
+		{"two unknown lenders", step(stepOpRepayFullAndFree, 5, 0), step(stepOpBorrowFirst, 6, 1), gasVenus2StepCross},
 	} {
 		p := swapStepPlan{
 			capFlag: true, twoWayCross: true, multiLenderPair: true,
@@ -1764,9 +1799,9 @@ func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	require.NotEmpty(t, bidBadPair)
 	assert.LessOrEqual(t, bidBadPair[len(bidBadPair)-1][0].Uint64(), uint64(bound), "invalid 2-step pairing closes that size")
 
-	// End-to-end unmeasured lender kind (kind 5) on 1-step: stays open.
+	// End to end: a lender that isn't known (kind 40) stays quoted, as the dearest.
 	otherCh := creditChain()
-	lentBy(otherCh, fakeLender{0, 1, 5})
+	lentBy(otherCh, fakeLender{0, 1, 40})
 	otherCh.swapStepsAt = func(_ common.Address, tokenIn, _ common.Address, amountIn *big.Int, _, _ uint64) (bool, *big.Int) {
 		if amountIn.Sign() == 0 {
 			return true, capOnlyWord(false, true, 1)
@@ -1774,15 +1809,15 @@ func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 		if tokenIn != testWETH || amountIn.Cmp(big.NewInt(2e18)) <= 0 {
 			return true, ownCoinsWord(false, true, 1, stepPathCustody)
 		}
-		return true, oneStepWord(false, true, 1, stepDesc{op: stepOpBorrowFirst, kind: 5, venueID: 0})
+		return true, oneStepWord(false, true, 1, stepDesc{op: stepOpBorrowFirst, kind: 40, venueID: 0})
 	}
 	gotOther, _, _ := creditTrack(t, otherCh, false)
 	cOther := extraOf(t, gotOther).Credit
 	require.NotNil(t, cOther)
 	require.NotNil(t, cOther.StepGas)
-	require.Less(t, cOther.From[0], len(cOther.Ladders[0]), "unmeasured lender stays quoted")
-	assert.Equal(t, [2]int64{gasLimitOther, gasLimitOther}, *cOther.Limit)
-	assert.Equal(t, gasAave1StepBorrowFirst, cOther.StepGas[0][cOther.From[0]])
+	require.Less(t, cOther.From[0], len(cOther.Ladders[0]), "a lender that isn't known stays quoted")
+	assert.Equal(t, [2]int64{gasLimitMax, gasLimitMax}, *cOther.Limit)
+	assert.Equal(t, gasVenus1StepBorrowFirst, cOther.StepGas[0][cOther.From[0]])
 }
 
 // End-to-end 2-step crossing test (populated mock gas table): verifies that refreshes narrow the gap at the second step,
@@ -2126,8 +2161,7 @@ func TestTwoLenderTwoStepSplitEndToEnd(t *testing.T) {
 	require.NotNil(t, c.StepGas)
 	require.NotNil(t, c.Limit)
 
-	const more = gasVenusOwnRead - gasOwnRoute // the dearer of the two read beside the one a step uses
-	limit := gasLimitMax + readGasLimit(lenderVenus)
+	limit := gasLimitMax + readGasLimit(lenderVenus) // the dearer of the two, read beside the one a step uses
 	assert.Equal(t, [2]int64{limit, limit}, *c.Limit)
 
 	bid, sg := c.Ladders[0], c.StepGas[0]
@@ -2138,10 +2172,10 @@ func TestTwoLenderTwoStepSplitEndToEnd(t *testing.T) {
 			assert.Equal(t, tr.stepGas.custody, sg[k])
 			hasCustody = true
 		case pt[0].Uint64() <= uint64(lenderACap):
-			assert.Equal(t, gasMorpho1StepBorrowFirst+more, sg[k])
+			assert.Equal(t, gasMorpho1StepBorrowFirst, sg[k])
 			has1Step = true
 		default:
-			assert.Equal(t, split2Gas+more, sg[k])
+			assert.Equal(t, split2Gas, sg[k])
 			has2Step = true
 		}
 	}
@@ -2152,7 +2186,7 @@ func TestTwoLenderTwoStepSplitEndToEnd(t *testing.T) {
 	weth, usdc := hexutil.Encode(testWETH[:]), hexutil.Encode(testUSDC[:])
 	res, err := calc(sim, weth, usdc, bid[len(bid)-1][0].ToBig(), nil)
 	require.NoError(t, err)
-	assert.Equal(t, split2Gas+more, res.Gas)
+	assert.Equal(t, split2Gas, res.Gas)
 	assert.Equal(t, SwapInfo{Routed: true, GasLimit: limit}, res.SwapInfo)
 }
 
@@ -2395,7 +2429,6 @@ func TestOwnTokensBehindALenderReadCharge(t *testing.T) {
 	assert.Equal(t, gasVenusOwnRead, charge(stepPathOwnSwapRead, 1))
 	assert.Equal(t, gasOwnRoute, charge(stepPathOwnSwap, 1), "no lender read")
 	assert.Equal(t, gasOwnRoute, charge(stepPathOwnSwapRead, 0), "no lender to use")
-	assert.Equal(t, gasAaveOwnRead, defaultStepGasTable.ownReadGas(16), "a lender not measured")
 
 	const plainCap, readCap int64 = 1e18, 2e18 // path 1 up to 1 WETH, path 2 up to 2 WETH, a first loan past it
 	ch := creditChain()
@@ -2754,7 +2787,7 @@ func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
 		cfg := ethConfig(st.URL)
 		tr := ethTracker(t, n, cfg, time.Now())
 		// Use a custom table where 1-step and 2-step share one charge to verify StepGaps.
-		tr.stepGas.step1Gas = map[step1Key]int64{{op: stepOpRepayFullAndFree, kind: 5}: gasVenus2StepCross}
+		tr.stepGas.step1Gas = map[step1Key]int64{{op: stepOpRepayFullAndFree, kind: lenderVenus}: gasVenus2StepCross}
 
 		got, err := tr.GetNewPoolState(context.Background(), ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
 		require.NoError(t, err)

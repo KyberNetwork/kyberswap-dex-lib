@@ -77,7 +77,8 @@ type SwapInfo struct {
 // only holds back, and the front picks how it fills as the fill lands, so a size quoted from the pool's own tokens may
 // come to borrow. So this is a floor, for each such swap of a route: under its share of the transaction's gas limit, and
 // under what a contract that compares pools on chain gives it. It isn't part of a route's cost. A SwapInfo of this source
-// that names no limit gives the largest, and any other source's 0.
+// that names no limit gives the largest, and any other value 0: another source's, and the map a SwapInfo is once it went
+// through JSON, whose gasLimit field says the same.
 func GasLimit(swapInfo any) int64 {
 	var limit int64
 	switch i := swapInfo.(type) {

@@ -80,8 +80,8 @@ type Front struct {
 	// quoted (README, Price sources). None by default: an approved desk's listing is quoted on any source it reads.
 	ApprovedSources []string `json:"approvedSources,omitempty"`
 	// PoolCodeVersions are later pool versions (poolCodeVersion()) read as version 5 is, beside it: name one only where
-	// its pool build keeps the views this source reads (poolRefuses, routable) and the swap interface. None by default:
-	// a pool of a version past 5 is then not quoted.
+	// its pool build keeps the views this source reads (README, A later pool version) and the swap interface. None by
+	// default: a pool of a version past 5 is then not quoted.
 	PoolCodeVersions []uint32 `json:"poolCodeVersions,omitempty"`
 	// Implementations, where any is named, are the only front implementations the proxy may run while its listings are
 	// quoted, read from the proxy's ERC-1967 slot at the refresh block: a front upgraded to another is then quoted no

@@ -410,10 +410,9 @@ func (t *PoolTracker) GetNewPoolState(
 	quoted = quoted && t.cfg.listingCapOK(staticExtra.Front, staticExtra.Listing, extra.TipCapWei)
 	// a pool that screens who swaps, or of a version this source does not read. A listing quoted up to here is of a
 	// front the config names (deskApproved)
-	poolKnown := false
+	poolKnown, hooks := false, 0
 	if quoted {
 		var refuses bool
-		var hooks int
 		refuses, poolKnown, hooks = f.poolRefuses(h.poolViews)
 		extra.LimitOver = limitOver(v, hooks, h.lenderViews)
 		quoted = !h.ce.poolRefused(refuses, poolKnown)
@@ -475,10 +474,14 @@ func (t *PoolTracker) GetNewPoolState(
 		plan = &planRead{front: front, listing: staticExtra.Listing}
 		caps = readStepCaps(h.stepCapViews)
 		if !caps.legacy {
-			steps = &stepRead{pool: custody, caps: caps}
+			steps = &stepRead{pool: custody, caps: caps, hooks: hooks > 0}
 			for dir := range 2 {
-				charge, kinds := t.stepGas.routableLenders(h.lenderViews, v.BaseIndex, v.QuoteIndex, steps, dir)
-				steps.kinds[dir] = kinds
+				in, out := v.BaseIndex, v.QuoteIndex
+				if !sideIsBid(v.PairWord, dir) {
+					in, out = out, in
+				}
+				var charge int64
+				charge, steps.kinds[dir], steps.moreReads[dir] = t.stepGas.routableLenders(h.lenderViews, in, out, steps, dir)
 				if caps.valid[dir] {
 					steps.route[dir] = charge
 				}
@@ -586,9 +589,6 @@ func (t *PoolTracker) GetNewPoolState(
 					if g <= 0 {
 						continue
 					}
-					if sp.poolPath == stepPathLender {
-						g += steps.moreGas[dir]
-					}
 					ok[i], gases[i], lent[i] = true, g, [2]stepDesc{sp.step1, sp.step2}
 					switch {
 					case sp.poolPath <= stepPathOwnSwapRead && g == t.stepGas.ownRoute:
@@ -608,7 +608,7 @@ func (t *PoolTracker) GetNewPoolState(
 				var sg []int64
 				var runTiers []uint8
 				var gaps []int
-				holes := slices.Contains(kinds, lenderMoolah) || steps.twoLend[dir]
+				holes := slices.Contains(kinds, lenderMoolah) || steps.twoLend[dir] || steps.incomplete[dir]
 				extra.Ladders[dir], from[dir], sg, runTiers, gaps = collectStepRun(
 					points[dir], outputs[dir], ok, s.routed[dir], flippedDir, tiers, lent, gases, holes,
 				)
@@ -674,7 +674,7 @@ func (t *PoolTracker) GetNewPoolState(
 				}
 			}
 			if plan != nil {
-				route, kinds := t.stepGas.routable(h.lenderViews, v.BaseIndex, v.QuoteIndex)
+				route, kinds, more := t.stepGas.routable(h.lenderViews, v.BaseIndex, v.QuoteIndex)
 				gas := [2][2]int64{{t.stepGas.custody, route}, {t.stepGas.custody, route}}
 				for dir, l := range extra.Ladders {
 					if route == 0 {
@@ -688,7 +688,7 @@ func (t *PoolTracker) GetNewPoolState(
 						}
 					}
 				}
-				limit := gasLimitOf(kinds)
+				limit := gasLimitOf(kinds) + more
 				extra.Credit = &Credit{Ladders: extra.Ladders, From: from, Limit: &[2]int64{limit, limit}, Gas: gas}
 				// a credit listing's ladders ride in Credit alone: a simulator that predates it quotes none
 				extra.Ladders = [2][]Point{}
@@ -1489,12 +1489,12 @@ func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printL
 // sampleWindow asks the door's quote at every size again in each of the window's blocks, on the pinned block's
 // state, in one batch, and keeps per size the least output of every sample (nil where any refused). Each sample reads
 // the block's time and number first, beside its quotes: a sample in which they are not the override's, from a node
-// that took the override and ignored it, is no sample, and one the node refuses fails the refresh, save the carried
-// block's (w.keep, one list for both directions), which is none too. caps[dir] is the direction's quoting bound where a
-// sample it needed was not read, or where a direction the window keeps (w.keep) was refused every size there (0: none);
-// on a guarded listing such an unread direction has no ladder. Where plan is set (a listing with a credit mode), each
-// sample asks the front's plan of every size beside its quote, and a size whose class there is none, or not the pinned
-// block's (s.routed), is no point.
+// that took the override and ignored it, is no sample, and one the node refuses fails the refresh. On a front read
+// through /state both fail it, save the carried block's (w.keep, one list for both directions), which then is none.
+// caps[dir] is the direction's quoting bound where a sample it needed was not read, or where a direction the window
+// keeps (w.keep) was refused every size there (0: none); on a guarded listing such an unread direction has no ladder.
+// Where plan is set (a listing with a credit mode), each sample asks the front's plan of every size beside its quote,
+// and a size whose class there is none, or not the pinned block's (s.routed), is no point.
 func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.Address, tokens [2]common.Address,
 	points [2][]*big.Int, block *big.Int, s pinned, w window, plan *planRead, steps *stepRead,
 	pf *prefetch) (outputs [2][]*big.Int, stepFlipped [2][]bool, caps [2]uint64, err error) {
@@ -1601,6 +1601,9 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			number = block.Uint64()
 		}
 		if failed[k] || !readsBlock(rets, blocks[k], number) {
+			if w.targetMs != 0 && !slices.Contains(w.keep[0], blocks[k]) {
+				return outputs, stepFlipped, caps, ErrMisplaced // the target block's late second, which every quote rests on
+			}
 			// the node refused the override, or ignored it: no sample, and the direction quoted no later than its cap
 			for dir := range 2 {
 				if masks[k][dir] {

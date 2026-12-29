@@ -302,7 +302,7 @@ func TestACreditListingIsHeldToItsPoolsHooks(t *testing.T) {
 }
 
 // Every fill runs its pool's safety hooks, and a tokenized stock's its asset module, whose gas comes on top of each
-// size's charge and limit, on a plain listing and on a credit one, however the size fills. The quote is the same.
+// size's limit alone, however the size fills. The quote is the same.
 func TestSafetyHooksAndAStockAddTheirGasToEverySize(t *testing.T) {
 	hooks := func(n int) func(*fakeChain) {
 		return func(c *fakeChain) {
@@ -420,6 +420,111 @@ func TestALaterPoolVersionIsReadOnceItsFrontNamesIt(t *testing.T) {
 				assert.Equal(t, c.idle, extraOf(t, p).Idle, "idle only where no new block brings the listing back")
 			})
 		}
+	}
+}
+
+// A pool's first hook may read what every lender of the pool holds, whatever pair it lends for, open or not. One that
+// isn't known, or that can't be read, counts as the dearest.
+func TestAHooksLimitHoldsWhatEveryLenderCanTake(t *testing.T) {
+	answers := func(count int64, lenders ...fakeLender) [][]byte {
+		views := [][]byte{packOut(fakePoolABI, "venueCount", big.NewInt(count))}
+		for _, l := range lenders {
+			views = append(views, l.info())
+		}
+		return append(views, make([][]byte, 1+maxLenders-len(views))...)
+	}
+	one := func(kind uint8) [][]byte { return answers(1, fakeLender{0, 2, kind}) }
+	fenced := one(lenderVenus)
+	fenced[1][5*32+31] = lenderOpen | lenderFenced
+	unread, short := answers(2, fakeLender{0, 1, 0}), one(0)
+	short[1] = short[1][:9*32]
+	for name, c := range map[string]struct {
+		lenders [][]byte
+		want    int64
+	}{
+		"none":                                 {answers(0), 330_000},
+		"Morpho Blue":                          {one(lenderMorphoBlue), 330_000},
+		"Aave V3":                              {one(15), 330_000},
+		"Lista":                                {one(lenderMoolah), 330_000},
+		"Aave V4":                              {one(lenderAaveV4), 330_000},
+		"Venus":                                {one(lenderVenus), 1_100_000},
+		"Venus, fenced":                        {fenced, 1_100_000},
+		"the last of eight":                    {answers(8, append(slices.Repeat([]fakeLender{{0, 1, 0}}, 7), fakeLender{0, 1, 24})...), 1_100_000},
+		"Morpho Blue with proofs":              {one(lenderMorphoProof), 1_100_000},
+		"one that isn't known":                 {one(40), 1_100_000},
+		"a record unread":                      {unread, 1_100_000},
+		"a record a word short":                {short, 1_100_000},
+		"the count unread":                     {append([][]byte{nil}, one(0)[1:]...), 1_100_000},
+		"nine, the first eight at Morpho Blue": {answers(9, slices.Repeat([]fakeLender{{0, 1, 0}}, 8)...), 1_100_000},
+		"nothing read":                         {nil, 1_100_000},
+	} {
+		assert.Equal(t, c.want, limitOver(DoorView{}, 1, c.lenders), name)
+		assert.Equal(t, c.want+2*110_000, limitOver(DoorView{}, 3, c.lenders), name)
+		assert.Zero(t, limitOver(DoorView{}, 0, c.lenders), "%s, without a hook", name)
+	}
+}
+
+// A pool with safety hooks is charged as one that reads its lender.
+func TestAPoolWithSafetyHooksIsChargedAsOneThatReadsItsLender(t *testing.T) {
+	const own, venus = 0, gasVenusOwnRead                                      // own: the chain's figure for the pool's own swap
+	usdc, weth := fakeLender{0, 1, lenderVenus}, fakeLender{1, 0, lenderVenus} // by what they lend
+	for _, c := range []struct {
+		name     string
+		lenders  []fakeLender
+		hooks    int
+		path     uint8
+		maxSteps uint8
+		second   []byte   // the second record's answer, where the pool names two
+		want     [2]int64 // WETH in, USDC in
+		quote    bool     // WETH is the pair's quote
+	}{
+		{"no hook", []fakeLender{usdc, weth}, 0, stepPathOwnSwap, 1, weth.info(), [2]int64{own, own}, false},
+		{"no hook, the lender read", []fakeLender{usdc, weth}, 0, stepPathOwnSwapRead, 1, weth.info(), [2]int64{venus, venus}, false},
+		{"one that lends USDC", []fakeLender{usdc}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, venus}, false},
+		{"one that lends WETH", []fakeLender{weth}, 1, stepPathOwnSwap, 1, nil, [2]int64{venus, own}, false},
+		{"one each way, two hooks", []fakeLender{usdc, weth}, 2, stepPathOwnSwap, 1, weth.info(), [2]int64{venus, venus}, false},
+		{"at Aave V3", []fakeLender{{0, 1, lenderAaveV3}}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, gasAaveOwnRead}, false},
+		{"at one that isn't known", []fakeLender{{0, 1, 40}}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, venus}, false},
+		{"a record unread", []fakeLender{{0, 1, lenderMorphoBlue}, weth}, 1, stepPathOwnSwap, 1, nil, [2]int64{venus, venus}, false},
+		{"of another pair of tokens", []fakeLender{{2, 1, lenderVenus}}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, own}, false},
+		{"no lender", nil, 1, stepPathOwnSwap, 1, nil, [2]int64{own, own}, false},
+		{"no lender the side can use", []fakeLender{usdc}, 1, stepPathOwnSwap, 0, nil, [2]int64{own, own}, false},
+		{"straight from its own tokens", []fakeLender{usdc}, 1, stepPathCustody, 1, nil, [2]int64{own, own}, false},
+		{"one that lends USDC, the pair's base", []fakeLender{usdc}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, venus}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ch := creditChain()
+			lentBy(ch, c.lenders...)
+			if len(c.lenders) > 1 {
+				ch.poolAnswer(testPoolA, "venueInfo1", c.second)
+			}
+			ch.poolAnswer(testPoolA, "safetyHooks",
+				packOut(fakePoolABI, "safetyHooks", slices.Repeat([]common.Address{testHook}, c.hooks)))
+			ch.listings[1].route = [2]*fakeRoute{{}, {}} // the front routes every size
+			if v := &ch.listings[1].view; c.quote {
+				v.BaseIndex, v.QuoteIndex, v.PairWord = v.QuoteIndex, v.BaseIndex, new(big.Int).SetBit(v.PairWord, 8, 0)
+			}
+			ch.swapStepsAt = func(_, _, _ common.Address, x *big.Int, _, _ uint64) (bool, *big.Int) {
+				if x.Sign() == 0 {
+					return true, capOnlyWord(false, false, c.maxSteps)
+				}
+				return true, ownCoinsWord(false, false, c.maxSteps, c.path)
+			}
+			p, _, _ := creditTrack(t, ch, false)
+			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+			require.NoError(t, err)
+			for dir, want := range c.want {
+				if want == own {
+					want = onEthereum.ownRoute
+				}
+				require.NotEmpty(t, sim.curves[dir].x)
+				for _, x := range sim.curves[dir].x {
+					res, err := calc(sim, sim.Info.Tokens[dir], sim.Info.Tokens[1-dir], x.ToBig(), nil)
+					require.NoError(t, err)
+					assert.Equal(t, want, res.Gas, "direction %d", dir)
+				}
+			}
+		})
 	}
 }
 

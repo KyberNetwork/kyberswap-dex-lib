@@ -2,6 +2,7 @@ package efficientprop
 
 import (
 	"bytes"
+	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -62,18 +63,34 @@ func (f Front) poolRefuses(views [3][]byte) (refuses, known bool, hooks int) {
 // fill, and a tokenized stock's checks. lenders are the pool's answers of its lenders (headRead.lenderViews).
 func limitOver(v DoorView, hooks int, lenders [][]byte) (gas int64) {
 	if hooks > 0 {
-		gas = gasLimitHook + int64(hooks-1)*gasLimitHookMore
-		for _, view := range lenders[min(1, len(lenders)):] {
-			if l, ok := exactly(&poolABI, "venueInfo", view); ok && l[4].(uint8) == lenderVenus {
-				gas += gasLimitHookVenus - gasLimitHook
-				break
-			}
-		}
+		gas = hookLimit(lenders) + int64(hooks-1)*gasLimitHookMore
 	}
 	if v.PairWord != nil && v.PairWord.Bit(pairAssetBit) == 1 {
 		gas += gasLimitStock
 	}
 	return gas
+}
+
+// hookLimit is what a pool's first safety hook may need, which may read every lender of the pool. One that isn't known
+// counts as the dearest, and so does a list not read whole.
+func hookLimit(lenders [][]byte) int64 {
+	if len(lenders) == 0 {
+		return gasLimitHookVenus
+	}
+	count, ok := exactly(&poolABI, "venueCount", lenders[0])
+	if !ok || count[0].(*big.Int).Cmp(big.NewInt(int64(len(lenders)-1))) > 0 {
+		return gasLimitHookVenus
+	}
+	for _, view := range lenders[1 : 1+count[0].(*big.Int).Int64()] {
+		lender, ok := exactly(&poolABI, "venueInfo", view)
+		if !ok {
+			return gasLimitHookVenus
+		}
+		if _, as := lenderAs(lender[4].(uint8)); as == lenderVenus {
+			return gasLimitHookVenus
+		}
+	}
+	return gasLimitHook
 }
 
 // exactly is ret, a call's return data, read as method's outputs, where ret is their encoding to the byte. go-ethereum

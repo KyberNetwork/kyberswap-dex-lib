@@ -129,8 +129,8 @@ moves.
 
 **A later pool version.** The pool raises this number only when an integrator has to change something.
 `poolCodeVersions` names later ones to read as version 5 is, by the table above. Name one only after checking that its
-pool build keeps the views this source reads (`poolCodeVersion`, `complianceConfig`, `venueCount`, `venueInfo`,
-`swapSteps`) and the swap interface.
+pool build keeps the views this source reads (`poolCodeVersion`, `complianceConfig`, `safetyHooks`, `venueCount`,
+`venueInfo`, `swapSteps`) and the swap interface, and that it names four safety hooks at most.
 
 **Price sources.** A source's code runs inside the quote and again inside the fill, and it can tell the two apart, so a
 hostile one can fill a real transaction for less than the `eth_call` quoted, down to the route's minimum output. Which
@@ -266,7 +266,8 @@ that block:
   sampled, of about 40 to 70 kB of calldata together. A batch holds at most 50 requests, and a larger one goes in
   several at once. On a copy of BNB Chain with new loans open at Venus on both sides, the dearest `eth_call` of 48 took
   13.7 million gas. A node grants 50 million by default (geth's `--rpc.gascap`). Where one runs out all the same, that
-  refresh fails and the tracker's next ones ask half as many calls in one, down to 12.
+  refresh fails and the tracker's next ones ask half as many calls in one, down to 12, for every listing and until the
+  tracker starts again.
 
 ## Execution and gas
 
@@ -301,16 +302,19 @@ refunds, rounded down to 5,000. It is the gas of the adapter's call: the transac
 come on top.
 
 **`SwapInfo.GasLimit` is the gas to give the swap.** Read it with `GasLimit(swapInfo)`, which answers 0 for another
-source's swap. A fill needs more in hand than it costs, up to two and a half times as much: some of it comes back as a
-refund, some is only held back, and a lender can have more to do than at its cheapest. It is a floor for this swap
-alone, not for the whole route, and belongs in two places:
+source's swap, and for the map a `SwapInfo` is once it went through JSON: read its `gasLimit` field there. A fill needs
+more in hand than it costs, up to two and a half times as much: some of it comes back as a refund, some is only held
+back, and a lender can have more to do than at its cheapest. It is a floor for this swap alone, not for the whole route,
+and belongs in two places:
 
 - **the transaction's gas limit**, where this swap's share is at least that much;
 - **the comparison**, where a contract tries pools on chain with a gas limit for each.
 
 Ranking and `gasUsd` stay on `Gas`. Raise both places in one release: a call can hand on no more than 63/64 of its gas,
 so a comparison can't give what the transaction doesn't hold. The limit does nothing until a router reads it, and this
-source adds no headroom to `Gas`: one that your router adds has to stay until both places read the limit.
+source adds no headroom to `Gas`. One that your router adds has to stay until both places read the limit, but it is no
+full cover: until then a swap that borrows, pays back or frees collateral can run short on any chain, and so can one
+quoted from the pool's own tokens that comes to borrow as it lands.
 
 `gas_test.go` holds the cost and the need of each class, and says which were measured and which are reckoned.
 
@@ -328,22 +332,24 @@ collateral left over doesn't cover the 15 dollars, or of any loan while the pool
 split a loan, refuse a larger one, and give one larger still from the second alone. On such pairs the sizes past a
 refused one are quoted where they take another step; elsewhere a refused size ends the side. Nor is anything quoted
 between the end of the pool's own part and the first size past it.
-Each refresh samples every such gap at its two ends and at two sizes between them, so within a few refreshes it narrows
-to about 1/128 of the size, or to at most three times the stretch the pool itself refuses there.
+Each refresh samples such a gap at its two ends and at two sizes between them, three wide ones a side at most, so within
+a few refreshes it narrows to about 1/128 of the size, or to at most three times the stretch the pool itself refuses
+there.
 
 **What a swap costs from the pool's own tokens:**
 
 | How the pool pays | `Gas` |
 |---|---:|
-| straight, on a listing without a credit mode | 110,000 |
+| straight, on a listing without a credit mode | 110,000 (measured on Ethereum) |
 | straight, on one with | 125,000 (Base 180,000) |
 | by its own swap: a size its balance covers, on a side the front routes whole, as where its cheap fill is off | 230,000 (Ethereum 275,000) |
-| the same, reading its lenders first | the same at Morpho Blue; 430,000 at Aave V3 or a lender not measured, 440,000 at Lista, 800,000 at Venus |
+| the same, reading its lenders first | the same at Morpho Blue, 430,000 at Aave V3 or V4, 440,000 at Lista, 800,000 at Venus or a lender that isn't known |
 
 The pool reads its lenders first where the output at the upper edge of its price band would pass its own tokens.
 `swapSteps` says so for each size (path 2), so the tracker holds no width of the band. It doesn't say which lender, so
 the dearest one counts, and one that can't be read counts as Venus. Where the pool can use no lender on that side
-(`maxPoolSteps` 0) it reads none.
+(`maxPoolSteps` 0) it reads none. At Morpho Blue the read isn't charged: such a swap cost 291,621 on Base. A pool with
+safety hooks is charged as one that reads its lender.
 
 **What one lender step costs**, by its operation and its lender:
 
@@ -355,7 +361,9 @@ the dearest one counts, and one that can't be read counts as Venus. Where the po
 | Take a first loan | 560,000 | 480,000 | 775,000 | 800,000 | 1,720,000 |
 | Add to a loan | 570,000 | 475,000 | 695,000 | 750,000 | 1,495,000 |
 
-A step of any other lender, Aave V4 and Euler among them, was not measured and is charged as Aave V3's. Releasing
+A lender's kind is a number (in `venueInfo`), and a family's numbers share its figures. Aave V4 (16 to 23) wasn't
+measured and is charged as Aave V3 (1, 7 to 15), and Morpho Blue with price proofs (4) as Morpho Blue. A lender that
+isn't known counts as the dearest, Venus, and so does Euler (5, 6, 32 to 39), which wasn't measured. Releasing
 collateral at Venus can need 3,174,960 in hand, 2.48 times its `Gas`: that row rests on the limit, so never round it
 down.
 
@@ -385,7 +393,7 @@ Elsewhere:
 | Release collateral | Add to a loan | | | 2,465,000 |
 | Repay in full | Add to a loan | | | 2,120,000 |
 
-Any other two are charged the dearer one alone and 115,000.
+Any other two are charged the dearer one alone and 115,000. That is a least figure: every pair measured costs more.
 
 **The limit is one a direction**, by the open lenders that lend one of the listing's two tokens against the other,
 either way. Every size carries it, those paid from the pool's own tokens included: the front picks how it fills as the
@@ -397,8 +405,8 @@ fill lands, and where another fill takes those tokens first, this one comes to b
 | Morpho Blue | 1,200,000 | a first loan, then more on another: 1,084,886 |
 | Aave V3 | 1,760,000 | a pledge freed, then a first loan: 1,594,587 |
 | Lista | 3,400,000 | reckoned: twice its dearest step, 1,542,323 |
-| one of another kind | 3,560,000 | reckoned: twice Aave V4's dearest step, a quarter over Aave V3's |
-| Venus, two kinds, or a list that can't be read | 4,940,000 | Venus, a pledge freed, then a first loan: 4,485,141 |
+| Aave V4 | 3,560,000 | reckoned: twice its dearest step, a quarter over Aave V3's |
+| Venus, two kinds, a lender that isn't known, Morpho Blue with price proofs, or a list that can't be read | 4,940,000 | Venus, a pledge freed, then a first loan: 4,485,141 |
 
 Each is that need and a tenth. It holds two steps whether or not the pool takes them today, so a pool that lends one way
 has the same limit as one that lends both ways, and one that begins to asks for no change here.
@@ -408,24 +416,24 @@ has the same limit as one that lends both ways, and one that begins to asks for 
 | What the pool or the listing has | `Gas` | Limit | |
 |---|---:|---:|---|
 | A fee door | 50,000 | 60,000 | 50,124 to 50,396 measured |
-| Lenders a step doesn't use: all of both pairs together, less the cheapest one once a pair. In `Gas` for a lender's step alone | 0 at Morpho Blue, 200,000 at Aave V3 or any other, 210,000 at Lista, 570,000 at Venus | 90,000 at Morpho Blue, 380,000 at Aave V3, 1,370,000 at Venus, 850,000 at any other | reckoned: what its read adds to a swap from the pool's own tokens |
-| A safety hook | | 330,000, or 1,100,000 where the pool has a Venus lender | reckoned: a hook may read what every lender holds. 211,309 measured with one |
-| Each further safety hook | | 110,000 | 342,433 measured with three in all |
+| Lenders a step doesn't use: all of both pairs together, less the cheapest one once a pair | | 90,000 at Morpho Blue, 380,000 at Aave V3, 850,000 at Lista or Aave V4, 1,370,000 at any other | reckoned: what its read adds to a swap from the pool's own tokens |
+| A safety hook | | 330,000, or 1,100,000 where a lender of the pool is one of the largest limit above, or isn't read | reckoned: a hook may read what every lender holds. 211,309 measured on a fork with one |
+| Each further safety hook | | 110,000 | 342,433 measured on a fork with three in all |
 | A tokenized stock's asset module | | 160,000 | reckoned: the front gives its checks 100,000 at most |
 
-A step's own figures hold one lender a pair, of the step's kind. So a pool with one lender each way, both of one kind,
-adds nothing. The hooks' and the stock's figures stand on the high side, so they are in the limit alone
-(`Extra.limitOver`). **A pool with a hook, a stock or a Lista lender isn't for a router whose comparison doesn't read
-the limit yet.**
+A step's own limit holds one lender a pair, of the step's kind. So a pool with one lender each way, both of one kind,
+adds nothing. The hooks' and the stock's figures (`Extra.limitOver`) stand on the high side. What they and the further
+lenders' reads cost isn't in `Gas`. **A pool with a hook, a stock or a Lista lender isn't for a router whose comparison
+doesn't read the limit yet.**
 
 The tracker reads the pool's `safetyHooks()` and lenders and the pair's asset-module bit at each refresh, so a new pool,
 pair, price source, chain, lender, hook or stock asks for no setting and no change here.
 
 **Pools without `swapSteps`.** If both zero-input calls revert, the tracker skips per-size step reads and retains the
 two-class ladder. A size the pool pays from its own tokens costs what the first table says, and one its lender pays the
-least of that lender's steps: 410,000 at Morpho Blue (Ethereum 440,000), 1,270,000 at Venus, and 695,000 at any other
-kind. Where a route may draw on several lenders of the pair, the front picks one at the fill, and the dearest of their
-figures is charged. The limit is the same as above.
+least of that lender's steps: 410,000 at Morpho Blue (Ethereum 440,000), 695,000 at Aave V3 or V4, and 1,270,000 at
+Venus or a lender that isn't known. Where a route may draw on several lenders of the pair, the front picks one at the
+fill, and the dearest of their figures is charged. The limit is the same as above.
 
 The front answers alike, as routed, for a size the pool's own swap pays from its own tokens and for one it pays through
 a lender. While the pool is neither paused nor stopped by a safety hook (tripped or used up), that swap neither borrows
@@ -437,8 +445,9 @@ is tokens it does not spend, and it borrows.
 
 What can need more than its limit:
 
-- **What is only reckoned**, as marked above and in `gas_test.go`: any two steps at Lista, Aave V4, safety hooks and
-  tokenized stocks among them. Venus beside Lista on one pair wasn't measured, and has the limit of Venus alone.
+- **What is only reckoned**, as marked above and in `gas_test.go`: any two steps at Lista, Aave V4, a lender that isn't
+  known, safety hooks and tokenized stocks among them. Venus beside Lista on one pair wasn't measured, and has the limit
+  of Venus alone and what the further one's read can take.
 - **A fenced lender beside an open one of its pair.** Where the pair has a debt cap, a loan reads the fenced one's debt
   too, which the limit doesn't hold.
 - **Chains.** The fills were measured on Ethereum, on copies of BNB Chain and on Base's state. On Arbitrum One two fills
@@ -569,7 +578,8 @@ Chain's own clock:
   block's number, or absent, and gives no time. Its block must be the head's next. The target block is taken at the
   head's milliseconds (`0x70`'s reading where it answers, else `milliTimestamp` in the node's block, else the start of
   its second) plus 450 ms. The window samples that block's second and the second after, where a block comes late, and
-  where the listing and its word carry, the block after, 450 ms on; each size keeps its least output. So a word is
+  where the listing and its word carry, the block after, 450 ms on; each size keeps its least output. Where the node
+  refuses the second after or runs it elsewhere, the refresh fails and the state held stands. So a word is
   quoted in every block only where it lives 2 s past that block: of the lives a desk can sign, 4 s or more.
 - **Validity.** As on Ethereum: a state is quoted until a newer one replaces it, for at most 10 s past its block, by
   when the chain is some 22 blocks on. The allowance (`inclusionAllowanceMs`) is 100 ms by default; one of a block or

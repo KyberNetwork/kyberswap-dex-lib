@@ -222,12 +222,11 @@ func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 	feeDoorAddr := "0x4444444444444444444444444444444444444401"
 	frontSim := newFixtureSim(t, false)
 
-	// Build an identical fixture pool routed through a fee door (with a non-zero credit routeLimit).
+	// Build an identical fixture pool routed through a fee door (with a gas limit named one way).
 	ep := loadFixturePool(t)
 	var ex Extra
 	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
-	routeLim := [2]int64{1_200_000, 0}
-	ex.Credit.Limit = &routeLim
+	ex.Credit.Limit = &[2]int64{1_200_000, 0}
 	epFrontBytes, err := json.Marshal(ex)
 	require.NoError(t, err)
 	epFront := ep

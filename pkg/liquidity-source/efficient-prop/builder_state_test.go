@@ -1869,8 +1869,9 @@ func TestBuilderNewHeadAsksTheHeadReadBesideTheFacts(t *testing.T) {
 // A window sample asked ahead in the head read's batch counts only where the node ran it in its block, as one asked
 // after the pinned read does. The node here ignores the block override of every multicall that asks the door's quotes
 // and not each side's top: the window samples, asked ahead or not. The head read asks both, so it runs where it is
-// told, and the pinned read asked inside it stands. A sample run elsewhere is no sample: the direction is quoted no
-// later than its cap, the target block's time.
+// told, and the pinned read asked inside it stands. A sample run elsewhere is no sample: on Ethereum the direction is
+// quoted no later than its cap, the target block's time, and on BNB Chain, where every quote rests on the late second's,
+// the refresh fails and the state held stands.
 func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 	quote, fillable := common.FromHex("0xb6466384"), doorABI.Methods["quoteFillable"].ID
 	samples := func(data []byte) bool { return bytes.Contains(data, quote) && !bytes.Contains(data, fillable) }
@@ -1938,6 +1939,16 @@ func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 
 			n.ignoreOverridesIf = samples
 			post(2)
+			if bnb {
+				clock = clock.Add(time.Second)
+				got, err := tr.GetNewPoolState(context.Background(), first, pool.GetNewPoolStateParams{})
+				require.ErrorIs(t, err, ErrMisplaced)
+				assert.Equal(t, first, got)
+				n.ignoreOverridesIf = nil
+				post(3)
+				require.NotEmpty(t, extraOf(t, refresh(first)).Ladders[0], "the next refresh stands again")
+				return
+			}
 			e := extraOf(t, refresh(first))
 			require.NotEmpty(t, e.Ladders[0], "the pinned read asked ahead ran in the target block")
 			assert.Equal(t, cfg.clock().lastSecond(targetMs-cfg.builderAllowanceMs()), e.ValidUntil,

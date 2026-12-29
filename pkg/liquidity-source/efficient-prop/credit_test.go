@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/KyberNetwork/msgpack/v5"
 
@@ -824,6 +827,41 @@ func TestSendSplitsABatch(t *testing.T) {
 	for msg, is := range map[string]bool{"out of gas: gas required exceeds: 50000000": true, "OutOfGas": true,
 		"execution reverted": false, "header not found": false} {
 		assert.Equal(t, is, outOfGas(errors.New(msg)), msg)
+	}
+}
+
+// Reads that were out at once and all ran out of gas asked parts of one size: the next is half of it, not a half for each.
+func TestReadsAtOnceHalveTheirPartsOnce(t *testing.T) {
+	n := builderNode(t, creditChain(), 1234)
+	n.gasOf = func(common.Address, []byte) uint64 { return 1_000_000 }
+	const reads = 3
+	inner, out, all := n.Config.Handler, atomic.Int32{}, make(chan struct{})
+	n.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if out.Add(1) == reads {
+			close(all)
+		}
+		<-all
+		inner.ServeHTTP(w, r)
+	})
+	tr := ethTracker(t, n, ethConfig(newStateServer(t).URL), time.Now())
+	for _, most := range []int64{maxCalls / 2, minCalls} {
+		var g errgroup.Group
+		for range reads {
+			g.Go(func() error {
+				elem, err := multicallElem(multicall3, []call{{abi: &frontABI, target: testFront, method: "clock"}},
+					big.NewInt(1234), override{}, new(hexutil.Bytes))
+				if err != nil {
+					return err
+				}
+				batch := []rpc.BatchElem{elem}
+				if err = tr.send(context.Background(), batch); err == nil && !outOfGas(batch[0].Error) {
+					err = errors.New("the node granted it the gas")
+				}
+				return err
+			})
+		}
+		require.NoError(t, g.Wait())
+		assert.Equal(t, most, tr.calls.Load())
 	}
 }
 
