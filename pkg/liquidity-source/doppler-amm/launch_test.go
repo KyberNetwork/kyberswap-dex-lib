@@ -157,3 +157,19 @@ func TestCheckLaunchLiquidity(t *testing.T) {
 	sim.extra.Liquidity = uint256.NewInt(5)
 	require.ErrorIs(t, checkLaunchLiquidity(launchLevels, &sim.extra), ErrLaunchState)
 }
+
+// A launch market stores no fee before its first swap, but the quoter already charges it. State and quote of Base
+// market 0x1ed7d891 for 1e12 wei of WETH.
+func TestSolveLaunchFee(t *testing.T) {
+	t.Parallel()
+	static := StaticExtra{Module: "0x01", Levels: []int32{-195463, -165504, -142477, -119450, -105587, -73396, 887200}}
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(`{"tokenX":"0xbdb81ca5101ab14defc64598324edd7a22cc6974","baseFeeBps":10,"lpFeeBps":0,"sqrtPriceX96":"4515092738844646621938618","liquidity":"21690108786444738625046","nets":["21690108786444738625046","80885233624181616604826","267293235257143600951933","-104803169188584606011159","75799600360067029462718","-86002594039430183753052","-254862414799822195880312"]}`), &extra))
+
+	fee, err := solveLaunchFee(static, extra, uint256.MustFromDecimal("304527244448391594803"))
+	require.NoError(t, err)
+	require.Equal(t, uint32(10_000), fee)
+
+	_, err = solveLaunchFee(static, extra, uint256.MustFromDecimal("304527244448391594804"))
+	require.ErrorIs(t, err, ErrLaunchState, "a quote the model cannot reproduce is rejected")
+}

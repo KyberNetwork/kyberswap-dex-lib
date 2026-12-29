@@ -2,6 +2,7 @@ package doppleramm
 
 import (
 	"context"
+	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -14,6 +15,9 @@ import (
 )
 
 const maxLaunchLevels = 64
+
+// feeProbeIn is small enough not to move the price and large enough to show the fee to the pip.
+var feeProbeIn = uint256.NewInt(1_000_000_000_000)
 
 type launchMarketState struct {
 	SwapFeePips  *uint256.Int `abi:"swapFeePips"`
@@ -129,6 +133,11 @@ func (t *PoolTracker) getLaunchState(
 	if err := checkLaunchLiquidity(static.Levels, &extra); err != nil {
 		return p, err
 	}
+	if extra.SwapFeePips == 0 {
+		if extra.SwapFeePips, err = t.firstSwapFee(ctx, static, marketID, extra, resp.BlockNumber); err != nil {
+			return p, err
+		}
+	}
 
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
@@ -141,6 +150,51 @@ func (t *PoolTracker) getLaunchState(
 	}
 	p.Timestamp = time.Now().Unix()
 	return p, nil
+}
+
+// firstSwapFee finds the fee of a market that stores none: the module sets it during the first swap, so only the
+// quoter shows it before then. The fee is accepted only when it reproduces the quote to the wei.
+func (t *PoolTracker) firstSwapFee(
+	ctx context.Context, static StaticExtra, marketID *uint256.Int, extra Extra, block *big.Int,
+) (uint32, error) {
+	var quote struct{ ActualInputAmount, ActualOutputAmount *uint256.Int }
+	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block).
+		AddCall(&ethrpc.Call{ABI: quoterABI, Target: static.Quoter, Method: "quoteSwapExactInput",
+			Params: []any{marketID, false, feeProbeIn, []byte{}, []byte{}}}, []any{&quote}).
+		Call(); err != nil {
+		return 0, err
+	}
+	return solveLaunchFee(static, extra, quote.ActualOutputAmount)
+}
+
+// solveLaunchFee returns the fee with which a tokenY input of feeProbeIn gives quoted.
+func solveLaunchFee(static StaticExtra, extra Extra, quoted *uint256.Int) (uint32, error) {
+	s := PoolSimulator{extra: extra, staticExtra: static}
+	if quoted == nil {
+		return 0, ErrLaunchState
+	}
+	if err := s.initLaunch(); err != nil {
+		return 0, err
+	}
+	noFee, _, err := s.launchOut(feeProbeIn, false)
+	if err != nil {
+		return 0, err
+	}
+	if noFee.IsZero() || quoted.Gt(&noFee) {
+		return 0, ErrLaunchState
+	}
+	// The probe barely moves the price, so the output is proportional to the input: round to the nearest pip.
+	var kept uint256.Int
+	kept.MulDivOverflow(quoted, uint256.NewInt(2*feePipsDenominator), &noFee)
+	kept.Rsh(kept.AddUint64(&kept, 1), 1)
+	if kept.IsZero() {
+		return 0, ErrLaunchState
+	}
+	s.extra.SwapFeePips = uint32(feePipsDenominator - kept.Uint64())
+	if out, _, err := s.launchOut(feeProbeIn, false); err != nil || !out.Eq(quoted) {
+		return 0, ErrLaunchState
+	}
+	return s.extra.SwapFeePips, nil
 }
 
 // checkLaunchLiquidity rejects state this source cannot model: the level nets
