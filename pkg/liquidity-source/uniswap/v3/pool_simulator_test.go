@@ -435,8 +435,8 @@ func TestGasByExchange(t *testing.T) {
 	}
 }
 
-// The aero-cl fee hook needs over 250k gas left when it runs. Up to 11 calls above it each hold back 1/64, so the
-// headroom has to be larger than that or a deep route still reverts with "IG".
+// The aero-cl fee hook needs over 250k gas left when it runs, and each call above it holds back 1/64. The headroom
+// covers 11 such calls. A tx that reaches the pool through more of them needs a little more, or it reverts with "IG".
 func TestAeroCLGasHeadroom(t *testing.T) {
 	t.Parallel()
 	needed := 250_000.0
