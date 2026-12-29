@@ -1,8 +1,9 @@
 package boltprop
 
-// StaticExtra holds the immutable routing data of one route (pool, quote token -> base token).
+// StaticExtra holds the Bolt pool of each direction of a token pair: Pools[i] takes Tokens[i] as quote
+// token and sells Tokens[1-i], its base token. "" means Bolt has no pool for that direction.
 type StaticExtra struct {
-	Pool string `json:"pool"`
+	Pools [2]string `json:"pools"`
 }
 
 // PoolMeta is what the encoder needs: the Bolt pool to call swap() on.

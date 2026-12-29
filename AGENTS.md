@@ -2,7 +2,7 @@
 
 ## Repository Overview
 
-**kyberswap-dex-lib** is a library used by the KyberSwap backend to integrate with decentralized
+**kyberswap-dex-lib** is a library used by KyberSwap to integrate with decentralized
 exchanges.
 
 ### Directory Structure
@@ -51,7 +51,7 @@ pkg/liquidity-source/<dex>/
 - Identify shared inventory/vault behavior early.
 - Check native token support.
 - Decide whether to reuse an existing integration or create a new one. Never allow two sources or pools over the same liquidity:
-  when an existing source already serves a pool, extend it, do not add a new source or take its pools over (no `allowOverwriteNewPool`).
+  when an existing source already serves a pool, extend it, do not add a new source or take its pools over.
 
 ### Naming Convention
 
@@ -88,6 +88,7 @@ Suffixes:
 
 ### Pool Tracker - IPoolTracker
 
+- Before writing a tracker, read "How pool state is updated" in [README.md](README.md): triggers, reorgs, dependencies.
 - Track reserves and keep reserve order aligned with token order.
 - Batch independent reads via multicall when the chain and ABI support it.
 - Pin all multicalls to the same block when a refresh needs multiple multicalls to keep pool state consistent.
@@ -95,10 +96,10 @@ Suffixes:
 - Track all pool state required by the simulator for `CalcAmountOut`, `CalcAmountIn`, and `UpdateBalance`, including every flag/check used by the on-chain swap path (e.g. paused, swapEnabled, caps/limits), so the simulator can reject swaps that would revert on-chain.
 - For a stateful on-chain DEX, propagate a valid refresh snapshot block to `entity.Pool.BlockNumber` and return it directly from `GetMetaInfo` with `json:"blockNumber"`.
 - Use the block from `Aggregate`, `TryBlockAndAggregate`, an existing `GetBlockNumber`, or established event-log state. Pin dependent reads to that block.
-- Do not change `Call`/`TryAggregate` merely to get a block number. Verify revert tolerance, `msg.sender`, overrides, pinning, and protocol behavior first; use pool-service/RPC fixtures and targeted tests when uncertain.
-- Fixed-rate/no-op, RFQ/HTTP-only, orderbook, AEVM/deprecated, and wrapper-only sources without independent on-chain state are N/A; never fabricate a block number.
+- Do not change `Call`/`TryAggregate` merely to get a block number. Verify revert tolerance, `msg.sender`, overrides, pinning, and protocol behavior first; use RPC fixtures and targeted tests when uncertain.
+- Fixed-rate/no-op, RFQ/HTTP-only, orderbook, deprecated, and wrapper-only sources without independent on-chain state are N/A; never fabricate a block number.
 
-**Optional: batch RPC** — implement `IBatchRPCPoolTracker` (`pkg/source/pool/batch_rpc.go`) to enable cross-pool RPC batching by pool-service. `LazyNewPoolState` returns an `ILazyRequest` (call descriptors) and an `applyResult` closure (builds `entity.Pool` after results arrive). For sources already using the ethrpc library, use `LazyRequest.AddCall` which converts each `ethrpc.Call` into a raw `ethereum.CallMsg` so pool-service can dispatch via `go-ethereum`'s `BatchCallContext`; sources using other RPC patterns must populate `ILazyRequest` directly. In `applyResult`, validate required fields are non-nil — individual calls can revert independently — and return an error rather than producing corrupt state.
+**Optional: batch RPC** — implement `IBatchRPCPoolTracker` (`pkg/source/pool/batch_rpc.go`) to enable cross-pool RPC batching by the consumer. `LazyNewPoolState` returns an `ILazyRequest` (call descriptors) and an `applyResult` closure (builds `entity.Pool` after results arrive). For sources already using the ethrpc library, use `LazyRequest.AddCall` which converts each `ethrpc.Call` into a raw `ethereum.CallMsg` so the consumer can dispatch via `go-ethereum`'s `BatchCallContext`; sources using other RPC patterns must populate `ILazyRequest` directly. In `applyResult`, validate required fields are non-nil — individual calls can revert independently — and return an error rather than producing corrupt state.
 
 ### Pool Simulator - IPoolSimulator
 
@@ -111,13 +112,13 @@ Suffixes:
 - Successful quotes must return positive output amounts; zero-output swap should return an error.
 - If a swap does not consume the full input amount, the remaining amount must be returned.
 - Gas estimation should reflect the actual swap execution cost.
-- Use `uint256.Int`/`int256.Int` for all simulator math and pool state. New `big.Int` code there is not accepted: the router calls `CalcAmountOut` thousands of times per route, and `big.Int` is 100x+ slower with far more allocations. `big.Int` is fine only at the edges (ABI/RPC decoding in trackers); convert before storing. Reuse helpers in `pkg/util` (`big256`, `int256`, ...) instead of reimplementing.
+- Use `uint256.Int`/`int256.Int` for all simulator math and pool state. New `big.Int` code there is not accepted: route finding calls `CalcAmountOut` thousands of times per route, and `big.Int` is 100x+ slower with far more allocations. `big.Int` is fine only at the edges (ABI/RPC decoding in trackers); convert before storing. Reuse helpers in `pkg/util` (`big256`, `int256`, ...) instead of reimplementing.
 
 **Optional capabilities**:
 - Implement `CalculateLimit()` and support `pool.SwapLimit` when the protocol has shared inventory/vault behavior.
 - Implement `SupportsNativeSwap()` when the protocol supports native token.
 
-**Required for PROP and ORDER BOOK sources**: every proprietary AMM (`-prop`, pmm/RFQ-style) and every order book (`-ob`, clob) source must honour `pool.FactoryParams.Opts.StaleCheck` (`pkg/source/pool/factory.go`) in its factory. When true, reject pools whose data is older than the source's max age; when false, never reject on age. Route finding sets it true, but the liquidity indexer runs with `StaleCheck=false`, so every stale gate (pool age, quote expiry, timestamp) must be skipped when it is false. Reference: `pkg/liquidity-source/kuru-ob/pool_simulator.go` (`lo.Ternary(params.Opts.StaleCheck, orderbook.MaxAge, math.MaxInt64)`).
+**Required for PROP and ORDER BOOK sources**: every proprietary AMM (`-prop`, pmm/RFQ-style) and every order book (`-ob`, clob) source must honour `pool.FactoryParams.Opts.StaleCheck` (`pkg/source/pool/factory.go`) in its factory. When true, reject pools whose data is older than the source's max age; when false, never reject on age. A consumer may set it true or false, so every stale gate (pool age, quote expiry, timestamp) must be skipped when it is false. Reference: `pkg/liquidity-source/kuru-ob/pool_simulator.go` (`lo.Ternary(params.Opts.StaleCheck, orderbook.MaxAge, math.MaxInt64)`).
 
 #### Exact-Out Quotes - CalcAmountIn
 
@@ -162,7 +163,7 @@ Keep tests that state a rule, such as a regression test for a fixed bug or a val
 
 #### Test data size
 
-This repo is a dependency of several other backend services, so bloated `testdata/` is a cost
+This repo is a dependency of other services, so bloated `testdata/` is a cost
 paid on every downstream `go get`. Keep fixtures targeted, not exhaustive grid/block dumps, and
 don't ship coverage for a code path that isn't live yet.
 
@@ -206,9 +207,17 @@ These ops read all inputs before writing the result, so z==x or z==y is safe:
 - Mirroring Solidity checked `a*b/c`: use `MulOverflow` and return an error on overflow (the chain reverts).
 - Mirroring two sequential on-chain divisions (`x / a / b`): keep both floors; don't fuse.
 
-### common.Address: always use hexutil.Encode(address[:]) instead of strings.ToLower(address.String/Hex())
+## Addresses
+
+- Encode a `common.Address` with `hexutil.Encode(address[:])`, not `strings.ToLower(address.String())` or `.Hex()`.
 
 ## Before committing
+
+Build, test, and lint the packages you changed:
+
+```sh
+go build ./... && go test ./pkg/liquidity-source/<dex>/... && golangci-lint run ./pkg/liquidity-source/<dex>/...
+```
 
 Run against every changed `.go` file (diffed from `origin/main`, excluding deletions):
 
@@ -223,8 +232,6 @@ If any changed file adds/removes a registered `IPoolSimulator` (new `DexType`, n
 ```sh
 go generate ./pkg/msgpack/...
 ```
-
-This repo has `pkg/msgpack`; run the second command here. Other downstream repos don't have it — skip the second command there.
 
 If a change touches the Solidity in `pkg/util/ephemeral/contracts/`, rebuild the contract files the
 packages embed and commit them with it:

@@ -7,5 +7,5 @@ import (
 	"github.com/samber/lo"
 )
 
-// hyfiABI merges the hook's views (pairConfig, getBookSideRaw) and ERC20 balanceOf.
+// hyfiABI merges the hook's views (pairConfig, getBookRaw, expectedProgress) and ERC20 balanceOf.
 var hyfiABI = lo.Must(abi.JSON(bytes.NewReader(hyfiABIJson)))

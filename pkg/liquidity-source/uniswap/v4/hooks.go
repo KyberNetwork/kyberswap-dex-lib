@@ -106,6 +106,21 @@ func CalculateSwapFee(protocolFee, lpFee FeeAmount) FeeAmount {
 	return protocolFee + lpFee - protocolFee*lpFee/1_000_000
 }
 
+// DirectionalFee is the swap fee of one direction: the LP fee (override when the hook returned one,
+// else lpFee) combined with that direction's half of the packed protocolFee. PancakeSwap Infinity's
+// CLPool.swap does the same.
+func DirectionalFee(lpFee FeeAmount, protocolFee uint32, override FeeAmount, zeroForOne bool) (FeeAmount, error) {
+	if fee, ok := lpFeeOverride(override); fee >= FeeMax {
+		return 0, ErrInvalidFee
+	} else if ok {
+		lpFee = fee
+	}
+	if protocolFee := directionalProtocolFee(protocolFee, zeroForOne); protocolFee != 0 {
+		return CalculateSwapFee(protocolFee, lpFee), nil
+	}
+	return lpFee, nil
+}
+
 // DirectionalSwapFee is the fee PoolManager.swap charges on a tracked pool in the given direction.
 // SwapFee is the zeroForOne fee; oneForZero combines slot0's LP fee with the oneForZero protocol
 // fee from Extra.pF. Without pF it is SwapFee in both directions.

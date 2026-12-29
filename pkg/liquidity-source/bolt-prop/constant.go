@@ -23,4 +23,5 @@ const (
 var (
 	ErrInvalidToken  = errors.New("bolt-prop: invalid token address")
 	ErrNoBlockNumber = errors.New("bolt-prop: multicall returned no block number")
+	ErrNoPool        = errors.New("bolt-prop: no pool in static extra")
 )

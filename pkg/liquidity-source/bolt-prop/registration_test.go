@@ -27,7 +27,7 @@ func TestFactoryAndSerialization(t *testing.T) {
 		},
 		Reserves:    entity.PoolReserves{"0", "1000"},
 		Extra:       `{"l":[[[100,200],[200,390]],null]}`,
-		StaticExtra: `{"pool":"0x1111111111111111111111111111111111111111"}`,
+		StaticExtra: `{"pools":["0x1111111111111111111111111111111111111111",""]}`,
 	}
 	sim, err := factory(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
@@ -45,7 +45,7 @@ func TestFactoryAndSerialization(t *testing.T) {
 	got, err := testutil.QuoteOut(restored[p.Address], q)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
-	require.Equal(t, sim.GetMetaInfo("", ""), restored[p.Address].GetMetaInfo("", ""))
+	require.Equal(t, sim.GetMetaInfo(p.Tokens[0].Address, p.Tokens[1].Address), restored[p.Address].GetMetaInfo(p.Tokens[0].Address, p.Tokens[1].Address))
 	require.Equal(t, boltprop.PoolMeta{BlockNumber: 7, Pool: "0x1111111111111111111111111111111111111111"},
-		restored[p.Address].GetMetaInfo("", ""))
+		restored[p.Address].GetMetaInfo(p.Tokens[0].Address, p.Tokens[1].Address))
 }

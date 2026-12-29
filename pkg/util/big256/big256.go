@@ -73,6 +73,7 @@ var (
 	})
 )
 
+// TenPow returns 10^decimal. The result may be a shared precomputed value: callers must not modify it.
 func TenPow[T constraints.Integer](decimal T) *uint256.Int {
 	if int(decimal) < len(preTenPow) {
 		return preTenPow[decimal]
