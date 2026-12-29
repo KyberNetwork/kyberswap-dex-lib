@@ -612,10 +612,8 @@ func (s *PoolSimulator) GetApprovalAddress(_, _ string) string {
 }
 
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
-	swapInfo, ok := params.SwapInfo.(shared.SwapInfo)
-	if !ok {
-		return
-	}
+	// an exact-out swap and a hop through this pool as a base pool have no SwapInfo: they are direct swaps
+	swapInfo, _ := params.SwapInfo.(shared.SwapInfo)
 	if len(swapInfo.Hops) == 0 {
 		s.updateBalance(params.TokenAmountIn.Token, params.TokenAmountOut.Token,
 			&params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount)
