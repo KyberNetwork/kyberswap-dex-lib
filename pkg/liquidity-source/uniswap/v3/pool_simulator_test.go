@@ -434,3 +434,14 @@ func TestGasByExchange(t *testing.T) {
 		})
 	}
 }
+
+// The aero-cl fee hook needs over 250k gas left when it runs, and each call above it holds back 1/64. The headroom
+// covers 11 such calls. A tx that reaches the pool through more of them needs a little more, or it reverts with "IG".
+func TestAeroCLGasHeadroom(t *testing.T) {
+	t.Parallel()
+	needed := 250_000.0
+	for range 11 {
+		needed = needed * 64 / 63
+	}
+	assert.GreaterOrEqual(t, float64(AeroCLGasHeadroom), needed)
+}
