@@ -1,6 +1,7 @@
 package poolparty
 
 import (
+	"github.com/KyberNetwork/int256"
 	"github.com/holiman/uint256"
 )
 
@@ -23,6 +24,7 @@ type Extra struct {
 	Exchange              string       `json:"exchange"`
 }
 
+// SubgraphPool keeps PublicAmountAvailable signed: a negative one must not fail its whole page.
 type SubgraphPool struct {
 	ID                    string       `json:"id"`
 	PoolAddress           string       `json:"poolAddress"`
@@ -31,6 +33,6 @@ type SubgraphPool struct {
 	TokenDecimals         int          `json:"tokenDecimals"`
 	IsVisible             bool         `json:"isVisible"`
 	PoolStatus            string       `json:"poolStatus"`
-	PublicAmountAvailable *uint256.Int `json:"publicAmountAvailable"`
+	PublicAmountAvailable *int256.Int  `json:"publicAmountAvailable"`
 	CreatedAtTimestamp    *uint256.Int `json:"createdAtTimestamp"`
 }

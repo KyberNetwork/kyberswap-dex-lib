@@ -6,6 +6,7 @@ import (
 
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -75,10 +76,13 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			Swappable: true,
 		}
 
-		publicAmountAvailableBI := p.PublicAmountAvailable
+		publicAmountAvailable := new(uint256.Int)
+		if p.PublicAmountAvailable.Sign() > 0 {
+			publicAmountAvailable = (*uint256.Int)(p.PublicAmountAvailable)
+		}
 
 		tokens := []*entity.PoolToken{&tokenNative, &tokenTarget}
-		reserves := []string{"0", p.PublicAmountAvailable.String()}
+		reserves := []string{"0", publicAmountAvailable.String()}
 
 		createdAtTimestamp := int64(p.CreatedAtTimestamp.Uint64())
 
@@ -86,7 +90,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			PoolStatus:            p.PoolStatus,
 			IsVisible:             p.IsVisible,
 			BoostPriceBps:         d.config.BoostPriceBps,
-			PublicAmountAvailable: publicAmountAvailableBI,
+			PublicAmountAvailable: publicAmountAvailable,
 		}
 		extraBytes, _ := json.Marshal(extra)
 
