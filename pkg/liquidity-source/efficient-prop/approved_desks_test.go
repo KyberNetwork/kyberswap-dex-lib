@@ -159,7 +159,7 @@ func TestApprovedDesksRevokedDeskDropsWithinOneFetch(t *testing.T) {
 }
 
 // A list is refused whole, and the one held stands, where it names another chain, is too long, names a bad address, no
-// desks or no updatedAt, or is older than the one held.
+// desks or no updatedAt.
 func TestApprovedDesksRefusesABadList(t *testing.T) {
 	ctx := context.Background()
 	for name, bad := range map[string]func(s *deskListServer){
@@ -170,11 +170,10 @@ func TestApprovedDesksRefusesABadList(t *testing.T) {
 		"a bad address": func(s *deskListServer) {
 			s.body = `{"chainId":1,"updatedAt":5,"desks":["0x00000000000000000000000000000000000000b2","0x12"]}`
 		},
-		"no updatedAt":  func(s *deskListServer) { s.body = `{"chainId":1,"desks":["` + hexutil.Encode(deskB[:]) + `"]}` },
-		"no desks":      func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5}` },
-		"null desks":    func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5,"desks":null}` },
-		"an older list": func(s *deskListServer) { s.desks, s.updatedAt = []common.Address{deskB}, 1 },
-		"not json":      func(s *deskListServer) { s.body = "<html>" },
+		"no updatedAt": func(s *deskListServer) { s.body = `{"chainId":1,"desks":["` + hexutil.Encode(deskB[:]) + `"]}` },
+		"no desks":     func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5}` },
+		"null desks":   func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5,"desks":null}` },
+		"not json":     func(s *deskListServer) { s.body = "<html>" },
 	} {
 		now := time.Unix(1_800_000_000, 0)
 		srv := newDeskListServer(t, 1, deskA)
@@ -191,8 +190,27 @@ func TestApprovedDesksRefusesABadList(t *testing.T) {
 	}
 }
 
-// A list stamped more than a minute ahead of the clock (in milliseconds, or by a server whose clock is ahead) is refused:
-// held, it would refuse every right list after it as an older one, and no desk could be revoked or added again.
+// A mistaken list is taken back by the list before it, served again with the stamp it had.
+func TestApprovedDesksTakesAnOlderList(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	ctx := context.Background()
+	srv := newDeskListServer(t, 1, deskA)
+	d := gateOf(srv, &now)
+	var warned int
+	d.warn = func(error) { warned++ }
+	for _, c := range []struct {
+		updatedAt uint64
+		desks     []common.Address
+	}{{5, []common.Address{deskA}}, {6, []common.Address{deskA, deskB}}, {5, []common.Address{deskA}}} {
+		srv.set(func(s *deskListServer) { s.desks, s.updatedAt = c.desks, c.updatedAt })
+		now = now.Add(deskListEvery)
+		assert.True(t, d.approved(ctx, deskA))
+		assert.Equal(t, len(c.desks) == 2, d.approved(ctx, deskB), "the list stamped %d", c.updatedAt)
+	}
+	assert.Zero(t, warned)
+}
+
+// A list stamped more than a minute ahead of the clock (in milliseconds, or by a server whose clock is ahead) is refused.
 func TestApprovedDesksRefusesAListStampedAhead(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(1_800_000_000, 0)

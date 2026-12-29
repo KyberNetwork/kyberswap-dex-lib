@@ -14,11 +14,16 @@ const (
 	complianceFull = 1
 	complianceSwap = 1<<1 | 1<<2
 	complianceMask = 0x3f
+	// maxSafetyHooks is how many safety hooks a pool can name.
+	maxSafetyHooks = 4
+	// pairAssetBit is the pair word's bit of a pair with an asset module, a tokenized stock's.
+	pairAssetBit = 15
 )
 
 // poolRefuses is whether a listing's pool can refuse a fill its front quotes for who makes it, or is of a version this
-// source does not read (Front.reads), from the pool's own answers in the head read (views): poolCodeVersion() and
-// complianceConfig(), each a call's return data, nil where it reverted.
+// source does not read (Front.reads), from the pool's own answers in the head read (views): poolCodeVersion(),
+// complianceConfig() and safetyHooks(), each a call's return data, nil where it reverted. hooks is how many safety hooks
+// a pool that refuses no one names.
 //
 // The front's quote asks the pool its room alone, under each safety hook's cap. The fill also asks the pool's
 // compliance hook about its caller and its recipient, whom no quote names, and reverts where it refuses one: a listing
@@ -27,23 +32,48 @@ const (
 //
 // known is false where the refresh cannot tell, an answer missing or not its layout to the byte: the state held then
 // stands to its end, and nothing new is quoted.
-func (f Front) poolRefuses(views [2][]byte) (refuses, known bool) {
+func (f Front) poolRefuses(views [3][]byte) (refuses, known bool, hooks int) {
 	v, ok := exactly(&poolABI, "poolCodeVersion", views[0])
 	if !ok {
-		return false, false
+		return false, false, 0
 	}
 	if !f.reads(v[0].(uint32)) {
-		return true, true
+		return true, true, 0
 	}
 	c, ok := exactly(&poolABI, "complianceConfig", views[1])
 	if !ok {
-		return false, false
+		return false, false, 0
 	}
 	hook, mask, hookType := c[0].(common.Address), c[1].(uint8), c[2].(uint8)
 	if mask > complianceMask || hookType > complianceFull {
-		return false, false
+		return false, false, 0
 	}
-	return hook != (common.Address{}) && hookType == complianceFull && mask&complianceSwap != 0, true
+	if hook != (common.Address{}) && hookType == complianceFull && mask&complianceSwap != 0 {
+		return true, true, 0
+	}
+	s, ok := exactly(&poolABI, "safetyHooks", views[2])
+	if !ok || len(s[0].([]common.Address)) > maxSafetyHooks {
+		return false, false, 0
+	}
+	return false, true, len(s[0].([]common.Address))
+}
+
+// limitOver is what each fill of a listing may need over its lenders' gas limit: its pool's safety hooks, run after every
+// fill, and a tokenized stock's checks. lenders are the pool's answers of its lenders (headRead.lenderViews).
+func limitOver(v DoorView, hooks int, lenders [][]byte) (gas int64) {
+	if hooks > 0 {
+		gas = gasLimitHook + int64(hooks-1)*gasLimitHookMore
+		for _, view := range lenders[min(1, len(lenders)):] {
+			if l, ok := exactly(&poolABI, "venueInfo", view); ok && l[4].(uint8) == lenderVenus {
+				gas += gasLimitHookVenus - gasLimitHook
+				break
+			}
+		}
+	}
+	if v.PairWord != nil && v.PairWord.Bit(pairAssetBit) == 1 {
+		gas += gasLimitStock
+	}
+	return gas
 }
 
 // exactly is ret, a call's return data, read as method's outputs, where ret is their encoding to the byte. go-ethereum

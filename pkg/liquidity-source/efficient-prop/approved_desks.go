@@ -60,8 +60,8 @@ type deskListAnswer struct {
 //
 // A list is refused whole where its status is not 200, its body is above maxDeskListBytes, it names another chain, an
 // address that is not one, more than maxDeskListDesks desks, no desks (absent or null; an empty list approves nobody,
-// and rules), no updatedAt, an updatedAt more than deskListMaxAhead ahead of the clock (held, it would refuse every
-// later list), or one before the held list's (an older list served again).
+// and rules), no updatedAt, or an updatedAt more than deskListMaxAhead ahead of the clock. One before the held list's is
+// taken, and logged: a list put back after a mistaken one keeps its own.
 type approvedDesks struct {
 	static  map[common.Address]struct{}
 	url     string
@@ -217,13 +217,7 @@ func (d *approvedDesks) refresh() {
 // fetchAndHold fetches the list and holds it where it is accepted; a refused or failed one is logged (failed) and
 // leaves the held list as it was.
 func (d *approvedDesks) fetchAndHold() {
-	d.mu.Lock()
-	held := d.updatedAt
-	d.mu.Unlock()
 	a, err := d.fetch(context.Background())
-	if err == nil && a.UpdatedAt < held {
-		err = fmt.Errorf("its updatedAt %d is before the held list's %d", a.UpdatedAt, held)
-	}
 	if err != nil {
 		d.mu.Lock()
 		if d.listed == nil {
@@ -238,10 +232,13 @@ func (d *approvedDesks) fetchAndHold() {
 		listed[common.HexToAddress(s)] = struct{}{}
 	}
 	d.mu.Lock()
-	if a.UpdatedAt >= d.updatedAt {
-		d.listed, d.updatedAt, d.fetchedAt = listed, a.UpdatedAt, d.now()
-	}
+	held := d.updatedAt
+	d.listed, d.updatedAt, d.fetchedAt = listed, a.UpdatedAt, d.now()
 	d.mu.Unlock()
+	if a.UpdatedAt < held {
+		logger.WithFields(logger.Fields{"url": shownURL(d.url), "updatedAt": a.UpdatedAt, "before": held}).
+			Warn("efficient-prop: an approved desks list older than the one held was taken")
+	}
 }
 
 // failed logs a failed fetch, once every deskListWarnEvery at most.

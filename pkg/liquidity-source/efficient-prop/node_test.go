@@ -970,9 +970,13 @@ var fakePoolABI = mustABI([]byte(`[
 // kind.
 type fakeLender struct{ coll, debt, kind uint8 }
 
-// info is the lender as its pool answers it (venueInfo).
+// info is the lender as its pool answers it (venueInfo). Each direction is a pair of its own.
 func (l fakeLender) info() []byte {
-	return packOut(fakePoolABI, "venueInfo", common.HexToAddress("0xacc0"), uint8(0), l.coll, l.debt, l.kind, uint8(1),
+	pair := uint8(0)
+	if l.coll > l.debt {
+		pair = 1
+	}
+	return packOut(fakePoolABI, "venueInfo", common.HexToAddress("0xacc0"), pair, l.coll, l.debt, l.kind, uint8(1),
 		uint32(7), uint8(0), big.NewInt(1e18), uint64(9e17))
 }
 

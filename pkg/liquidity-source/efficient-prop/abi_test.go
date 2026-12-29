@@ -40,6 +40,7 @@ func TestABISelectors(t *testing.T) {
 		{factoryABI, "DOOR_CODEHASH", "DOOR_CODEHASH()"},
 		{poolABI, "poolCodeVersion", "poolCodeVersion()"},
 		{poolABI, "complianceConfig", "complianceConfig()"},
+		{poolABI, "safetyHooks", "safetyHooks()"},
 		{poolABI, "venueCount", "venueCount()"},
 		{poolABI, "venueInfo", "venueInfo(uint8)"},
 		{poolABI, "swapSteps", "swapSteps(address,address,uint256)"},

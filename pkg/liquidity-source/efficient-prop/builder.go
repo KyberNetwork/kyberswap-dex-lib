@@ -750,10 +750,10 @@ type headRead struct {
 	block     *big.Int
 	multicall *common.Address
 	carried   bool
-	// poolViews are what the listing's pool answered of its version and its compliance hook (Front.poolRefuses),
+	// poolViews are what the listing's pool answered of its version and its hooks (Front.poolRefuses),
 	// lenderViews of its lenders (routable), and stepCapViews of swapSteps(tokenIn, tokenOut, 0) for each direction,
 	// each nil where it reverted
-	poolViews    [2][]byte
+	poolViews    [3][]byte
 	lenderViews  [][]byte
 	stepCapViews [2][]byte
 	// ce is the listing's cache entry at the head the refresh read (nil: none), key the bytes of its override, and held
@@ -917,12 +917,12 @@ func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs
 // pool its lenders (count, then each of the first maxLenders), and stepCapsAt the two swapSteps(tokenIn, tokenOut, 0)
 // capability probes.
 const (
-	lendersAt  = 9
+	lendersAt  = 10
 	stepCapsAt = lendersAt + 1 + maxLenders
 	headReads  = stepCapsAt + 2
 )
 
-// headCalls are a listing's head reads, in headRead's order: its pool's compliance hook, lenders, and swapSteps
+// headCalls are a listing's head reads, in headRead's order: its pool's hooks, lenders, and swapSteps
 // capability headers are asked with everything else the refresh reads of the listing, in the same block.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
 	maxIn *big.Int) []call {
@@ -936,7 +936,7 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 			params: []any{tokens[dir], tokens[1-dir], maxIn}})
 	}
 	calls = append(calls, rungCall(front, listing))
-	for _, view := range []string{"poolCodeVersion", "complianceConfig", "venueCount"} {
+	for _, view := range []string{"poolCodeVersion", "complianceConfig", "safetyHooks", "venueCount"} {
 		calls = append(calls, call{abi: &poolABI, target: custody, method: view})
 	}
 	for id := range uint8(maxLenders) {
@@ -1304,7 +1304,7 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		}
 	}
 	h.rungs = unpackRungRead(rets[6])
-	h.poolViews, h.lenderViews = [2][]byte(rets[7:lendersAt]), rets[lendersAt:stepCapsAt]
+	h.poolViews, h.lenderViews = [3][]byte(rets[7:lendersAt]), rets[lendersAt:stepCapsAt]
 	h.stepCapViews = [2][]byte(rets[stepCapsAt:headReads])
 	blockRets := rets[head:ha.slotsAt]
 	h.msOK = hp.msOK && o.precompile && len(blockRets) > 2 &&

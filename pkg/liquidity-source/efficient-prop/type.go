@@ -61,6 +61,9 @@ type Extra struct {
 	// Gas is each direction's gas, as its tracker decided it; on a listing with a credit mode Credit's stands in its
 	// place. A state with a ladder and no Gas is refused.
 	Gas *[2]int64 `json:"gas,omitempty"`
+	// LimitOver is what every fill may need over its lenders' gas limit, 0 on most pools: its safety hooks and a tokenized
+	// stock's checks (limitOver).
+	LimitOver int64 `json:"limitOver,omitempty"`
 	// FeeDoor, where set, is the listing's verified PropAMMFeeDoor as observed at the refresh block.
 	// Empty when no fee door exists for this listing or FeeDoorFactory is unset, routing directly to the front.
 	FeeDoor string `json:"feeDoor,omitempty"`
@@ -79,10 +82,10 @@ type Credit struct {
 	// From is, per direction, the index of its ladder's first point charged a lender's figure: the first the front routes
 	// or, on a side it routes whole, the first the pool's balance does not cover; the ladder's length where none is.
 	From [2]int `json:"from"`
-	// Gas is, per direction, a fill's gas inside the custody ([0]), gasOwnRoute where the pool's own swap pays it, and on
-	// the credit route through a lender ([1]). That may be 0 only on a direction with no point from From on.
+	// Gas is, per direction, the dearest figure of a fill from the pool's own tokens ([0]) and of one on the credit route
+	// through a lender ([1]). That may be 0 only on a direction with no point from From on.
 	Gas [2][2]int64 `json:"gas"`
-	// Limit is, per direction, a gas limit a route fill fits, 0 or nil where none is stated.
+	// Limit is, per direction, a gas limit that every fill fits (gasLimitOf), 0 or nil where none is stated.
 	Limit *[2]int64 `json:"limit,omitempty"`
 	// StepGas is, per direction, each ladder point's execution gas from the pool's step inspector (swapSteps).
 	// Nil on pools without swapSteps. These retain the two-class Gas layout.

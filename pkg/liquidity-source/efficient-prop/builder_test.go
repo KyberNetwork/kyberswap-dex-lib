@@ -653,8 +653,8 @@ func TestBuilderQuotesAListingAtTheFixedCharge(t *testing.T) {
 	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	cfg := ethConfig(st.URL)
 	lit := ethTrack(t, n, cfg, ethListed(t, n, cfg))
-	assert.Equal(t, &[2]int64{gasCustody, gasCustody}, extraOf(t, lit).Gas)
-	assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, lit))
+	assert.Equal(t, &[2]int64{gasPlain, gasPlain}, extraOf(t, lit).Gas)
+	assert.Equal(t, [2]int64{gasPlain, gasPlain}, chargedOf(t, lit))
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: lit})
 	require.NoError(t, err)
 	meta := sim.GetMetaInfo("", "").(PoolMeta)
@@ -669,7 +669,7 @@ func TestAPairPastThePoolsFirstTwoTokensIsChargedAlike(t *testing.T) {
 		for kind, rig := range hookRigs {
 			r := rig(t)
 			r.chain.listings[1].view.BaseIndex, r.chain.listings[1].view.QuoteIndex = c[0], c[1]
-			assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, r.refresh(1)), "%s, pair %v", kind, c)
+			assert.Equal(t, [2]int64{gasPlain, gasPlain}, chargedOf(t, r.refresh(1)), "%s, pair %v", kind, c)
 		}
 	}
 }

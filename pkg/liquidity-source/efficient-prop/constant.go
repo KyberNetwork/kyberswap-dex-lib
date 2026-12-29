@@ -27,14 +27,34 @@ const (
 	// ones beside it (Front.PoolCodeVersions).
 	poolCodeVersionCurrent uint32 = 5
 
-	// Flat charges for pools without swapSteps and for own funds.
-	// steps.go selects lender charges by operation when the pool reports its steps.
-	// gasLimitRoute covers every one-step fill before refunds.
-	gasCustody    int64 = 112_000
-	gasOwnRoute   int64 = 230_000
-	gasRoute      int64 = 440_000
-	gasVenus      int64 = 1_100_000
-	gasLimitRoute int64 = 3_500_000
+	// What a fill costs (stepGasTable), here from the pool's own tokens and through a lender at a pool without swapSteps;
+	// steps.go has a lender's by operation, and what differs on Ethereum and Base.
+	gasPlain    int64 = 110_000 // straight, on a listing without a credit mode
+	gasCustody  int64 = 125_000 // straight, on one with
+	gasOwnRoute int64 = 230_000 // by the pool's own swap
+	gasRoute    int64 = 410_000 // Morpho Blue
+	gasOther    int64 = 695_000 // Aave V3, and a lender not measured
+	gasVenus    int64 = 1_270_000
+
+	// What a fill has to be given: the least gas its dearest one went through with, plus a tenth, for the dearest way that
+	// a pool can fill, by the lender it has. gas_test.go holds what was measured and what is reckoned.
+	gasLimitOwn    int64 = 550_000 // no lender
+	gasLimitMorpho int64 = 1_200_000
+	gasLimitAave   int64 = 1_760_000
+	gasLimitLista  int64 = 3_400_000
+	gasLimitOther  int64 = 3_560_000 // a lender not measured: twice Aave V4's dearest single step, reckoned
+	gasLimitMax    int64 = 4_940_000 // Venus, lenders of two kinds, or lenders not known
+
+	// A fee door, in a fill's cost and in its limit.
+	gasFeeDoor      int64 = 50_000
+	gasLimitFeeDoor int64 = 60_000
+
+	// On top of the limit alone, reckoned on the high side, as no pool had a safety hook or a tokenized stock to measure
+	// (limitOver).
+	gasLimitHook      int64 = 330_000   // a pool's first safety hook, which may read what every lender of the pool holds
+	gasLimitHookVenus int64 = 1_100_000 // the same where one of them is Venus
+	gasLimitHookMore  int64 = 110_000   // each further one
+	gasLimitStock     int64 = 160_000   // the asset module's checks, 100,000 at most in the front's code, and dearer transfers
 
 	// maxAge bounds quoting a sampled ladder, beside its word's end (Extra.ValidUntil). A listing's operator re-posts
 	// its word every few seconds, so a ladder sampled longer ago prices a book that has moved. On a front read through

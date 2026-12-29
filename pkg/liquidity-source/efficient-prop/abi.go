@@ -32,12 +32,15 @@ var (
 		`"outputs":[{"name":"","type":"uint256"}]},{"type":"event","name":"Posted","anonymous":false,` +
 		`"inputs":[{"name":"stored","type":"uint256","indexed":false}]}]`))
 	// poolABI reads a listing's pool on chain: its code version (FLAMM.poolCodeVersion()) and its compliance hook
-	// (complianceConfig()), which can refuse a fill its front quotes (poolRefuses), and its lenders (venueCount(),
+	// (complianceConfig()), which can refuse a fill its front quotes (poolRefuses), its safety hooks (safetyHooks()),
+	// which each fill runs (limitOver), and its lenders (venueCount(),
 	// venueInfo()), on which its credit route draws (routable)
 	poolABI = mustABI([]byte(`[{"type":"function","name":"poolCodeVersion","stateMutability":"pure","inputs":[],` +
 		`"outputs":[{"name":"","type":"uint32"}]},{"type":"function","name":"complianceConfig",` +
 		`"stateMutability":"view","inputs":[],"outputs":[{"name":"hook","type":"address"},` +
 		`{"name":"mask","type":"uint8"},{"name":"hookType","type":"uint8"}]},` +
+		`{"type":"function","name":"safetyHooks",` +
+		`"stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address[]"}]},` +
 		`{"type":"function","name":"venueCount",` +
 		`"stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},` +
 		`{"type":"function","name":"venueInfo","stateMutability":"view","inputs":[{"name":"id","type":"uint8"}],` +

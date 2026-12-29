@@ -197,8 +197,8 @@ func (c *curve) isStepGap(k int) bool {
 }
 
 // gasAt returns the per-point step gas for an amount accepted by quote, or (0, false) if StepGas is unset. Between two
-// points it is the lower of theirs: which side of the change a size is on isn't known, and the higher could be more than
-// its fill costs.
+// points it is the higher of theirs: which side of the change a size is on isn't known, and with the lower its fill could
+// run out of gas.
 func (c *curve) gasAt(amount *uint256.Int) (int64, bool) {
 	if len(c.stepGas) == 0 {
 		return 0, false
@@ -208,9 +208,20 @@ func (c *curve) gasAt(amount *uint256.Int) (int64, bool) {
 		return 0, false
 	}
 	if k > 0 && !c.x[k].Eq(amount) {
-		return min(c.stepGas[k-1], c.stepGas[k]), true
+		return max(c.stepGas[k-1], c.stepGas[k]), true
 	}
 	return c.stepGas[k], true
+}
+
+// readStart is the first point whose fill reads a lender before the pool pays its own tokens, where the point before it is
+// one the pool's own swap pays without that read (ownRoute), by the points' gas (Credit.StepGas); 0 where none is.
+func readStart(stepGas []int64, ownRoute int64) int {
+	for k := 1; k < len(stepGas); k++ {
+		if stepGas[k-1] == ownRoute && stepGas[k] > ownRoute {
+			return k
+		}
+	}
+	return 0
 }
 
 // regimes splits [start, end] (inclusive) into contiguous sub-ranges with no interior step gaps.

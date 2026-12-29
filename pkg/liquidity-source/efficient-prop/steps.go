@@ -1,9 +1,11 @@
 package efficientprop
 
 import (
+	"maps"
 	"math/big"
 	"slices"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 	"github.com/ethereum/go-ethereum/common"
 )
 
@@ -283,140 +285,199 @@ type step2Key struct {
 	op2, kind2 uint8
 }
 
-// step2LimitKey identifies an unordered pair of lender kinds (kindA <= kindB) reachable in a 2-step swap.
-type step2LimitKey struct {
-	kindA, kindB uint8
-}
-
-func makeStep2LimitKey(a, b uint8) step2LimitKey {
-	if a > b {
-		a, b = b, a
-	}
-	return step2LimitKey{kindA: a, kindB: b}
-}
-
-// stepGasTable selects a charge per fill and a gas limit per direction.
+// stepGasTable is what a fill costs on a chain, by what pays it. A figure is the least first fill of its class measured,
+// after refunds, rounded down to 5,000 (gas_test.go), so no fill is ranked as dearer than it is. What a fill has to be
+// given is more, and stands apart, in the gas limit (gasLimitOf).
 type stepGasTable struct {
-	// step1Gas optionally overrides 1-step gas by (op, kind).
-	// When unset, falls back to gasVenus for Venus and gasRoute for every other kind.
+	// custody is a fill the pool pays straight from its own tokens, on a listing with a credit mode, and ownRoute one it
+	// pays from them by its own swap.
+	custody, ownRoute int64
+	// step1Gas maps a lender's operation to a swap that does it alone.
 	step1Gas map[step1Key]int64
-	// step2Gas maps (op1, kind1, op2, kind2) to its measured receipt-gas lower bound.
-	// Unmeasured valid pairs fall back to the larger of their two steps' own charges.
+	// step2Gas maps two operations, in execution order, to a swap that does both.
 	step2Gas map[step2Key]int64
-	// limit2Step maps an unordered reachable venue kind pair to its measured 2-step worst-case gas limit.
-	// Unmeasured pairs fall back to limitUnmeasuredFallback.
-	limit2Step map[step2LimitKey]int64
 }
 
-// One-step charges by operation. See gas_test.go for the receipt bounds.
+// One lender step, by operation. Morpho Blue's are of every chain but Ethereum (stepGasOn).
 const (
-	gasMorpho1StepRepayPartial int64 = 490_000
-	gasMorpho1StepRepayFull    int64 = 515_000
-	gasMorpho1StepFreePledge   int64 = 440_000
-	gasMorpho1StepBorrowFirst  int64 = 555_000
-	gasMorpho1StepBorrowOwing  int64 = 565_000
+	gasMorpho1StepRepayPartial int64 = 440_000
+	gasMorpho1StepRepayFull    int64 = 440_000
+	gasMorpho1StepFreePledge   int64 = gasRoute
+	gasMorpho1StepBorrowFirst  int64 = 480_000
+	gasMorpho1StepBorrowOwing  int64 = 475_000
 
-	gasAave1StepRepay  int64 = 650_000
-	gasAave1StepBorrow int64 = 690_000
+	gasAave1StepRepayPartial int64 = 745_000
+	gasAave1StepRepayFull    int64 = 710_000
+	gasAave1StepFreePledge   int64 = 715_000
+	gasAave1StepBorrowFirst  int64 = 775_000
+	gasAave1StepBorrowOwing  int64 = gasOther
 
-	gasVenus1StepRepayPartial int64 = 1_265_000
-	gasVenus1StepRepayFull    int64 = 1_300_000
-	gasVenus1StepFreePledge   int64 = 1_265_000
-	gasVenus1StepBorrowFirst  int64 = 1_700_000
-	gasVenus1StepBorrowOwing  int64 = 1_500_000
+	gasVenus1StepRepayPartial int64 = 1_340_000
+	gasVenus1StepRepayFull    int64 = gasVenus
+	gasVenus1StepFreePledge   int64 = 1_280_000 // a fill can need 2.48 times this: never less
+	gasVenus1StepBorrowFirst  int64 = 1_720_000
+	gasVenus1StepBorrowOwing  int64 = 1_495_000
 
-	gasLista1StepRepayPartial int64 = 705_000
-	gasLista1StepRepayFull    int64 = 670_000
-	gasLista1StepFreePledge   int64 = 650_000
-	gasLista1StepBorrowFirst  int64 = 780_000
-	gasLista1StepBorrowOwing  int64 = 725_000
+	gasLista1StepRepayPartial int64 = 730_000
+	gasLista1StepRepayFull    int64 = 690_000
+	gasLista1StepFreePledge   int64 = 675_000
+	gasLista1StepBorrowFirst  int64 = 800_000
+	gasLista1StepBorrowOwing  int64 = 750_000
+
+	// Swaps from the pool's own tokens for which it reads its lender first. With Morpho Blue that adds nothing here.
+	gasAaveOwnRead  int64 = 430_000
+	gasVenusOwnRead int64 = 800_000
+	gasListaOwnRead int64 = 440_000
 )
 
-// Two-step charges and limits. A pair without a row uses the larger charge of its two steps, and the largest limit.
+// Two lender steps. Two without a figure cost at least gasSecondStep over the dearer of them alone.
 const (
-	gasVenus2Step           int64 = 2_430_000
-	gasLimitVenus2Step      int64 = 4_500_000 // over the about 3,942,000 its dearest crossing needs (gas_test.go)
-	gasMorpho2StepCross     int64 = 780_000
-	gasMorpho2StepBorrow    int64 = 910_000
-	gasMorpho2StepRepay     int64 = 670_000
-	gasLimitMorpho2Step     int64 = gasLimitRoute
-	limitUnmeasuredFallback int64 = gasLimitVenus2Step // unmeasured 2-step: falls back to dearest measured row
+	gasVenus2StepCross     int64 = 2_435_000 // a loan paid back, then a first one the other way
+	gasVenus2StepFreeFirst int64 = 2_575_000
+	gasVenus2StepFreeMore  int64 = 2_465_000
+	gasVenus2StepBothOwed  int64 = 2_120_000 // a loan paid back, then more on the other one
+	gasAave2StepCross      int64 = 1_195_000
+	gasMorpho2StepCross    int64 = 795_000
+	gasSecondStep          int64 = 115_000
 )
 
 var defaultStepGasTable = stepGasTable{
+	custody:  gasCustody,
+	ownRoute: gasOwnRoute,
 	step1Gas: map[step1Key]int64{
-		// Morpho Blue (kind 0), one-step ops 1..5.
-		{op: stepOpRepayPartial, kind: lenderMorphoBlue}:       gasMorpho1StepRepayPartial,
-		{op: stepOpRepayFullAndFree, kind: lenderMorphoBlue}:   gasMorpho1StepRepayFull,
-		{op: stepOpFreeZeroDebtPledge, kind: lenderMorphoBlue}: gasMorpho1StepFreePledge,
-		{op: stepOpBorrowFirst, kind: lenderMorphoBlue}:        gasMorpho1StepBorrowFirst,
-		{op: stepOpBorrowOwing, kind: lenderMorphoBlue}:        gasMorpho1StepBorrowOwing,
+		{stepOpRepayPartial, lenderMorphoBlue}:       gasMorpho1StepRepayPartial,
+		{stepOpRepayFullAndFree, lenderMorphoBlue}:   gasMorpho1StepRepayFull,
+		{stepOpFreeZeroDebtPledge, lenderMorphoBlue}: gasMorpho1StepFreePledge,
+		{stepOpBorrowFirst, lenderMorphoBlue}:        gasMorpho1StepBorrowFirst,
+		{stepOpBorrowOwing, lenderMorphoBlue}:        gasMorpho1StepBorrowOwing,
 
-		// Aave V3 (kind 1), its loans and paybacks. Freeing a pledge alone isn't measured.
-		{op: stepOpRepayPartial, kind: lenderAaveV3}:     gasAave1StepRepay,
-		{op: stepOpRepayFullAndFree, kind: lenderAaveV3}: gasAave1StepRepay,
-		{op: stepOpBorrowFirst, kind: lenderAaveV3}:      gasAave1StepBorrow,
-		{op: stepOpBorrowOwing, kind: lenderAaveV3}:      gasAave1StepBorrow,
+		{stepOpRepayPartial, lenderAaveV3}:       gasAave1StepRepayPartial,
+		{stepOpRepayFullAndFree, lenderAaveV3}:   gasAave1StepRepayFull,
+		{stepOpFreeZeroDebtPledge, lenderAaveV3}: gasAave1StepFreePledge,
+		{stepOpBorrowFirst, lenderAaveV3}:        gasAave1StepBorrowFirst,
+		{stepOpBorrowOwing, lenderAaveV3}:        gasAave1StepBorrowOwing,
 
-		// Venus (kind 2), one-step ops 1..5.
-		{op: stepOpRepayPartial, kind: lenderVenus}:       gasVenus1StepRepayPartial,
-		{op: stepOpRepayFullAndFree, kind: lenderVenus}:   gasVenus1StepRepayFull,
-		{op: stepOpFreeZeroDebtPledge, kind: lenderVenus}: gasVenus1StepFreePledge,
-		{op: stepOpBorrowFirst, kind: lenderVenus}:        gasVenus1StepBorrowFirst,
-		{op: stepOpBorrowOwing, kind: lenderVenus}:        gasVenus1StepBorrowOwing,
+		{stepOpRepayPartial, lenderVenus}:       gasVenus1StepRepayPartial,
+		{stepOpRepayFullAndFree, lenderVenus}:   gasVenus1StepRepayFull,
+		{stepOpFreeZeroDebtPledge, lenderVenus}: gasVenus1StepFreePledge,
+		{stepOpBorrowFirst, lenderVenus}:        gasVenus1StepBorrowFirst,
+		{stepOpBorrowOwing, lenderVenus}:        gasVenus1StepBorrowOwing,
 
-		// Lista's Moolah (kind 3), one-step ops 1..5.
-		{op: stepOpRepayPartial, kind: lenderMoolah}:       gasLista1StepRepayPartial,
-		{op: stepOpRepayFullAndFree, kind: lenderMoolah}:   gasLista1StepRepayFull,
-		{op: stepOpFreeZeroDebtPledge, kind: lenderMoolah}: gasLista1StepFreePledge,
-		{op: stepOpBorrowFirst, kind: lenderMoolah}:        gasLista1StepBorrowFirst,
-		{op: stepOpBorrowOwing, kind: lenderMoolah}:        gasLista1StepBorrowOwing,
+		{stepOpRepayPartial, lenderMoolah}:       gasLista1StepRepayPartial,
+		{stepOpRepayFullAndFree, lenderMoolah}:   gasLista1StepRepayFull,
+		{stepOpFreeZeroDebtPledge, lenderMoolah}: gasLista1StepFreePledge,
+		{stepOpBorrowFirst, lenderMoolah}:        gasLista1StepBorrowFirst,
+		{stepOpBorrowOwing, lenderMoolah}:        gasLista1StepBorrowOwing,
 	},
 	step2Gas: map[step2Key]int64{
-		// BNB Chain Venus crossing (measured).
-		{op1: stepOpRepayFullAndFree, kind1: lenderVenus, op2: stepOpBorrowFirst, kind2: lenderVenus}: gasVenus2Step,
+		{stepOpRepayFullAndFree, lenderVenus, stepOpBorrowFirst, lenderVenus}:   gasVenus2StepCross,
+		{stepOpFreeZeroDebtPledge, lenderVenus, stepOpBorrowFirst, lenderVenus}: gasVenus2StepFreeFirst,
+		{stepOpFreeZeroDebtPledge, lenderVenus, stepOpBorrowOwing, lenderVenus}: gasVenus2StepFreeMore,
+		{stepOpRepayFullAndFree, lenderVenus, stepOpBorrowOwing, lenderVenus}:   gasVenus2StepBothOwed,
 
-		// Morpho Blue, in execution order.
-		{stepOpRepayFullAndFree, lenderMorphoBlue, stepOpRepayPartial, lenderMorphoBlue}:         665_000,
-		{stepOpRepayFullAndFree, lenderMorphoBlue, stepOpRepayFullAndFree, lenderMorphoBlue}:     gasMorpho2StepRepay,
-		{stepOpRepayFullAndFree, lenderMorphoBlue, stepOpFreeZeroDebtPledge, lenderMorphoBlue}:   630_000,
-		{stepOpFreeZeroDebtPledge, lenderMorphoBlue, stepOpFreeZeroDebtPledge, lenderMorphoBlue}: 605_000,
-		{stepOpBorrowFirst, lenderMorphoBlue, stepOpBorrowFirst, lenderMorphoBlue}:               gasMorpho2StepBorrow,
-		{stepOpBorrowOwing, lenderMorphoBlue, stepOpBorrowOwing, lenderMorphoBlue}:               gasMorpho2StepBorrow,
-		{stepOpBorrowFirst, lenderMorphoBlue, stepOpBorrowOwing, lenderMorphoBlue}:               935_000,
-		{stepOpBorrowOwing, lenderMorphoBlue, stepOpBorrowFirst, lenderMorphoBlue}:               890_000,
-		{stepOpRepayFullAndFree, lenderMorphoBlue, stepOpBorrowFirst, lenderMorphoBlue}:          gasMorpho2StepCross,
-		{stepOpFreeZeroDebtPledge, lenderMorphoBlue, stepOpBorrowFirst, lenderMorphoBlue}:        795_000,
-		{stepOpFreeZeroDebtPledge, lenderMorphoBlue, stepOpBorrowOwing, lenderMorphoBlue}:        805_000,
-		{stepOpRepayFullAndFree, lenderMorphoBlue, stepOpBorrowOwing, lenderMorphoBlue}:          735_000,
-	},
-	limit2Step: map[step2LimitKey]int64{
-		makeStep2LimitKey(lenderVenus, lenderVenus):           gasLimitVenus2Step,
-		makeStep2LimitKey(lenderMorphoBlue, lenderMorphoBlue): gasLimitMorpho2Step,
+		{stepOpRepayFullAndFree, lenderAaveV3, stepOpBorrowFirst, lenderAaveV3}:   gasAave2StepCross,
+		{stepOpFreeZeroDebtPledge, lenderAaveV3, stepOpBorrowFirst, lenderAaveV3}: 1_340_000,
+
+		{stepOpRepayFullAndFree, lenderMorphoBlue, stepOpBorrowFirst, lenderMorphoBlue}:   gasMorpho2StepCross,
+		{stepOpFreeZeroDebtPledge, lenderMorphoBlue, stepOpBorrowFirst, lenderMorphoBlue}: 840_000,
 	},
 }
 
-// gasForStep prices a swap whose one lender operation is s.
+// ethereumMorphoGas is Morpho Blue's figures on Ethereum by the first and the second operation, stepOpNone for one alone.
+var ethereumMorphoGas = map[[2]uint8]int64{
+	{stepOpRepayPartial, stepOpNone}:       495_000,
+	{stepOpRepayFullAndFree, stepOpNone}:   495_000,
+	{stepOpFreeZeroDebtPledge, stepOpNone}: 440_000,
+	{stepOpBorrowFirst, stepOpNone}:        560_000,
+	{stepOpBorrowOwing, stepOpNone}:        570_000,
+
+	{stepOpRepayFullAndFree, stepOpRepayPartial}:         670_000,
+	{stepOpRepayFullAndFree, stepOpRepayFullAndFree}:     680_000,
+	{stepOpRepayFullAndFree, stepOpFreeZeroDebtPledge}:   635_000,
+	{stepOpFreeZeroDebtPledge, stepOpFreeZeroDebtPledge}: 615_000,
+	{stepOpBorrowFirst, stepOpBorrowFirst}:               920_000,
+	{stepOpBorrowOwing, stepOpBorrowOwing}:               920_000,
+	{stepOpBorrowFirst, stepOpBorrowOwing}:               940_000,
+	{stepOpBorrowOwing, stepOpBorrowFirst}:               895_000,
+	{stepOpRepayFullAndFree, stepOpBorrowFirst}:          790_000,
+	{stepOpFreeZeroDebtPledge, stepOpBorrowFirst}:        805_000,
+	{stepOpFreeZeroDebtPledge, stepOpBorrowOwing}:        815_000,
+	{stepOpRepayFullAndFree, stepOpBorrowOwing}:          745_000,
+}
+
+// stepGasOn is chain's table: defaultStepGasTable, but for what was measured to cost more there.
+func stepGasOn(chain valueobject.ChainID) stepGasTable {
+	g := defaultStepGasTable
+	switch chain {
+	case valueobject.ChainIDBase:
+		g.custody = 180_000
+	case valueobject.ChainIDEthereum:
+		g.ownRoute = 275_000
+		g.step1Gas, g.step2Gas = maps.Clone(g.step1Gas), maps.Clone(g.step2Gas)
+		for ops, gas := range ethereumMorphoGas {
+			if ops[1] == stepOpNone {
+				g.step1Gas[step1Key{ops[0], lenderMorphoBlue}] = gas
+			} else {
+				g.step2Gas[step2Key{ops[0], lenderMorphoBlue, ops[1], lenderMorphoBlue}] = gas
+			}
+		}
+	}
+	return g
+}
+
+// gasForStep prices a swap whose one lender operation is s. A lender not measured is taken as Aave V3.
 func (g *stepGasTable) gasForStep(s stepDesc) int64 {
 	if v := g.step1Gas[step1Key{op: s.op, kind: s.kind}]; v > 0 {
 		return v
 	}
-	if s.kind == lenderVenus {
+	if v := g.step1Gas[step1Key{op: s.op, kind: lenderAaveV3}]; v > 0 {
+		return v
+	}
+	return g.flatGas(s.kind)
+}
+
+// flatGas is a swap through a lender of kind whose step isn't known: the cheapest one's.
+func (g *stepGasTable) flatGas(kind uint8) int64 {
+	switch kind {
+	case lenderMorphoBlue:
+		if v := g.step1Gas[step1Key{op: stepOpFreeZeroDebtPledge, kind: kind}]; v > 0 {
+			return v
+		}
+		return gasRoute
+	case lenderVenus:
 		return gasVenus
 	}
-	// Other one-step lenders keep the flat charge.
-	return gasRoute
+	return gasOther
+}
+
+// ownReadGas is a swap from the pool's own tokens that reads a lender of kind first.
+func (g *stepGasTable) ownReadGas(kind uint8) int64 {
+	switch kind {
+	case lenderMorphoBlue:
+		return g.ownRoute
+	case lenderVenus:
+		return gasVenusOwnRead
+	case lenderMoolah:
+		return gasListaOwnRead
+	}
+	return gasAaveOwnRead
 }
 
 // gasForPlan prices a size the front routes through pool.swap. The tracker
-// prices direct custody before consulting the pool's step plan.
-func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8) int64 {
+// prices direct custody before consulting the pool's step plan. ownRead is what a swap from the pool's own tokens costs
+// where it reads its lenders first (stepRead.ownRead).
+func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8, ownRead int64) int64 {
 	if p.status != stepStatusFillable {
 		return 0
 	}
 	switch p.poolPath {
-	case stepPathCustody, stepPathOwnSwap, stepPathOwnSwapRead:
-		return gasOwnRoute
+	case stepPathCustody, stepPathOwnSwap:
+		return g.ownRoute
+	case stepPathOwnSwapRead:
+		if p.maxPoolSteps == 0 {
+			return g.ownRoute // no lender this side can use, so none is read
+		}
+		return ownRead
 	case stepPathLender:
 		// Use only lenders included in the limit for this pair.
 		if !slices.Contains(kinds, p.step1.kind) || (p.stepCount == 2 && !slices.Contains(kinds, p.step2.kind)) {
@@ -432,38 +493,48 @@ func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8) int64 {
 			}]; v > 0 {
 				return v
 			}
-			// not measured: a swap that does both steps costs no less than the dearer alone
-			return max(g.gasForStep(p.step1), g.gasForStep(p.step2))
+			return max(g.gasForStep(p.step1), g.gasForStep(p.step2)) + gasSecondStep
 		}
 	}
 	return 0
 }
 
-// gasLimitForPool returns the pool-worst-case GasLimit for a direction given maxPoolSteps and the
-// live lender kinds reachable for the pair. When maxPoolSteps == 2, takes the maximum
-// limit across every reachable unordered kind pair, falling back to limitUnmeasuredFallback
-// (4,500,000) for any unmeasured pair. When maxPoolSteps <= 1, keeps gasLimitRoute (3,500,000).
-func (g *stepGasTable) gasLimitForPool(maxPoolSteps uint8, kinds []uint8) int64 {
-	if maxPoolSteps <= 1 {
-		return gasLimitRoute
+// gasLimitOf is a gas limit that holds any fill of a pair whose open lenders are of kinds, nil where they aren't known.
+// Every size of the side carries it: the front picks how it fills as the fill lands, and a loan, a payback or a second
+// step can come in between.
+func gasLimitOf(kinds []uint8) int64 {
+	if kinds == nil || len(kinds) > 1 {
+		return gasLimitMax
 	}
-	// A custody fill can move to a route before settlement. Unknown
-	// reachability keeps the upper limit. A verified empty list adds no pair.
-	if kinds == nil {
-		return max(limitUnmeasuredFallback, gasLimitRoute)
+	if len(kinds) == 0 {
+		return gasLimitOwn
 	}
-	var worst2 int64
-	for i, k1 := range kinds {
-		for _, k2 := range kinds[i:] {
-			l := g.limit2Step[makeStep2LimitKey(k1, k2)]
-			if l <= 0 {
-				// unmeasured: falls back to dearest measured row (not measured yet)
-				l = limitUnmeasuredFallback
-			}
-			worst2 = max(worst2, l)
-		}
+	switch kinds[0] {
+	case lenderMorphoBlue:
+		return gasLimitMorpho
+	case lenderAaveV3:
+		return gasLimitAave
+	case lenderVenus:
+		return gasLimitMax
+	case lenderMoolah:
+		return gasLimitLista
 	}
-	return max(worst2, gasLimitRoute)
+	return gasLimitOther
+}
+
+// readGas is what reading a lender of kind which a fill doesn't use costs, and readGasLimit the most that it takes.
+func readGas(kind uint8) int64 { return defaultStepGasTable.ownReadGas(kind) - gasOwnRoute }
+
+func readGasLimit(kind uint8) int64 {
+	switch kind {
+	case lenderMorphoBlue:
+		return 90_000
+	case lenderAaveV3:
+		return 380_000
+	case lenderVenus:
+		return 1_370_000
+	}
+	return 850_000
 }
 
 // stepRead names a pool whose per-size swapSteps plans are asked beside quotes and plans.
@@ -473,8 +544,15 @@ type stepRead struct {
 	venues     [2][maxLenders]stepVenue
 	incomplete [2]bool
 	twoLend    [2]bool // two lenders of one pair lend
-	route      [2]int64
-	kinds      [2][]uint8
+	// ownRead is what a swap from the pool's own tokens costs where it reads a lender first. It doesn't say which: the
+	// dearest counts, and one that can't be read as the dearest there is.
+	ownRead [2]int64
+	// moreGas goes on top of a lender step's gas, and moreReads on top of the limit. The pool can read every lender of both
+	// its pairs for a step at one of them, and those figures hold one lender a pair, of the step's own kind. It isn't
+	// known which kind that is, so the cheapest is taken off.
+	moreGas, moreReads [2]int64
+	route              [2]int64
+	kinds              [2][]uint8
 }
 
 // Match a step to its exact venue even when lenders share a kind.

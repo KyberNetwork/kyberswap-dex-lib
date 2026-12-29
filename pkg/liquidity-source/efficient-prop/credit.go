@@ -269,25 +269,26 @@ const (
 // the head read (views): venueCount(), then venueInfo() of each of the first maxLenders, each a call's return data, nil
 // where it reverted. A lender takes one of the pool's tokens and lends another, and a route draws only on those of its
 // pair's two, base and quote, either way round, and on no retired, fenced or bad-debt one (lenderOpen). The front picks
-// between several at the fill, so the charge is the least of their kinds' figures. A pool's owner can add one at any
+// between several at the fill, so the charge is the dearest of their kinds' figures. A pool's owner can add one at any
 // time, so every refresh asks. 0 where the pair has no such lender or one is Moolah's (this pool answers no swapSteps,
 // which would refuse a loan under that lender's least); where two on one of the pool's pair ids give new loans, since
 // the front, which changes lender by the first one's cash, cap and rate and not by its loan-to-value room, then refuses
 // a stretch of sizes between two it fills; and where that is not known: an answer missing or not its layout to the
 // byte, or more lenders than maxLenders.
-func routable(views [][]byte, base, quote uint8) (gas int64) {
-	gas, _ = routableLenders(views, base, quote, nil, 0)
-	return gas
+func (g *stepGasTable) routable(views [][]byte, base, quote uint8) (gas int64, kinds []uint8) {
+	return g.routableLenders(views, base, quote, nil, 0)
 }
 
 // Loans and repayments use live, unfenced lenders without bad debt.
 // Where the pool answers swapSteps (steps) each size names its lender, so a pair may have two that lend (twoLend).
 // Keep the original slot numbers. A step can use a known lender even when a
 // different slot is unreadable. Flat routes need the complete list.
-func routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int) (gas int64, kinds []uint8) {
+func (g *stepGasTable) routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int) (gas int64,
+	kinds []uint8) {
 	if steps != nil {
 		steps.venues[dir] = [maxLenders]stepVenue{}
-		steps.incomplete[dir], steps.twoLend[dir] = true, false
+		steps.incomplete[dir], steps.twoLend[dir], steps.ownRead[dir] = true, false, gasVenusOwnRead
+		steps.moreReads[dir], steps.moreGas[dir] = 0, 0
 	}
 	if len(views) == 0 {
 		return 0, nil
@@ -326,6 +327,8 @@ func routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int
 		}
 	}
 	kinds = []uint8{}
+	var pairs [256]bool
+	var ownRead, more, cheapest, moreGas, cheapestGas int64
 	for id, venue := range venues {
 		if !venue.open {
 			continue
@@ -340,16 +343,26 @@ func routableLenders(views [][]byte, base, quote uint8, steps *stepRead, dir int
 		if !slices.Contains(kinds, venue.kind) {
 			kinds = append(kinds, venue.kind)
 		}
-		charge := gasRoute
-		if venue.kind == lenderVenus {
-			charge = gasVenus
+		pairs[pair[id]] = true
+		read, readGas := readGasLimit(venue.kind), readGas(venue.kind)
+		if more == 0 {
+			cheapest, cheapestGas = read, readGas
 		}
-		if gas == 0 || charge < gas {
-			gas = charge
-		}
+		more, moreGas = more+read, moreGas+readGas
+		cheapest, cheapestGas = min(cheapest, read), min(cheapestGas, readGas)
+		ownRead = max(ownRead, g.ownReadGas(venue.kind))
+		gas = max(gas, g.flatGas(venue.kind))
 	}
 	if steps != nil {
-		steps.incomplete[dir] = incomplete
+		for _, open := range pairs {
+			if open {
+				more, moreGas = more-cheapest, moreGas-cheapestGas
+			}
+		}
+		steps.moreReads[dir], steps.moreGas[dir] = more, moreGas
+		if steps.incomplete[dir] = incomplete; !incomplete {
+			steps.ownRead[dir] = max(ownRead, g.ownRoute)
+		}
 	}
 	if incomplete && (steps == nil || gas == 0) {
 		return 0, nil

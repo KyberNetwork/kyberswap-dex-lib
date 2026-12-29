@@ -3,6 +3,7 @@ package efficientprop
 import (
 	"context"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -140,6 +141,7 @@ func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsTaker(t *testing.T) {
 	}
 	word := make([]byte, 32)
 	longer := func(ret []byte) []byte { return append(append([]byte{}, ret...), word...) }
+	five := pack("safetyHooks", slices.Repeat([]common.Address{testHook}, maxSafetyHooks+1))
 	// what a pool with no hook answers
 	noHook := pack("complianceConfig", common.Address{}, uint8(0), uint8(0))
 	dirty := append([]byte{}, noHook...)
@@ -178,6 +180,10 @@ func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsTaker(t *testing.T) {
 		{"complianceConfig answers a word too many", answer("complianceConfig", longer(noHook)), false, false},
 		{"complianceConfig answers nothing", answer("complianceConfig", []byte{}), false, false},
 		{"a hook address with bits above its 160", answer("complianceConfig", dirty), false, false},
+		{"safetyHooks reverts", answer("safetyHooks", nil), false, false},
+		{"safetyHooks answers a word too many", answer("safetyHooks", longer(pack("safetyHooks", []common.Address{}))),
+			false, false},
+		{"more safety hooks than a pool can name", answer("safetyHooks", five), false, false},
 		{"a mask no pool has", compliance(testHook, 0x40, full), false, false},
 		{"a hook type no pool has", compliance(testHook, deposit, 2), false, false},
 	} {
@@ -224,7 +230,7 @@ func TestAHookSetBetweenTwoRefreshesTakesTheListingOff(t *testing.T) {
 // the next block, and a listing its pool had ruled out stays off.
 func TestOneMissingPoolAnswerKeepsTheStateHeld(t *testing.T) {
 	for kind, rig := range hookRigs {
-		for _, view := range []string{"poolCodeVersion", "complianceConfig"} {
+		for _, view := range []string{"poolCodeVersion", "complianceConfig", "safetyHooks"} {
 			t.Run(view+"/"+kind, func(t *testing.T) {
 				r := rig(t)
 				held := extraOf(t, r.refresh(1))
@@ -295,6 +301,86 @@ func TestACreditListingIsHeldToItsPoolsHooks(t *testing.T) {
 	}
 }
 
+// Every fill runs its pool's safety hooks, and a tokenized stock's its asset module, whose gas comes on top of each
+// size's charge and limit, on a plain listing and on a credit one, however the size fills. The quote is the same.
+func TestSafetyHooksAndAStockAddTheirGasToEverySize(t *testing.T) {
+	hooks := func(n int) func(*fakeChain) {
+		return func(c *fakeChain) {
+			for _, pool := range []common.Address{testPoolA} {
+				c.poolAnswer(pool, "safetyHooks", packOut(fakePoolABI, "safetyHooks", slices.Repeat([]common.Address{testHook}, n)))
+			}
+		}
+	}
+	stock := func(c *fakeChain) {
+		for _, l := range c.listings {
+			l.view.PairWord = new(big.Int).SetBit(l.view.PairWord, 15, 1)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		set  []func(*fakeChain)
+		// lender is the credit pool's lender's kind
+		lender uint8
+		over   int64
+	}{
+		{"none", nil, lenderVenus, 0},
+		{"one", []func(*fakeChain){hooks(1)}, lenderMorphoBlue, gasLimitHook},
+		{"four", []func(*fakeChain){hooks(4)}, lenderAaveV3, gasLimitHook + 3*gasLimitHookMore},
+		{"one beside Venus", []func(*fakeChain){hooks(1)}, lenderVenus, gasLimitHookVenus},
+		{"three beside Venus", []func(*fakeChain){hooks(3)}, lenderVenus, gasLimitHookVenus + 2*gasLimitHookMore},
+		{"a stock", []func(*fakeChain){stock}, lenderMorphoBlue, gasLimitStock},
+		{"a stock and two", []func(*fakeChain){stock, hooks(2)}, lenderMorphoBlue, gasLimitStock + gasLimitHook + gasLimitHookMore},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ladder := func(set []func(*fakeChain)) (Extra, *PoolSimulator) {
+				chain := creditChain()
+				chain.lenders = map[common.Address][]fakeLender{testPoolA: {{0, 1, c.lender}}}
+				for _, s := range set {
+					s(chain)
+				}
+				got, _, _ := creditTrack(t, chain, false)
+				sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got})
+				require.NoError(t, err)
+				return extraOf(t, got), sim
+			}
+			plainExtra, plain := ladder(nil)
+			extra, sim := ladder(c.set)
+			require.NotNil(t, extra.Credit)
+			assert.Equal(t, c.over, extra.LimitOver)
+			assert.Equal(t, plainExtra.Credit, extra.Credit, "the ladders and each class's own gas are the same")
+			routed := map[bool]int{}
+			for dir := range 2 {
+				in, out := sim.Info.Tokens[dir], sim.Info.Tokens[1-dir]
+				for _, x := range sim.curves[dir].x {
+					want, err := calc(plain, in, out, x.ToBig(), nil)
+					require.NoError(t, err)
+					res, err := calc(sim, in, out, x.ToBig(), nil)
+					require.NoError(t, err)
+					assert.Equal(t, want.TokenAmountOut.Amount, res.TokenAmountOut.Amount)
+					assert.Equal(t, want.Gas, res.Gas, "what it costs, without them")
+					i, w := res.SwapInfo.(SwapInfo), want.SwapInfo.(SwapInfo)
+					assert.Equal(t, w.GasLimit+c.over, i.GasLimit)
+					routed[i.Routed]++
+				}
+			}
+			assert.Positive(t, routed[false])
+			assert.Positive(t, routed[true])
+		})
+	}
+
+	// a state that names less than none is none a tracker wrote
+	n := trackedChain().node(t, 1234)
+	p := track(t, n, listed(t, n))
+	e := extraOf(t, p)
+	assert.Zero(t, e.LimitOver)
+	e.LimitOver = -1
+	bad, err := json.Marshal(e)
+	require.NoError(t, err)
+	p.Extra = string(bad)
+	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	assert.ErrorIs(t, err, ErrInvalidState)
+}
+
 // A pool of a version past 5 is not quoted until its front's config names the version (poolCodeVersions). It is then
 // read as one of version 5 is: its compliance hook counts, and an answer that is not its layout to the byte leaves it
 // unquoted for that refresh. Naming one changes nothing for the versions beside it.
@@ -337,13 +423,20 @@ func TestALaterPoolVersionIsReadOnceItsFrontNamesIt(t *testing.T) {
 	}
 }
 
-// A pool that names safety hooks is charged as any other: no setting names a hook or its gas.
-func TestAPoolWithSafetyHooksIsChargedAsAnyOther(t *testing.T) {
+// A plain listing whose pool names safety hooks holds them in its limit, with no setting that names a hook or its gas.
+func TestAPlainListingHoldsItsPoolsSafetyHooks(t *testing.T) {
 	for kind, rig := range hookRigs {
 		r := rig(t)
 		r.chain.poolAnswer(testPoolA, "safetyHooks",
 			packOut(fakePoolABI, "safetyHooks", []common.Address{testHook, testOther, testThird}))
-		assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, r.refresh(1)), kind)
-		assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, r.refresh(4)), kind)
+		for id, limit := range map[uint32]int64{1: gasLimitOwn + gasLimitHook + 2*gasLimitHookMore, 4: gasLimitOwn} {
+			p := r.refresh(id)
+			assert.Equal(t, [2]int64{gasPlain, gasPlain}, chargedOf(t, p), "%s, %d", kind, id)
+			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+			require.NoError(t, err)
+			res, err := calc(sim, simWETH, simUSDC, extraOf(t, p).Ladders[0][0][0].ToBig(), nil)
+			require.NoError(t, err)
+			assert.Equal(t, SwapInfo{GasLimit: limit}, res.SwapInfo, "%s, %d", kind, id)
+		}
 	}
 }
