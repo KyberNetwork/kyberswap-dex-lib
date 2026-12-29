@@ -2,7 +2,8 @@ package gmx
 
 import (
 	"context"
-	"math/big"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -27,7 +28,7 @@ func NewUSDGReader(ethrpcClient *ethrpc.Client) *USDGReader {
 }
 
 func (r *USDGReader) Read(ctx context.Context, address string) (*USDG, error) {
-	var totalSupply *big.Int
+	var totalSupply *uint256.Int
 	rpcRequest := r.ethrpcClient.NewRequest().SetContext(ctx)
 
 	rpcRequest.AddCall(&ethrpc.Call{

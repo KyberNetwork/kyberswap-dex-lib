@@ -2,7 +2,6 @@ package ghost
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -11,7 +10,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -26,7 +24,7 @@ type directionState struct {
 }
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	// zeroToOne is tokens[0] -> tokens[1]; oneToZero is tokens[1] -> tokens[0]. The two are
 	// independent on-chain calls (own sourceRouter/fee-curve/targetRouter reserve) that happen
@@ -59,22 +57,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		}
 	}
 
-	tokens := make([]string, 2)
-	reserves := make([]*big.Int, 2)
-	for i := range 2 {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, fmt.Errorf("ghost: %w", err)
 	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:       sim,
 		zeroToOne: buildDirectionState(se.ZeroToOne, ex.ZeroToOne),
 		oneToZero: buildDirectionState(se.OneToZero, ex.OneToZero),
 		gas:       DefaultGas,
@@ -95,29 +85,21 @@ func buildDirectionState(se DirectionStatic, ex DirectionExtra) directionState {
 		}
 	}
 
-	var reserve *uint256.Int
-	if ex.Reserve != nil {
-		if r, overflow := uint256.FromBig(ex.Reserve); !overflow {
-			reserve = r
-		}
-	}
-
 	return directionState{
 		static:           se,
-		maxFee:           bigToUint256OrZero(ex.MaxFee),
-		halfAmount:       bigToUint256OrZero(ex.HalfAmount),
-		reserve:          reserve,
+		maxFee:           orZero(ex.MaxFee),
+		halfAmount:       orZero(ex.HalfAmount),
+		reserve:          ex.Reserve,
 		scaleNumerator:   scaleNum,
 		scaleDenominator: scaleDen,
 	}
 }
 
-func bigToUint256OrZero(b *big.Int) *uint256.Int {
-	if b == nil {
+func orZero(x *uint256.Int) *uint256.Int {
+	if x == nil {
 		return new(uint256.Int)
 	}
-	u, _ := uint256.FromBig(b)
-	return u
+	return x
 }
 
 // directionFor resolves which direction a swap uses from tokenIn, returning the direction
@@ -133,7 +115,7 @@ func (p *PoolSimulator) directionFor(tokenIn string) (dir *directionState, idxIn
 	}
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts. It shares quote and returns the same fields and errors.
+// CalcAmtOut quotes the swap and checks the shared inventory limit.
 func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
 	if param.TokenAmountIn.Amount.IsZero() {
@@ -273,11 +255,8 @@ func calcFee(amount, maxFee, halfAmount *uint256.Int) *uint256.Int {
 	return linearFee.Clone()
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	amountOutBig := params.TokenAmountOut.Amount
-	if amountOutBig == nil {
-		return
-	}
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	amountOut := params.TokenAmountOut.Amount
 
 	dir, _, idxOut, ok := p.directionFor(params.TokenAmountIn.Token)
 	if !ok {
@@ -285,21 +264,26 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 
 	if dir.reserve != nil {
-		if amountOut, overflow := uint256.FromBig(amountOutBig); !overflow {
-			dir.reserve = new(uint256.Int).Sub(dir.reserve, amountOut)
-		}
+		// cannot wrap for a quoted amount: quote rejects amountOut > reserve.
+		dir.reserve = new(uint256.Int).Sub(dir.reserve, &amountOut)
 	}
-	p.Info.Reserves[idxOut] = new(big.Int).Sub(p.Info.Reserves[idxOut], amountOutBig)
+	// The entity reserve is not what quote checks (it can be unbounded), so floor at zero.
+	if reserve := &p.Info.Reserves[idxOut]; reserve.Lt(&amountOut) {
+		reserve.Clear()
+	} else {
+		reserve.Sub(reserve, &amountOut)
+	}
 
-	if limit := params.SwapLimitBig; limit != nil {
+	if limit := params.SwapLimit; limit != nil {
+		amountIn := params.TokenAmountIn.Amount
 		_, _, _ = limit.UpdateLimit(
 			params.TokenAmountOut.Token, params.TokenAmountIn.Token,
-			amountOutBig, params.TokenAmountIn.Amount,
+			&amountOut, &amountIn,
 		)
 	}
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	if p.zeroToOne.reserve != nil {
@@ -311,13 +295,13 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
-	limits := make(map[string]*big.Int, 2)
+func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
+	limits := make(map[string]*uint256.Int, 2)
 	if p.zeroToOne.reserve != nil {
-		limits[p.Info.Tokens[1]] = p.zeroToOne.reserve.ToBig()
+		limits[p.Info.Tokens[1]] = p.zeroToOne.reserve.Clone()
 	}
 	if p.oneToZero.reserve != nil {
-		limits[p.Info.Tokens[0]] = p.oneToZero.reserve.ToBig()
+		limits[p.Info.Tokens[0]] = p.oneToZero.reserve.Clone()
 	}
 	if len(limits) == 0 {
 		return nil

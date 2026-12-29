@@ -84,8 +84,7 @@ func TestInverseFee_MatchesOnChainQuote(t *testing.T) {
 	require.NotNil(t, extra.ZeroToOne.MaxFee, "maxFee is nil — tracker failed to fetch fee params")
 	require.NotNil(t, extra.ZeroToOne.HalfAmount, "halfAmount is nil — tracker failed to fetch fee params")
 
-	maxFee, _ := uint256.FromBig(extra.ZeroToOne.MaxFee)
-	halfAmount, _ := uint256.FromBig(extra.ZeroToOne.HalfAmount)
+	maxFee, halfAmount := extra.ZeroToOne.MaxFee, extra.ZeroToOne.HalfAmount
 	t.Logf("tracker fetched: maxFee=%s halfAmount=%s reserve=%s",
 		extra.ZeroToOne.MaxFee, extra.ZeroToOne.HalfAmount, extra.ZeroToOne.Reserve)
 

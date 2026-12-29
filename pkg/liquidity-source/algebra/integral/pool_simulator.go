@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"strings"
 	"time"
 
@@ -20,12 +19,10 @@ import (
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	globalState GlobalState
 	liquidity   *uint256.Int
@@ -41,16 +38,16 @@ type PoolSimulator struct {
 	// pending is the timepoint, oracle and last fee the plugin writes at the simulator's first swap,
 	// computed when the pool is built, at that time, and shared by its clones. A quote prices with it and
 	// never writes: a host quotes its shared base simulator and clones it for other requests, so a quote
-	// that wrote would change theirs. The first UpdateBalance stores it and sets pending to nil. It is
+	// that wrote would change theirs. The first UpdateState stores it and sets pending to nil. It is
 	// nil from the start when the swap's plugin path writes no timepoint.
 	pending *pendingWrite
 	// The timepoints are never written once a simulator holds them: every write goes into a new
 	// copy-on-write overlay (TimepointStorage.clone), so clones share them. A host clones a simulator
-	// before it calls UpdateBalance, so nothing quotes or clones a simulator while it is updated.
+	// before it calls UpdateState, so nothing quotes or clones a simulator while it is updated.
 
 	// swapFeeFactors are the fee factors the next swap takes on a pool priced by its fee factors: the
 	// plugin's stored factors, moved by the price change since its last timepoint, whose tick and time
-	// are lastTick and lastTimepointTs. Quotes only read them, and UpdateBalance replaces them, so a
+	// are lastTick and lastTimepointTs. Quotes only read them, and UpdateState replaces them, so a
 	// quote never changes another quote, a clone's or a concurrent one.
 	swapFeeFactors  *SlidingFeeConfig
 	lastTick        int32
@@ -108,16 +105,15 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := make([]string, 2)
-	reserves := make([]*big.Int, 2)
-	if len(entityPool.Reserves) == 2 && len(entityPool.Tokens) == 2 {
-		tokens[0] = entityPool.Tokens[0].Address
-		reserves[0] = bignumber.NewBig10(entityPool.Reserves[0])
-		tokens[1] = entityPool.Tokens[1].Address
-		reserves[1] = bignumber.NewBig10(entityPool.Reserves[1])
-	} else {
+	if len(entityPool.Reserves) != 2 || len(entityPool.Tokens) != 2 {
 		return nil, ErrInvalidToken
 	}
+	base, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	base.Info.Address = strings.ToLower(entityPool.Address)
+	base.Info.Tokens = []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address} // as given
 
 	// if the tick list is empty, the pool should be ignored
 	if len(extra.Ticks) == 0 {
@@ -133,14 +129,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	tickMax := extra.Ticks[len(extra.Ticks)-1].Index
 
 	p := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:              base,
 		globalState:      extra.GlobalState,
 		liquidity:        extra.Liquidity,
 		ticks:            ticks,
@@ -165,15 +154,12 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	return p, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmtIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	tokenIn := tokenAmtIn.Token
-	var amtRequired uint256.Int
-	if amtRequired.SetFromBig(tokenAmtIn.Amount) {
-		return nil, ErrInvalidAmountRequired
-	}
+	amtRequired := tokenAmtIn.Amount
 
-	b := &calcAmountOutBacking{}
+	b := &calcAmtOutBacking{}
 	if err := p.swap(tokenIn, tokenOut, &amtRequired, &b.o); err != nil {
 		return nil, err
 	} else if b.o.calculated.IsZero() {
@@ -181,29 +167,23 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	b.o.calculated.Neg(&b.o.calculated)
-	b.out = pool.TokenAmount{Token: tokenOut, Amount: big256.ToBigBacked(&b.outBI, &b.outWords, &b.o.calculated)}
-	b.remaining = pool.TokenAmount{Token: tokenIn,
-		Amount: big256.ToBigBacked(&b.remainingBI, &b.remainingWords, &b.o.remaining)}
-	b.fee = pool.TokenAmount{Token: tokenIn, Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, &b.o.fee)}
-	b.res = pool.CalcAmountOutResult{
+	b.out = pool.TokenAmt{Token: tokenOut, Amount: b.o.calculated}
+	b.remaining = pool.TokenAmt{Token: tokenIn, Amount: b.o.remaining}
+	b.res = pool.CalcAmtOutResult{
 		TokenAmountOut:         &b.out,
 		RemainingTokenAmountIn: &b.remaining,
-		Fee:                    &b.fee,
 		Gas:                    b.o.gas,
 		SwapInfo:               b.o.stateUpdate(),
 	}
 	return &b.res, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenIn, tokenAmtOut := param.TokenIn, param.TokenAmountOut
 	tokenOut := tokenAmtOut.Token
-	var amtRequired uint256.Int
-	if amtRequired.SetFromBig(tokenAmtOut.Amount) {
-		return nil, ErrInvalidAmountRequired
-	}
+	amtRequired := tokenAmtOut.Amount
 
-	b := &calcAmountInBacking{}
+	b := &calcAmtInBacking{}
 	if err := p.swap(tokenIn, tokenOut, amtRequired.Neg(&amtRequired), &b.o); err != nil {
 		return nil, err
 	} else if b.o.calculated.IsZero() {
@@ -211,14 +191,11 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}
 
 	b.o.remaining.Neg(&b.o.remaining)
-	b.in = pool.TokenAmount{Token: tokenIn, Amount: big256.ToBigBacked(&b.inBI, &b.inWords, &b.o.calculated)}
-	b.remaining = pool.TokenAmount{Token: tokenOut,
-		Amount: big256.ToBigBacked(&b.remainingBI, &b.remainingWords, &b.o.remaining)}
-	b.fee = pool.TokenAmount{Token: tokenIn, Amount: big256.ToBigBacked(&b.feeBI, &b.feeWords, &b.o.fee)}
-	b.res = pool.CalcAmountInResult{
+	b.in = pool.TokenAmt{Token: tokenIn, Amount: b.o.calculated}
+	b.remaining = pool.TokenAmt{Token: tokenOut, Amount: b.o.remaining}
+	b.res = pool.CalcAmtInResult{
 		TokenAmountIn:           &b.in,
 		RemainingTokenAmountOut: &b.remaining,
-		Fee:                     &b.fee,
 		Gas:                     b.o.gas,
 		SwapInfo:                b.o.stateUpdate(),
 	}
@@ -235,7 +212,7 @@ type swapOutcome struct {
 	tick          int32
 	gas           int64
 	namiTimepoint *NamiTimepointUpdate
-	write         *pendingWrite // the pending write the quote priced with, for UpdateBalance to store
+	write         *pendingWrite // the pending write the quote priced with, for UpdateState to store
 	writeFee      uint16
 }
 
@@ -244,23 +221,19 @@ func (o *swapOutcome) stateUpdate() StateUpdate {
 		write: o.write, writeFee: o.writeFee}
 }
 
-// calcAmountOutBacking holds everything a CalcAmountOut result points to, so a quote costs one
+// calcAmtOutBacking holds everything a CalcAmtOut result points to, so a quote costs one
 // allocation for it plus the SwapInfo interface box.
-type calcAmountOutBacking struct {
-	res                                pool.CalcAmountOutResult
-	out, remaining, fee                pool.TokenAmount
-	o                                  swapOutcome
-	outBI, remainingBI, feeBI          big.Int
-	outWords, remainingWords, feeWords [4]big.Word
+type calcAmtOutBacking struct {
+	res            pool.CalcAmtOutResult
+	out, remaining pool.TokenAmt
+	o              swapOutcome
 }
 
-// calcAmountInBacking is calcAmountOutBacking for CalcAmountIn.
-type calcAmountInBacking struct {
-	res                               pool.CalcAmountInResult
-	in, remaining, fee                pool.TokenAmount
-	o                                 swapOutcome
-	inBI, remainingBI, feeBI          big.Int
-	inWords, remainingWords, feeWords [4]big.Word
+// calcAmtInBacking is calcAmtOutBacking for CalcAmtIn.
+type calcAmtInBacking struct {
+	res           pool.CalcAmtInResult
+	in, remaining pool.TokenAmt
+	o             swapOutcome
 }
 
 // swap quotes amtRequired (positive exact-in, negative exact-out) into o, consuming amtRequired.
@@ -308,17 +281,17 @@ func (p *PoolSimulator) swap(tokenIn, tokenOut string, amtRequired *uint256.Int,
 	return p.calculateSwap(overrideFee, pluginFee, v.lastFee, zeroForOne, amtRequired, &priceLimit, o)
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.liquidity = p.liquidity.Clone()
 	cloned.globalState.Price = p.globalState.Price.Clone()
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(StateUpdate)
 	if !ok {
-		logger.Warnf("failed to UpdateBalance for Algebra %v %v pool, wrong swapInfo type",
+		logger.Warnf("failed to UpdateState for Algebra %v %v pool, wrong swapInfo type",
 			p.Info.Address, p.Info.Exchange)
 		return
 	}

@@ -73,24 +73,22 @@ func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtO
 	return result, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if s.expired() {
 		return nil, ErrPriceExpired
 	}
 	keep := s.keepPips()
 	if keep == pipsOne {
-		return s.PoolSimulator.CalcAmountIn(params)
+		return s.PoolSimulator.CalcAmtIn(params)
 	}
 	// Ask the book for enough output to still deliver amountOut after the decay.
-	var out uint256.Int
-	out.SetFromBig(params.TokenAmountOut.Amount)
+	out := params.TokenAmountOut.Amount
 	if _, overflow := out.MulDivOverflow(&out, pipsOneU256, uint256.NewInt(keep)); overflow {
 		return nil, orderbook.ErrInsufficientLiquidity
 	}
 	out.AddUint64(&out, 1)
-	grossed := params
-	grossed.TokenAmountOut.Amount = out.ToBig()
-	return s.PoolSimulator.CalcAmountIn(grossed)
+	params.TokenAmountOut.Amount = out
+	return s.PoolSimulator.CalcAmtIn(params)
 }
 
 // keepPips is the share of the output, in millionths, left after the decay fee. The swap lands
@@ -109,7 +107,7 @@ func (s *PoolSimulator) expired() bool {
 	return lo.Ternary(s.quoteTime.IsZero(), time.Now(), s.quoteTime).Unix() > s.lastQuote
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.PoolSimulator = s.PoolSimulator.CloneState().(*orderbook.PoolSimulator)
 	return &cloned

@@ -11,7 +11,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // A vault whose maxRedeem(owner) is min(balanceOf[owner], liquidity cap), e.g. stUSDS, reports 0 for the empty
@@ -107,9 +107,9 @@ func (s *PoolState) resolveBalanceProbe(cfg VaultCfg) {
 		return
 	}
 	s.Slot = cfg.Balance
-	bal, ovf := uint256.FromBig(s.BalanceOf)
-	over := ovf || bal.Lt(markerBase) // not a marker
-	bal.Sub(bal, markerBase)
+	over := s.BalanceOf.Lt(markerBase) // not a marker
+	var bal uint256.Int
+	bal.Sub(s.BalanceOf, markerBase) // wraps when over; only read when !over
 	switch {
 	case cfg.Balance.Key != (common.Hash{}): // cached key: hit while the read-back is exactly 2^128
 		if s.CapKnown = !over && bal.IsZero(); !s.CapKnown {
@@ -133,15 +133,15 @@ func (s *PoolState) ResolveMaxRedeem(cfg VaultCfg) {
 	switch {
 	case cfg.Gas.Redeem == 0: // redeem unsupported: totalSupply is read only for the deposit conversion
 		s.MaxRedeem = nil
-	case s.CapKnown && s.MaxRedeem != nil && (s.MaxRedeem.Sign() != 0 || s.CanSendShares == nil):
-		if s.MaxRedeem.Cmp(bignumber.MaxUint128) > 0 {
+	case s.CapKnown && s.MaxRedeem != nil && (!s.MaxRedeem.IsZero() || s.CanSendShares == nil):
+		if s.MaxRedeem.Gt(big256.UMaxU128) {
 			s.MaxRedeem = s.TotalSupply // balance-bound, not a cap
-		} else if s.TotalSupply != nil && s.TotalSupply.Cmp(s.MaxRedeem) < 0 {
+		} else if s.TotalSupply != nil && s.TotalSupply.Lt(s.MaxRedeem) {
 			s.MaxRedeem = s.TotalSupply
 		}
-	case s.MaxRedeem == nil || s.MaxRedeem.Sign() == 0:
+	case s.MaxRedeem == nil || s.MaxRedeem.IsZero():
 		s.MaxRedeem = s.TotalSupply // fallback to a sensible value
-	case s.MaxRedeem.Cmp(bignumber.MaxUint128) > 0:
+	case s.MaxRedeem.Gt(big256.UMaxU128):
 		s.MaxRedeem = nil // no limit
 	}
 }

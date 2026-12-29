@@ -2,8 +2,10 @@ package weeth
 
 import (
 	"errors"
-	"math/big"
 	"strings"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
@@ -11,7 +13,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/common"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var (
@@ -19,10 +20,10 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
-	totalShares      *big.Int
-	totalPooledEther *big.Int
+	totalShares      *uint256.Int
+	totalPooledEther *uint256.Int
 
 	gas Gas
 }
@@ -35,42 +36,44 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:              sim,
 		totalPooledEther: extra.TotalPooledEther,
 		totalShares:      extra.TotalShares,
 		gas:              defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	if param.TokenAmountIn.Amount.Cmp(bignumber.ZeroBI) <= 0 {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	if param.TokenAmountIn.Amount.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
+	convert, gas := s.amountForShare, s.gas.Unwrap
 	if param.TokenAmountIn.Token == s.Info.Tokens[0] {
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: s.shareForAmount(param.TokenAmountIn.Amount)},
-			Fee:            &pool.TokenAmount{Token: param.TokenOut, Amount: bignumber.ZeroBI},
-			Gas:            s.gas.Wrap,
-		}, nil
+		convert, gas = s.shareForAmount, s.gas.Wrap
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: s.amountForShare(param.TokenAmountIn.Amount)},
-		Fee:            &pool.TokenAmount{Token: param.TokenOut, Amount: bignumber.ZeroBI},
-		Gas:            s.gas.Unwrap,
+	amountOut, err := convert(&param.TokenAmountIn.Amount)
+	if err != nil {
+		return nil, err
+	}
+
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: amountOut},
+		Gas:            gas,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(_ pool.UpdateBalanceParams) {}
+func (s *PoolSimulator) UpdateState(pool.UpdateStateParams) {}
+
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {
 	return PoolMeta{
@@ -85,18 +88,22 @@ func (s *PoolSimulator) GetApprovalAddress(tokenIn, _ string) string {
 	return lo.Ternary(strings.EqualFold(tokenIn, s.Info.Tokens[0]), "", s.Info.Address)
 }
 
-func (s *PoolSimulator) shareForAmount(eETHAmount *big.Int) *big.Int {
-	if s.totalPooledEther.Cmp(bignumber.ZeroBI) == 0 {
-		return bignumber.ZeroBI
+func (s *PoolSimulator) shareForAmount(eETHAmount *uint256.Int) (share uint256.Int, err error) {
+	if s.totalPooledEther.IsZero() {
+		return share, nil
 	}
-
-	return new(big.Int).Div(new(big.Int).Mul(eETHAmount, s.totalShares), s.totalPooledEther)
+	if _, overflow := share.MulDivOverflow(eETHAmount, s.totalShares, s.totalPooledEther); overflow {
+		err = number.ErrOverflow
+	}
+	return share, err
 }
 
-func (s *PoolSimulator) amountForShare(weETHAmount *big.Int) *big.Int {
-	if s.totalShares.Cmp(bignumber.ZeroBI) == 0 {
-		return bignumber.ZeroBI
+func (s *PoolSimulator) amountForShare(weETHAmount *uint256.Int) (amount uint256.Int, err error) {
+	if s.totalShares.IsZero() {
+		return amount, nil
 	}
-
-	return new(big.Int).Div(new(big.Int).Mul(weETHAmount, s.totalPooledEther), s.totalShares)
+	if _, overflow := amount.MulDivOverflow(weETHAmount, s.totalPooledEther, s.totalShares); overflow {
+		err = number.ErrOverflow
+	}
+	return amount, err
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestCalcAmtOutMatchesLegacy checks the native quote against the legacy one with no limit, a loose limit, and a
@@ -33,10 +34,10 @@ func TestCalcAmtOutMatchesLegacy(t *testing.T) {
 			if lim != nil {
 				swapLimit = swaplimit.NewInventory(DexType, map[string]*uint256.Int{testUSDC: lim, testNative: lim})
 			}
-			legacy, legacyErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			legacy, legacyErr := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: testWETH, Amount: in},
 				TokenOut:      testUSDC,
-				Limit:         pool.AsSwapLimitBig(swapLimit),
+				Limit:         swapLimit,
 			})
 			native, nativeErr := sim.CalcAmtOut(pool.CalcAmtOutParams{
 				TokenAmountIn: pool.TokenAmt{Token: testWETH, Amount: *uint256.MustFromBig(in)},

@@ -3,12 +3,11 @@ package gmxglp
 import (
 	"fmt"
 	"maps"
-	"math/big"
 	"strings"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -19,7 +18,7 @@ type Gas struct {
 }
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	vault           *Vault
 	vaultUtils      *VaultUtils
 	glpManager      *GlpManager
@@ -35,32 +34,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := make([]string, 0, len(entityPool.Tokens))
-	for _, poolToken := range entityPool.Tokens {
-		tokens = append(tokens, poolToken.Address)
-	}
-
-	reserves := make([]*big.Int, len(entityPool.Reserves))
-	for i, reserve := range entityPool.Reserves {
-		reserveBI, ok := new(big.Int).SetString(reserve, 10)
-		if !ok {
-			reserveBI = integer.Zero()
-		}
-
-		reserves[i] = reserveBI
-	}
-
-	info := pool.PoolInfo{
-		Address:     entityPool.Address,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info:            info,
+		Sim:             sim,
 		vault:           extra.Vault,
 		vaultUtils:      NewVaultUtils(extra.Vault),
 		glpManager:      extra.GlpManager,
@@ -69,15 +49,15 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
-	var amountOut, feeAmount *big.Int
+	var amountOut *uint256.Int
 	var err error
 	swapInfo := &gmxGlpSwapInfo{yearnTokenVaultModified: &YearnTokenVault{}}
 
 	if strings.EqualFold(tokenOut, p.yearnTokenVault.Address) {
-		amountOut, err = p.MintAndStakeGlp(swapInfo, tokenAmountIn.Token, tokenAmountIn.Amount)
+		amountOut, err = p.MintAndStakeGlp(swapInfo, tokenAmountIn.Token, &tokenAmountIn.Amount)
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +67,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		}
 		swapInfo.calcAmountOutType = calcAmountOutTypeStake
 	} else if strings.EqualFold(tokenAmountIn.Token, p.yearnTokenVault.Address) {
-		amountOut, err = p.yearnTokenVault.Withdraw(tokenAmountIn.Amount, swapInfo.yearnTokenVaultModified)
+		amountOut, err = p.yearnTokenVault.Withdraw(&tokenAmountIn.Amount, swapInfo.yearnTokenVaultModified)
 		if err != nil {
 			return nil, err
 		}
@@ -97,28 +77,18 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		}
 		swapInfo.calcAmountOutType = calcAmountOutTypeUnStake
 	} else {
-		return &pool.CalcAmountOutResult{}, fmt.Errorf("pool gmx-glp %v only allows from/to wBLT token %v",
+		return nil, fmt.Errorf("pool gmx-glp %v only allows from/to wBLT token %v",
 			p.Info.Address, p.yearnTokenVault.Address)
 	}
 
-	tokenAmountOut := &pool.TokenAmount{
-		Token:  tokenOut,
-		Amount: amountOut,
-	}
-	tokenAmountFee := &pool.TokenAmount{
-		Token:  tokenOut,
-		Amount: feeAmount,
-	}
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: tokenAmountOut,
-		Fee:            tokenAmountFee,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		Gas:            p.gas.Swap,
 		SwapInfo:       *swapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	vault := *p.vault
 	vault.USDGAmounts = maps.Clone(p.vault.USDGAmounts)
@@ -126,15 +96,15 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	cloned.vault = &vault
 	cloned.vaultUtils = NewVaultUtils(&vault)
 	yearnTokenVault := *p.yearnTokenVault
-	yearnTokenVault.TotalIdle = new(big.Int).Set(p.yearnTokenVault.TotalIdle)
+	yearnTokenVault.TotalIdle = new(uint256.Int).Set(p.yearnTokenVault.TotalIdle)
 	yearnTokenVault.YearnStrategyMap = maps.Clone(p.yearnTokenVault.YearnStrategyMap)
 	cloned.yearnTokenVault = &yearnTokenVault
 	return &cloned
 }
 
-// UpdateBalance update UsdgAmount only
+// UpdateState update UsdgAmount only
 // https://github.com/gmx-io/gmx-contracts/blob/787d767e033c411f6d083f2725fb54b7fa956f7e/contracts/core/Vault.sol#L547-L548
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(gmxGlpSwapInfo)
 	if !ok {
 		logger.Error("failed to UpdateBalancer for GmpGlp pool, wrong swapInfo type")

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The stable quotes below are pair.getAmountOut(amountIn, tokenIn) read on-chain (anvil forks of optimism, polygon
@@ -78,7 +79,7 @@ func TestPoolSimulator_CalcAmountInCoversAmountOut(t *testing.T) {
 						if want.Sign() == 0 {
 							want.SetInt64(1)
 						}
-						inRes, err := sim.CalcAmountIn(poolpkg.CalcAmountInParams{
+						inRes, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 							TokenAmountOut: poolpkg.TokenAmount{Token: tokenOf(1 - in), Amount: want}, TokenIn: tokenOf(in)})
 						if err != nil {
 							continue // no amount in to give (too small a want, a reserve left of 0, ...)
@@ -110,7 +111,7 @@ func TestPoolSimulator_CalcAmountInRoundsUpToTheTokenUnit(t *testing.T) {
 	for _, exchange := range []string{"aero-v2-stable", "velodrome"} {
 		sim := newBalanceTestSimulatorOn(t, exchange, tp, []*big.Int{r0, r1}, []*big.Int{new(big.Int).Add(r0, big.NewInt(1)), r1})
 		want := bi("504541079585834501")
-		res, err := sim.CalcAmountIn(poolpkg.CalcAmountInParams{TokenAmountOut: poolpkg.TokenAmount{Token: tokenB, Amount: want}, TokenIn: tokenA})
+		res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{TokenAmountOut: poolpkg.TokenAmount{Token: tokenB, Amount: want}, TokenIn: tokenA})
 		require.NoError(t, err, exchange)
 		// the pair already credits one wei: the router sends what is left of the 500001
 		assert.Equal(t, "500000", res.TokenAmountIn.Amount.String(), exchange)

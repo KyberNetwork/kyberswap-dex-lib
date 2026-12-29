@@ -2,45 +2,44 @@ package kokonutcrypto
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
-	Precisions                     []*big.Int
-	A                              *big.Int
-	Gamma                          *big.Int
-	D                              *big.Int
-	FeeGamma                       *big.Int
-	MidFee                         *big.Int
-	OutFee                         *big.Int
+	pool.Sim
+	Precisions                     []*uint256.Int
+	A                              *uint256.Int
+	Gamma                          *uint256.Int
+	D                              *uint256.Int
+	FeeGamma                       *uint256.Int
+	MidFee                         *uint256.Int
+	OutFee                         *uint256.Int
 	FutureAGammaTime               int64
-	FutureA                        *big.Int
-	FutureGamma                    *big.Int
+	FutureA                        *uint256.Int
+	FutureGamma                    *uint256.Int
 	InitialAGammaTime              int64
-	InitialA                       *big.Int
-	InitialGamma                   *big.Int
-	MinRemainingPostRebalanceRatio *big.Int
+	InitialA                       *uint256.Int
+	InitialGamma                   *uint256.Int
+	MinRemainingPostRebalanceRatio *uint256.Int
 
 	LastPricesTimestamp int64
-	PriceScale          *big.Int
-	PriceOracle         *big.Int
-	LastPrices          *big.Int
+	PriceScale          *uint256.Int
+	PriceOracle         *uint256.Int
+	LastPrices          *uint256.Int
 
 	LpToken            string
-	LpSupply           *big.Int
-	XcpProfit          *big.Int
-	VirtualPrice       *big.Int
-	AllowedExtraProfit *big.Int
-	AdjustmentStep     *big.Int
-	MaHalfTime         *big.Int
+	LpSupply           *uint256.Int
+	XcpProfit          *uint256.Int
+	VirtualPrice       *uint256.Int
+	AllowedExtraProfit *uint256.Int
+	AdjustmentStep     *uint256.Int
+	MaHalfTime         *uint256.Int
 	NotAdjusted        bool
 	gas                Gas
 }
@@ -64,119 +63,100 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 	numTokens := len(entityPool.Tokens)
 	tokens := make([]string, numTokens)
-	reserves := make([]*big.Int, numTokens)
-	precisions := make([]*big.Int, numTokens)
+	reserves := make([]uint256.Int, numTokens)
+	precisions := make([]*uint256.Int, numTokens)
+	var parseErr error
+	parse := func(value string) *uint256.Int {
+		v, err := uint256.FromDecimal(value)
+		if err != nil {
+			parseErr = err
+		}
+		return v
+	}
 	for i := range numTokens {
 		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
-		precisions[i] = bignumber.NewBig10(staticExtra.PrecisionMultipliers[i])
+		if err := reserves[i].SetFromDecimal(entityPool.Reserves[i]); err != nil {
+			return nil, err
+		}
+		precisions[i] = parse(staticExtra.PrecisionMultipliers[i])
 	}
 
-	priceScale := bignumber.NewBig10(extraStr.PriceScale)
-	lastPrices := bignumber.NewBig10(extraStr.LastPrices)
-	priceOracle := bignumber.NewBig10(extraStr.PriceOracle)
-
-	return &PoolSimulator{
-		Info: pool.PoolInfo{
+	sim := &PoolSimulator{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     strings.ToLower(entityPool.Address),
-			SwapFee:     bignumber.ZeroBI,
 			Exchange:    entityPool.Exchange,
 			Type:        entityPool.Type,
 			Tokens:      tokens,
 			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		Precisions: precisions,
-		A:          bignumber.NewBig10(extraStr.A),
-		D:          bignumber.NewBig10(extraStr.D),
-		Gamma:      bignumber.NewBig10(extraStr.Gamma),
-		FeeGamma:   bignumber.NewBig10(extraStr.FeeGamma),
-		MidFee:     bignumber.NewBig10(extraStr.MidFee),
-		OutFee:     bignumber.NewBig10(extraStr.OutFee),
+		A:          parse(extraStr.A),
+		D:          parse(extraStr.D),
+		Gamma:      parse(extraStr.Gamma),
+		FeeGamma:   parse(extraStr.FeeGamma),
+		MidFee:     parse(extraStr.MidFee),
+		OutFee:     parse(extraStr.OutFee),
 
-		PriceScale:  priceScale,
-		LastPrices:  lastPrices,
-		PriceOracle: priceOracle,
+		PriceScale:  parse(extraStr.PriceScale),
+		LastPrices:  parse(extraStr.LastPrices),
+		PriceOracle: parse(extraStr.PriceOracle),
 
 		FutureAGammaTime:               extraStr.FutureAGammaTime,
-		FutureA:                        bignumber.NewBig10(extraStr.FutureA),
-		FutureGamma:                    bignumber.NewBig10(extraStr.FutureGamma),
+		FutureA:                        parse(extraStr.FutureA),
+		FutureGamma:                    parse(extraStr.FutureGamma),
 		InitialAGammaTime:              extraStr.InitialAGammaTime,
-		InitialA:                       bignumber.NewBig10(extraStr.InitialA),
-		InitialGamma:                   bignumber.NewBig10(extraStr.InitialGamma),
-		MinRemainingPostRebalanceRatio: bignumber.NewBig10(extraStr.MinRemainingPostRebalanceRatio),
+		InitialA:                       parse(extraStr.InitialA),
+		InitialGamma:                   parse(extraStr.InitialGamma),
+		MinRemainingPostRebalanceRatio: parse(extraStr.MinRemainingPostRebalanceRatio),
 
 		LastPricesTimestamp: extraStr.LastPricesTimestamp,
 		LpToken:             staticExtra.LpToken,
-		LpSupply:            bignumber.NewBig10(extraStr.LpSupply),
-		XcpProfit:           bignumber.NewBig10(extraStr.XcpProfit),
-		VirtualPrice:        bignumber.NewBig10(extraStr.VirtualPrice),
-		AllowedExtraProfit:  bignumber.NewBig10(extraStr.AllowedExtraProfit),
-		AdjustmentStep:      bignumber.NewBig10(extraStr.AdjustmentStep),
-		MaHalfTime:          bignumber.NewBig10(extraStr.MaHalfTime),
+		LpSupply:            parse(extraStr.LpSupply),
+		XcpProfit:           parse(extraStr.XcpProfit),
+		VirtualPrice:        parse(extraStr.VirtualPrice),
+		AllowedExtraProfit:  parse(extraStr.AllowedExtraProfit),
+		AdjustmentStep:      parse(extraStr.AdjustmentStep),
+		MaHalfTime:          parse(extraStr.MaHalfTime),
 		NotAdjusted:         false,
 		gas:                 DefaultGas,
-	}, nil
+	}
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	return sim, nil
 }
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	tokenAmountIn := param.TokenAmountIn
-	tokenOut := param.TokenOut
+func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	// swap from token to token
-	var tokenIndexFrom = t.Info.GetTokenIndex(tokenAmountIn.Token)
-	var tokenIndexTo = t.Info.GetTokenIndex(tokenOut)
+	var tokenIndexFrom = t.GetTokenIndex(param.TokenAmountIn.Token)
+	var tokenIndexTo = t.GetTokenIndex(param.TokenOut)
 	if tokenIndexFrom >= 0 && tokenIndexTo >= 0 {
-		amountOut, fee, err := t.GetDy(
-			tokenIndexFrom,
-			tokenIndexTo,
-			tokenAmountIn.Amount,
-		)
+		amountOut, _, err := t.GetDy(tokenIndexFrom, tokenIndexTo, &param.TokenAmountIn.Amount)
 		if err != nil {
 			return nil, err
 		}
-		if amountOut.Cmp(bignumber.ZeroBI) > 0 {
-			return &pool.CalcAmountOutResult{
-				TokenAmountOut: &pool.TokenAmount{
-					Token:  tokenOut,
-					Amount: amountOut,
-				},
-				Fee: &pool.TokenAmount{
-					Token:  tokenOut,
-					Amount: fee,
-				},
-				Gas: t.gas.Exchange,
+		if !amountOut.IsZero() {
+			return &pool.CalcAmtOutResult{
+				TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: *amountOut},
+				Gas:            t.gas.Exchange,
 			}, nil
-
 		}
 	}
-	return &pool.CalcAmountOutResult{}, fmt.Errorf(
+	return &pool.CalcAmtOutResult{}, fmt.Errorf(
 		"tokenIndexFrom %v or tokenIndexTo %v is not correct", tokenIndexFrom, tokenIndexTo,
 	)
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	input, output := params.TokenAmountIn, params.TokenAmountOut
-	_, _, _, _ = t.Swap(input, output.Token)
+func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	inputIndex := t.GetTokenIndex(params.TokenAmountIn.Token)
+	outputIndex := t.GetTokenIndex(params.TokenAmountOut.Token)
+	_, _ = t.Exchange(inputIndex, outputIndex, &params.TokenAmountIn.Amount)
 }
 
-func (t *PoolSimulator) Swap(
-	tokenAmountIn pool.TokenAmount,
-	tokenOut string,
-) (*pool.TokenAmount, *pool.TokenAmount, int64, error) {
-	var inputAmount = tokenAmountIn.Amount
-	var inputIndex = t.GetTokenIndex(tokenAmountIn.Token)
-	var outputIndex = t.GetTokenIndex(tokenOut)
-	amountOut, err := t.Exchange(inputIndex, outputIndex, inputAmount)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	return &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut,
-		}, &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: bignumber.ZeroBI,
-		}, t.gas.Exchange, nil
+// CloneState returns nil: this simulator does not support cloning.
+func (t *PoolSimulator) CloneState() pool.IPoolSim {
+	return nil
 }
 
 func (t *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {

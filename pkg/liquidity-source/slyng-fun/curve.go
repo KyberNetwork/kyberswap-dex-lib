@@ -58,8 +58,8 @@ func (c *curveState) quoteBuy(amountIn *uint256.Int, now uint64) (tokensOut, fee
 		return
 	}
 	surcharge.Div(&surcharge, bpsU)
-	net.Sub(amountIn, &fee)
-	net.Sub(&net, &surcharge)
+	net.Sub(amountIn, &fee)   // fee + surcharge bps < 10000
+	net.Sub(&net, &surcharge) // as above
 	if net.IsZero() {
 		err = ErrZeroAmount
 		return
@@ -80,7 +80,7 @@ func (c *curveState) quoteBuy(amountIn *uint256.Int, now uint64) (tokensOut, fee
 		return
 	}
 	newToken.Div(&k, &denominator)
-	tokensOut.Sub(&c.tokenReserve, &newToken)
+	tokensOut.Sub(&c.tokenReserve, &newToken) // newToken <= tokenReserve as denominator >= vq
 	if tokensOut.IsZero() {
 		err = ErrZeroAmount
 		return
@@ -111,7 +111,7 @@ func (c *curveState) quoteSell(tokensIn *uint256.Int) (quoteOut, fee, gross uint
 		return
 	}
 	newQuote.Div(&k, &denominator)
-	gross.Sub(&vq, &newQuote)
+	gross.Sub(&vq, &newQuote) // newQuote <= vq as denominator >= tokenReserve
 
 	// Division truncates, so gross rounds up and can exceed the real reserve by dust on the
 	// final exit. The launchpad clamps rather than reverts, and so does this.
@@ -130,7 +130,7 @@ func (c *curveState) quoteSell(tokensIn *uint256.Int) (quoteOut, fee, gross uint
 		return
 	}
 	fee.Div(&fee, bpsU)
-	quoteOut.Sub(&gross, &fee)
+	quoteOut.Sub(&gross, &fee) // fee is a fraction of gross
 	if quoteOut.IsZero() {
 		err = ErrZeroAmount
 		return

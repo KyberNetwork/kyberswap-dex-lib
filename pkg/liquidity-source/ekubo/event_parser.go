@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -73,17 +72,12 @@ func (e *EventParser) handleCoreLog(log types.Log) ([]string, error) {
 	}
 
 	if log.Topics[0] == abis.PositionUpdatedEvent.ID {
-		values, err := abis.PositionUpdatedEvent.Inputs.Unpack(log.Data)
+		values, err := pools.UnpackPositionUpdated(log.Data)
 		if err != nil {
 			return nil, err
 		}
 
-		poolId, ok := values[1].([32]byte)
-		if !ok {
-			return nil, fmt.Errorf("failed to parse poolId from PositionUpdated event data")
-		}
-
-		return []string{"0x" + common.Bytes2Hex(poolId[:])}, nil
+		return []string{"0x" + common.Bytes2Hex(values.PoolId[:])}, nil
 	}
 
 	return nil, nil
@@ -99,21 +93,11 @@ func (e *EventParser) handleTwammLog(log types.Log) ([]string, error) {
 	}
 
 	if log.Topics[0] == abis.OrderUpdatedEvent.ID {
-		values, err := abis.OrderUpdatedEvent.Inputs.Unpack(log.Data)
+		values, err := pools.UnpackOrderUpdated(log.Data)
 		if err != nil {
 			return nil, err
 		}
-
-		orderKey, ok := values[2].(struct {
-			SellToken common.Address `json:"sellToken"`
-			BuyToken  common.Address `json:"buyToken"`
-			Fee       uint64         `json:"fee"`
-			StartTime *big.Int       `json:"startTime"`
-			EndTime   *big.Int       `json:"endTime"`
-		})
-		if !ok {
-			return nil, fmt.Errorf("failed to parse orderKey")
-		}
+		orderKey := &values.OrderKey
 
 		token0, token1 := sort(orderKey.SellToken, orderKey.BuyToken)
 

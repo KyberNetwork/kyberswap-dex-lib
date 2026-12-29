@@ -13,6 +13,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Live check: tracker + simulator vs vault.previewDeposit at the tracker's block.
@@ -51,7 +52,7 @@ func TestPoolTracker_MatchesPreviewDeposit(t *testing.T) {
 			AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault, Method: "previewDeposit",
 				Params: []any{common.HexToAddress(asset), amount}}, []any{&out}).Call()
 		require.NoError(t, err)
-		res, serr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, serr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: asset, Amount: amount}, TokenOut: lp})
 		if sim.DepositsPaused {
 			assert.ErrorIs(t, serr, ErrDepositsPaused)

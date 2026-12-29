@@ -1,9 +1,9 @@
 package kokonutcrypto
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 const (
@@ -46,11 +46,11 @@ const (
 
 var (
 	DefaultGas          = Gas{Exchange: 220000}
-	MinGamma            = bignumber.NewBig10("10000000000")
-	MaxGamma            = new(big.Int).Mul(big.NewInt(2), bignumber.NewBig10("10000000000000000"))
-	AMultiplier         = bignumber.NewBig10("10000")
-	MinA                = new(big.Int).Div(new(big.Int).Mul(bignumber.Four, AMultiplier), big.NewInt(10)) // 4 == NCoins ** NCoins, NCoins = 2
-	MaxA                = new(big.Int).Mul(new(big.Int).Mul(bignumber.Four, AMultiplier), big.NewInt(100000))
-	PrecisionPriceScale = new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-	PrecisionFee        = new(big.Int).Exp(big.NewInt(10), big.NewInt(10), nil)
+	MinGamma            = big256.TenPow(10)
+	MaxGamma            = new(uint256.Int).Mul(big256.U2, big256.TenPow(16))
+	AMultiplier         = big256.TenPow(4)
+	MinA                = uint256.NewInt(4 * 10000 / 10) // 4 == NCoins ** NCoins, NCoins = 2
+	MaxA                = uint256.NewInt(4 * 10000 * 100000)
+	PrecisionPriceScale = big256.TenPow(18)
+	PrecisionFee        = big256.TenPow(10)
 )

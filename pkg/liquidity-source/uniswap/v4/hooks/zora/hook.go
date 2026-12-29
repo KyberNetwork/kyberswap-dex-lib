@@ -2,7 +2,6 @@ package zora
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -57,7 +56,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	}
 
 	var poolCoin struct {
-		Offset *big.Int
+		Offset *uint256.Int
 		Coin   common.Address
 	}
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).AddCall(&ethrpc.Call{
@@ -71,7 +70,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 
 	// A legacy coin has no creationInfo/coinType and reverts: it pays the flat fee.
 	var info struct {
-		CreationTimestamp *big.Int
+		CreationTimestamp *uint256.Int
 		IsDeploying       bool
 	}
 	var coinType uint8
@@ -90,7 +89,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	}
 	h.CreatedAt, h.Trend = 0, false
 	if res.Result[0] && info.CreationTimestamp != nil && !info.IsDeploying {
-		h.CreatedAt = info.CreationTimestamp.Int64()
+		h.CreatedAt = int64(info.CreationTimestamp.Uint64())
 		h.Trend = res.Result[1] && coinType == coinTypeTrend
 	}
 	return json.Marshal(h)

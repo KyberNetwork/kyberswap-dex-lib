@@ -2,7 +2,6 @@ package machima
 
 import (
 	"context"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -35,7 +34,7 @@ func NewPoolsListUpdater(cfg *Config, ethrpcClient *ethrpc.Client,
 }
 
 func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
-	metadata := Metadata{LastCreatedAtTimestamp: big.NewInt(0)}
+	var metadata Metadata
 	if len(metadataBytes) != 0 {
 		if err := json.Unmarshal(metadataBytes, &metadata); err != nil {
 			return nil, metadataBytes, err
@@ -97,8 +96,8 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			return nil, metadataBytes, err
 		}
 
-		createdAt, ok := new(big.Int).SetString(p.CreatedAt, 10)
-		if !ok {
+		createdAt, err := strconv.ParseInt(p.CreatedAt, 10, 64)
+		if err != nil {
 			return nil, metadataBytes, errors.Errorf("invalid createdAt %q for pool %s", p.CreatedAt, address)
 		}
 
@@ -108,7 +107,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			SwapFee:     float64(fee),
 			Exchange:    d.config.DexID,
 			Type:        DexType,
-			Timestamp:   createdAt.Int64(),
+			Timestamp:   createdAt,
 			Reserves:    entity.PoolReserves{"0", "0"},
 			Tokens:      []*entity.PoolToken{{Address: strings.ToLower(p.Token0.Address), Swappable: true}, {Address: strings.ToLower(p.Token1.Address), Swappable: true}},
 			Extra:       string(extra),
@@ -119,8 +118,8 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	lastCreatedAt := metadata.LastCreatedAtTimestamp
 	if len(subgraphPools) > 0 {
 		last := subgraphPools[len(subgraphPools)-1]
-		ts, ok := new(big.Int).SetString(last.CreatedAt, 10)
-		if !ok {
+		ts, err := strconv.ParseUint(last.CreatedAt, 10, 64)
+		if err != nil {
 			return nil, metadataBytes, errors.Errorf("invalid createdAt %q for pool %s", last.CreatedAt, last.ID)
 		}
 		lastCreatedAt = ts
@@ -144,8 +143,8 @@ func (d *PoolsListUpdater) fetchPoolParams(ctx context.Context,
 	for start := 0; start < len(addresses); start += rpcChunkSize {
 		chunk := addresses[start:min(start+rpcChunkSize, len(addresses))]
 
-		feeResults := make([]*big.Int, len(chunk))
-		tickSpacingResults := make([]*big.Int, len(chunk))
+		feeResults := make([]*uint32, len(chunk))
+		tickSpacingResults := make([]*int32, len(chunk))
 
 		req := d.ethrpcClient.NewRequest().SetContext(ctx)
 		for i, address := range chunk {
@@ -163,10 +162,10 @@ func (d *PoolsListUpdater) fetchPoolParams(ctx context.Context,
 
 		for i, address := range chunk {
 			if feeResults[i] != nil {
-				fees[address] = uint32(feeResults[i].Uint64())
+				fees[address] = *feeResults[i]
 			}
 			if tickSpacingResults[i] != nil {
-				tickSpacings[address] = tickSpacingResults[i].Uint64()
+				tickSpacings[address] = uint64(*tickSpacingResults[i])
 			}
 		}
 	}
@@ -174,13 +173,13 @@ func (d *PoolsListUpdater) fetchPoolParams(ctx context.Context,
 	return fees, tickSpacings
 }
 
-func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAt *big.Int) ([]SubgraphPool, error) {
+func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAt uint64) ([]SubgraphPool, error) {
 	req := graphqlpkg.NewRequest(`{
 		pools(
 			first: ` + strconv.Itoa(graphFirstLimit) + `,
 			orderBy: createdAt,
 			orderDirection: asc,
-			where: { createdAt_gte: ` + lastCreatedAt.String() + ` }
+			where: { createdAt_gte: ` + strconv.FormatUint(lastCreatedAt, 10) + ` }
 		) {
 			id
 			token0 { id }

@@ -139,10 +139,10 @@ func (b *fakeBook) walk(amountIn *big.Int) (x, n *big.Int) {
 	w0, w1 := b.depth()
 	bd := b.board()
 	unit := b.unit()
-	scale := new(big.Int).Mul(pow10(uint(bits(w0, 112, 6))), unit)
+	scale := new(big.Int).Mul(pow10(uint(bits(u256(w0), 112, 6))), unit)
 	filled := uint64(0)
-	if bits(bd, 4, 48) == bits(w0, 12, 48) {
-		filled = bits(bd, 52, 40)
+	if bits(u256(bd), 4, 48) == bits(u256(w0), 12, 48) {
+		filled = bits(u256(bd), 52, 40)
 	}
 	cursor := new(big.Int).Mul(new(big.Int).SetUint64(filled), unit)
 	outBound := bookCap
@@ -156,9 +156,9 @@ func (b *fakeBook) walk(amountIn *big.Int) (x, n *big.Int) {
 		if j == 3 && w0.Bit(118) == 0 {
 			break
 		}
-		rg := bits(w0, 120+36*j, 36)
+		rg := bits(u256(w0), 120+36*j, 36)
 		if j >= 3 {
-			rg = bits(w1, 36*(j-3), 36)
+			rg = bits(u256(w1), 36*(j-3), 36)
 		}
 		size := rg & 0xffff
 		if size == 0 {
@@ -233,19 +233,19 @@ func (b *fakeBook) top() *big.Int {
 func (b *fakeBook) seen() (dir int, v DoorView, r rungRead) {
 	v = zeroView()
 	d0, d1 := b.depth()
-	r = rungRead{board: [2]*big.Int{new(big.Int), new(big.Int)}, settings: new(big.Int), ok: true}
+	r = rungRead{board: [2]*uint256.Int{u256(new(big.Int)), u256(new(big.Int))}, settings: u256(new(big.Int)), ok: true}
 	if b.minFill != nil {
 		field, _ := amount24(b.minFill)
-		r.settings = shl(field, 160)
+		r.settings = u256(shl(field, 160))
 	}
-	v.PairWord = big.NewInt(1 << 8)
+	v.PairWord = u256(big.NewInt(1 << 8))
 	if b.bid {
-		v.PairWord.Or(v.PairWord, shl(uint64(b.unitExp), 112))
-		v.Depth[0], v.Depth[1], r.board[0] = d0, d1, b.board()
+		v.PairWord.Or(v.PairWord, u256(shl(uint64(b.unitExp), 112)))
+		v.Depth[0], v.Depth[1], r.board[0] = u256(d0), u256(d1), u256(b.board())
 		return 0, v, r
 	}
-	v.PairWord.Or(v.PairWord, shl(uint64(b.unitExp), 120))
-	v.Depth[2], v.Depth[3], r.board[1] = d0, d1, b.board()
+	v.PairWord.Or(v.PairWord, u256(shl(uint64(b.unitExp), 120)))
+	v.Depth[2], v.Depth[3], r.board[1] = u256(d0), u256(d1), u256(b.board())
 	return 1, v, r
 }
 
@@ -357,7 +357,7 @@ func bookLadder(b *fakeBook, sizes []*big.Int) []Point {
 			outputs[i], ok[i] = out, true
 		}
 	}
-	run, _ := collectClassedRun(sizes, outputs, ok, nil)
+	run, _ := collectClassedRun(u256s(sizes), u256s(outputs), ok, nil)
 	return run
 }
 
@@ -370,12 +370,12 @@ func bookGrid(b *fakeBook, prev []Point, edges bool) []*big.Int {
 	}
 	p := bookPool(dir, prev)
 	reserve, _ := new(big.Int).SetString(p.Reserves[1-dir], 10)
-	sizes := (&PoolTracker{}).probeSizes(p, dir, reserve)
+	sizes := (&PoolTracker{}).probeSizes(p, dir, u256(reserve))
 	if top := b.top(); top.Sign() > 0 {
-		sizes = withSize(sizes, top)
+		sizes = withSize(sizes, u256(top))
 	}
 	if edges {
-		sizes = withEdges(sizes, b.edges())
+		sizes = withEdges(sizes, u256s(b.edges()))
 		var first Point
 		if len(prev) > 0 {
 			first = prev[0]
@@ -383,7 +383,7 @@ func bookGrid(b *fakeBook, prev []Point, edges bool) []*big.Int {
 		_, v, r := b.seen()
 		sizes = overMinimum(sizes, minSize(v, dir, r, first))
 	}
-	return sizes
+	return bigs(sizes)
 }
 
 // refreshed is a side's ladder after two refreshes, the second sized from the first, with or without the rung
@@ -417,9 +417,9 @@ func rungChain() (*fakeChain, [2][]*big.Int) {
 		offsets: []uint64{0, 0, 300, 900}, nonce: 5, tag: 5, filled: 50_000}
 	ask := &fakeBook{sizeExp: 2, unitExp: 4, sizes: []uint64{3_300, 9_700}, offsets: []uint64{0, 500}, nonce: 6, tag: 4,
 		filled: 1_234}
-	l.view.PairWord = new(big.Int).Or(big.NewInt(1<<8), new(big.Int).Or(shl(13, 112), shl(4, 120)))
-	l.view.Depth[0], l.view.Depth[1] = bid.depth()
-	l.view.Depth[2], l.view.Depth[3] = ask.depth()
+	l.view.PairWord = u256(new(big.Int).Or(big.NewInt(1<<8), new(big.Int).Or(shl(13, 112), shl(4, 120))))
+	l.view.Depth[0], l.view.Depth[1] = u256x2(bid.depth())
+	l.view.Depth[2], l.view.Depth[3] = u256x2(ask.depth())
 	l.boards = [2]*big.Int{bid.board(), ask.board()}
 	l.sides = [2]fakeSide{
 		{rungs: []fakeRung{{87e16, 3, 1e9}, {213e16, 2997, 1e12}, {471e16, 2990, 1e12}}, minOut: 1e6},
@@ -456,31 +456,31 @@ func quotedSizes(t *testing.T, n *node, from int) [2]map[string]bool {
 // point.
 func TestMinSize(t *testing.T) {
 	assert.Zero(t, minFill(nil).Sign())
-	assert.Equal(t, big.NewInt(50e6), minFill(shl(5|7<<18, 160)), "mantissa 5, exponent 7")
+	assert.Equal(t, u256(big.NewInt(50e6)), minFill(u256(shl(5|7<<18, 160))), "mantissa 5, exponent 7")
 	all := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
 	all.Xor(all, shl(1<<24-1, 160))
-	assert.Zero(t, minFill(all).Sign(), "no other bit of the word is read")
+	assert.Zero(t, minFill(u256(all)).Sign(), "no other bit of the word is read")
 	field, amount := amount24(big.NewInt(123_456_789))
 	assert.Equal(t, big.NewInt(123_456_000), amount)
-	assert.Equal(t, amount, minFill(shl(field, 160)))
+	assert.Equal(t, u256(amount), minFill(u256(shl(field, 160))))
 
 	v := zeroView()
-	v.PairWord = big.NewInt(1 << 8) // the base is token 0: direction 0 has the base in
-	r := rungRead{settings: shl(5|7<<18, 160), ok: true}
-	assert.Equal(t, big.NewInt(50_048_829), minSize(v, 1, r, Point{}), "the quote in: 1/1024 over the input itself")
+	v.PairWord = u256(big.NewInt(1 << 8)) // the base is token 0: direction 0 has the base in
+	r := rungRead{settings: u256(shl(5|7<<18, 160)), ok: true}
+	assert.Equal(t, u256(big.NewInt(50_048_829)), minSize(v, 1, r, Point{}), "the quote in: 1/1024 over the input itself")
 	assert.Nil(t, minSize(v, 0, r, Point{}), "the base in, no ladder yet")
 	// 0.03 WETH paid 90.000001 USDC: 50 USDC takes at most 50e6 * 3e16 / 90000001, 16666666481481484 rounded up
 	first := Point{uint256.NewInt(3e16), uint256.NewInt(90_000_001)}
-	assert.Equal(t, bi("16731770647424771"), minSize(v, 0, r, first), "1/256 over it")
-	v.PairWord = new(big.Int) // the base is token 1
-	assert.Equal(t, big.NewInt(50_048_829), minSize(v, 0, r, Point{}))
-	assert.Nil(t, minSize(v, 0, rungRead{settings: new(big.Int), ok: true}, first), "no minimum")
+	assert.Equal(t, u256(bi("16731770647424771")), minSize(v, 0, r, first), "1/256 over it")
+	v.PairWord = u256(new(big.Int)) // the base is token 1
+	assert.Equal(t, u256(big.NewInt(50_048_829)), minSize(v, 0, r, Point{}))
+	assert.Nil(t, minSize(v, 0, rungRead{settings: u256(new(big.Int)), ok: true}, first), "no minimum")
 	assert.Nil(t, minSize(v, 0, rungRead{settings: r.settings}, first), "no storage read")
 
 	sizes := []*big.Int{big.NewInt(1), big.NewInt(50e6), big.NewInt(100e6)}
-	assert.Equal(t, []*big.Int{big.NewInt(60e6), big.NewInt(100e6)}, overMinimum(slices.Clone(sizes), big.NewInt(60e6)))
-	assert.Equal(t, sizes, overMinimum(slices.Clone(sizes), nil))
-	assert.Equal(t, sizes, overMinimum(slices.Clone(sizes), maxPointInput), "past the most the front takes")
+	assert.Equal(t, u256s([]*big.Int{big.NewInt(60e6), big.NewInt(100e6)}), overMinimum(u256s(slices.Clone(sizes)), u256(big.NewInt(60e6))))
+	assert.Equal(t, u256s(sizes), overMinimum(u256s(slices.Clone(sizes)), nil))
+	assert.Equal(t, u256s(sizes), overMinimum(u256s(slices.Clone(sizes)), maxPointInput), "past the most the front takes")
 }
 
 // With the size over the minimum fill the ladder starts a little over where the listing does: with the quote in from
@@ -668,8 +668,8 @@ func TestUnderDepth(t *testing.T) {
 		}
 		return s
 	}
-	got := underDepth(sizes(1000, 1023000, 1024000, 5000000), big.NewInt(1024000))
-	assert.Equal(t, sizes(1000, 1023000, 5000000), got)
-	assert.Equal(t, sizes(1000, 1023000), underDepth(sizes(1000, 1023500, 1024000), big.NewInt(1024000)))
-	assert.Equal(t, sizes(1000), underDepth(sizes(1000), nil))
+	got := underDepth(u256s(sizes(1000, 1023000, 1024000, 5000000)), u256(big.NewInt(1024000)))
+	assert.Equal(t, u256s(sizes(1000, 1023000, 5000000)), got)
+	assert.Equal(t, u256s(sizes(1000, 1023000)), underDepth(u256s(sizes(1000, 1023500, 1024000)), u256(big.NewInt(1024000))))
+	assert.Equal(t, u256s(sizes(1000)), underDepth(u256s(sizes(1000)), nil))
 }

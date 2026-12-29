@@ -2,7 +2,6 @@ package everlongflamm
 
 import (
 	"math"
-	"math/big"
 	"slices"
 	"time"
 
@@ -21,7 +20,7 @@ import (
 // charges a second fill its own fee on the book the first moved, which the ladder cannot say. No inventory spans pools:
 // each pool has its own custody and its own venue accounts.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	curves     []curve       // by direction, i*n + j; empty where the pool does not route i for j
 	consumedIn []uint256.Int // by direction: the input of the route's fill there, zero where it has none
 	room       []uint256.Int // by token: what the pool may still pay of it
@@ -50,15 +49,12 @@ func newPoolSimulator(ep entity.Pool, maxAge time.Duration) (*PoolSimulator, err
 	if extra.HaircutBps > 10_000 {
 		return nil, ErrInvalidState
 	}
+	base, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
 	s := &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    make([]*big.Int, n),
-			BlockNumber: ep.BlockNumber,
-		}},
+		Sim:        base,
 		curves:     make([]curve, n*n),
 		consumedIn: make([]uint256.Int, n*n),
 		room:       make([]uint256.Int, n),
@@ -68,7 +64,6 @@ func newPoolSimulator(ep entity.Pool, maxAge time.Duration) (*PoolSimulator, err
 		if err := s.room[t].SetFromDecimal(r); err != nil {
 			return nil, err
 		}
-		s.Info.Reserves[t] = s.room[t].ToBig()
 	}
 	for _, l := range extra.Ladders {
 		i, j := int(l.In), int(l.Out)
@@ -92,7 +87,7 @@ func (s *PoolSimulator) direction(tokenIn, tokenOut string) (int, int, *curve) {
 	return i, j, &s.curves[i*len(s.Info.Tokens)+j]
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	i, j, c := s.direction(params.TokenAmountIn.Token, params.TokenOut)
 	if c == nil {
 		return nil, ErrInvalidToken
@@ -100,13 +95,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if len(c.x) == 0 {
 		return nil, ladder.ErrNoQuote
 	}
-	a := params.TokenAmountIn.Amount
-	if a == nil || a.Sign() <= 0 {
+	amountIn := params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ladder.ErrZeroAmountIn
-	}
-	var amountIn uint256.Int
-	if amountIn.SetFromBig(a) {
-		return nil, ladder.ErrAmountInTooLarge
 	}
 	d := i*len(s.Info.Tokens) + j
 	if !s.consumedIn[d].IsZero() {
@@ -128,10 +119,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 	var remaining uint256.Int
 	remaining.Sub(&amountIn, &used)
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut:         &pool.TokenAmount{Token: params.TokenOut, Amount: out.ToBig()},
-		Fee:                    &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: new(big.Int)},
-		RemainingTokenAmountIn: &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: remaining.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: params.TokenOut, Amount: out},
+		RemainingTokenAmountIn: &pool.TokenAmt{Token: params.TokenAmountIn.Token, Amount: remaining},
 		Gas:                    gas,
 		SwapInfo: SwapInfo{
 			Venue:        venueSwap,
@@ -147,9 +137,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 // so every direction is charged its second-fill charge (gas.go).
 func (s *PoolSimulator) moved() bool { return s.filled }
 
-// UpdateBalance marks the direction as filled by the fill CalcAmountOut quoted, and lowers the paid token's room
+// UpdateState marks the direction as filled by the fill CalcAmtOut quoted, and lowers the paid token's room
 // by its output, for every pair paying it.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	i, j, c := s.direction(params.TokenAmountIn.Token, params.TokenAmountOut.Token)
 	if c == nil {
 		return
@@ -178,10 +168,10 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	} else {
 		s.room[j].Sub(&s.room[j], &out)
 	}
-	s.Info.Reserves[j] = s.room[j].ToBig()
+	s.Info.Reserves[j] = s.room[j]
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.consumedIn = slices.Clone(s.consumedIn)
 	cloned.room = slices.Clone(s.room)

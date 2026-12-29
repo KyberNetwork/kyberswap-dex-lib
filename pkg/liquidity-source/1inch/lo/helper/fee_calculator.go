@@ -3,9 +3,9 @@ package helper
 import (
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/1inch/lo/helper/bps"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/1inch/lo/helper/constants"
@@ -109,19 +109,19 @@ func NewFeeCalculator(fees Fees, whitelist IWhitelist) FeeCalculator {
 	}
 }
 
-func (c FeeCalculator) getFee(taker common.Address) *big.Int {
+func (c FeeCalculator) getFee(taker common.Address) *uint256.Int {
 	resolverFee, integratorFee := c.getFeesForTaker(taker)
-	return new(big.Int).SetInt64(Base10000 + resolverFee + integratorFee)
+	return uint256.NewInt(uint64(Base10000 + resolverFee + integratorFee))
 }
 
 // GetTakingAmount https://github.com/1inch/limit-order-sdk/blob/1793d32bd36c6cfea909caafbc15e8023a033249/src/limit-order/extensions/fee-taker/fee-calculator.ts#L13
-func (c FeeCalculator) GetTakingAmount(taker common.Address, orderTakingAmount *big.Int) *big.Int {
-	return util.MulDiv(orderTakingAmount, c.getFee(taker), big.NewInt(Base10000), util.Ceil)
+func (c FeeCalculator) GetTakingAmount(taker common.Address, orderTakingAmount *uint256.Int) *uint256.Int {
+	return util.MulDiv(orderTakingAmount, c.getFee(taker), uint256.NewInt(Base10000), util.Ceil)
 }
 
 // GetMakingAmount https://github.com/1inch/limit-order-sdk/blob/1793d32bd36c6cfea909caafbc15e8023a033249/src/limit-order/extensions/fee-taker/fee-calculator.ts#L23
-func (c FeeCalculator) GetMakingAmount(taker common.Address, orderMakingAmount *big.Int) *big.Int {
-	return util.MulDiv(orderMakingAmount, big.NewInt(Base10000), c.getFee(taker), util.Floor)
+func (c FeeCalculator) GetMakingAmount(taker common.Address, orderMakingAmount *uint256.Int) *uint256.Int {
+	return util.MulDiv(orderMakingAmount, uint256.NewInt(Base10000), c.getFee(taker), util.Floor)
 }
 
 // https://github.com/1inch/limit-order-sdk/blob/1793d32bd36c6cfea909caafbc15e8023a033249/src/limit-order/extensions/fee-taker/fee-calculator.ts#L121
@@ -137,30 +137,34 @@ func (c FeeCalculator) getFeesForTaker(taker common.Address) (int64, int64) {
 }
 
 // GetResolverFee which resolver pays to resolver fee receiver
-func (c FeeCalculator) GetResolverFee(taker common.Address, orderTakingAmount *big.Int) *big.Int {
+func (c FeeCalculator) GetResolverFee(taker common.Address, orderTakingAmount *uint256.Int) *uint256.Int {
 	takingAmount := c.GetTakingAmount(taker, orderTakingAmount)
 	resolverFee, _ := c.getFeesForTaker(taker)
-	return util.MulDiv(takingAmount, new(big.Int).SetInt64(resolverFee), c.getFee(taker), util.Floor)
+	return util.MulDiv(takingAmount, uint256.NewInt(uint64(resolverFee)), c.getFee(taker), util.Floor)
 }
 
 // GetIntegratorFee which integrator gets to integrator wallet
-func (c FeeCalculator) GetIntegratorFee(taker common.Address, orderTakingAmount *big.Int) *big.Int {
+func (c FeeCalculator) GetIntegratorFee(taker common.Address, orderTakingAmount *uint256.Int) *uint256.Int {
 	takingAmount := c.GetTakingAmount(taker, orderTakingAmount)
 	_, integratorFee := c.getFeesForTaker(taker)
-	total := util.MulDiv(takingAmount, new(big.Int).SetInt64(integratorFee), c.getFee(taker), util.Floor)
+	total := util.MulDiv(takingAmount, uint256.NewInt(uint64(integratorFee)), c.getFee(taker), util.Floor)
 	share := bps.ToFraction(int(c.fees.Integrator.Share), constants.FeeBase1e2)
 	return util.MulDiv(total, share, constants.FeeBase1e2, util.Floor)
 }
 
-func (c FeeCalculator) GetProtocolShareOfIntegratorFee(taker common.Address, orderTakingAmount *big.Int) *big.Int {
+func (c FeeCalculator) GetProtocolShareOfIntegratorFee(taker common.Address, orderTakingAmount *uint256.Int) *uint256.Int {
 	takingAmount := c.GetTakingAmount(taker, orderTakingAmount)
 	_, integratorFee := c.getFeesForTaker(taker)
-	total := util.MulDiv(takingAmount, new(big.Int).SetInt64(integratorFee), c.getFee(taker), util.Floor)
-	return total.Sub(total, c.GetIntegratorFee(taker, orderTakingAmount))
+	total := util.MulDiv(takingAmount, uint256.NewInt(uint64(integratorFee)), c.getFee(taker), util.Floor)
+	integratorPart := c.GetIntegratorFee(taker, orderTakingAmount)
+	if integratorPart.Gt(total) { // only a share above 100% does this
+		return total.Clear()
+	}
+	return total.Sub(total, integratorPart)
 }
 
-func (c FeeCalculator) GetProtocolFee(taker common.Address, orderTakingAmount *big.Int) *big.Int {
+func (c FeeCalculator) GetProtocolFee(taker common.Address, orderTakingAmount *uint256.Int) *uint256.Int {
 	resolverFee := c.GetResolverFee(taker, orderTakingAmount)
 	integratorPart := c.GetIntegratorFee(taker, orderTakingAmount)
-	return new(big.Int).Add(resolverFee, integratorPart)
+	return new(uint256.Int).Add(resolverFee, integratorPart)
 }

@@ -3,7 +3,6 @@ package angstrom
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -12,13 +11,10 @@ import (
 	"github.com/holiman/uint256"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 var ErrOutdatedAttestations = errors.New("outdated attestations")
-
-var uOneE6 = uint256.NewInt(1_000_000)
 
 type Hook struct {
 	uniswapv4.Hook
@@ -78,13 +74,13 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	key := keyFromAssetsUnchecked(h.asset0, h.asset1)
 	slot := calculateUnlockedFeeSlot(key, StorageSlotUnlockedFeesVariable)
 
-	var extsloadRes *big.Int
+	var extsloadRes *uint256.Int
 
 	req.AddCall(&ethrpc.Call{
 		ABI:    hookABI,
 		Target: h.hook.Hex(),
 		Method: "extsload",
-		Params: []any{slot.Big()},
+		Params: []any{new(uint256.Int).SetBytes32(slot[:])},
 	}, []any{&extsloadRes})
 
 	if _, err := req.Aggregate(); err != nil {
@@ -126,16 +122,16 @@ func (h *Hook) BeforeSwap(_ *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapR
 func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
 	exactIn := params.CalcOut
 	targetAmount := params.AmountOut
-	protocolFee := u256.FromBig(h.extra.ProtocolUnlockedFee)
+	protocolFee := h.extra.ProtocolUnlockedFee
 
 	var fee uint256.Int
 	if exactIn {
-		fee.Mul(targetAmount, protocolFee).Div(&fee, uOneE6)
+		fee.Mul(targetAmount, protocolFee).Div(&fee, ONE_E6)
 	} else {
 		// floor(t * 1e6 / (1e6 - p)) - t, two sequential floors.
 		var denom uint256.Int
-		denom.Sub(uOneE6, protocolFee)
-		fee.Mul(targetAmount, uOneE6).Div(&fee, &denom).Sub(&fee, targetAmount)
+		denom.Sub(ONE_E6, protocolFee)
+		fee.Mul(targetAmount, ONE_E6).Div(&fee, &denom).Sub(&fee, targetAmount)
 	}
 
 	return &uniswapv4.AfterSwapResult{

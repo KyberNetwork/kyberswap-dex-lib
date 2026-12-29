@@ -45,9 +45,9 @@ func less(amount *big.Int, bps int64) *big.Int { // amount - floor(amount*bps/10
 	return new(big.Int).Sub(amount, tax)
 }
 
-func aeroQuote(t *testing.T, sim *PoolSimulator, tokenIn string, amountIn *big.Int, tokenOut string) *pool.CalcAmountOutResult {
+func aeroQuote(t *testing.T, sim *PoolSimulator, tokenIn string, amountIn *big.Int, tokenOut string) *testutil.CalcAmountOutResult {
 	t.Helper()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn}, TokenOut: tokenOut})
 	require.NoError(t, err)
 	return res
@@ -64,23 +64,23 @@ func TestTaxedAeroPool(t *testing.T) {
 	want := aeroQuote(t, untaxed, aeroDEGEN, less(sellIn, 300), aeroWETH)
 	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 	assert.Equal(t, want.Fee.Amount, got.Fee.Amount, "the pool's fee is on what it is paid")
-	assert.Equal(t, SwapInfo{Fee: want.Fee, EffectiveAmountIn: less(sellIn, 300), GrossAmountOut: want.TokenAmountOut.Amount}, got.SwapInfo)
+	assert.Equal(t, SwapInfo{Fee: *uint256.MustFromBig(want.Fee.Amount), EffectiveAmountIn: uint256.MustFromBig(less(sellIn, 300)), GrossAmountOut: uint256.MustFromBig(want.TokenAmountOut.Amount)}, got.SwapInfo)
 
 	buyIn := big.NewInt(1e16)
 	got = aeroQuote(t, taxed, aeroWETH, buyIn, aeroDEGEN)
 	wantBuy := aeroQuote(t, untaxed, aeroWETH, buyIn, aeroDEGEN)
 	gross := wantBuy.TokenAmountOut.Amount
 	assert.Equal(t, less(gross, 100), got.TokenAmountOut.Amount)
-	assert.Equal(t, SwapInfo{Fee: wantBuy.Fee, EffectiveAmountIn: buyIn, GrossAmountOut: gross}, got.SwapInfo)
+	assert.Equal(t, SwapInfo{Fee: *uint256.MustFromBig(wantBuy.Fee.Amount), EffectiveAmountIn: uint256.MustFromBig(buyIn), GrossAmountOut: uint256.MustFromBig(gross)}, got.SwapInfo)
 
 	plain := aeroQuote(t, untaxed, aeroDEGEN, sellIn, aeroWETH)
-	assert.Equal(t, pool.FeeSwapInfo{Fee: plain.Fee}, plain.SwapInfo, "an untaxed swap carries its fee in SwapInfo")
+	assert.Equal(t, SwapInfo{Fee: *uint256.MustFromBig(plain.Fee.Amount)}, plain.SwapInfo, "an untaxed swap carries its fee in SwapInfo")
 }
 
 // Exact-out inverts exact-in with the tax on either side.
 func TestTaxedAeroPool_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, taxedAeroPool(t, degenTaxed))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: taxedAeroPool(t, degenTaxed)})
 }
 
 // The pool moves by what it was paid and paid out, as an untaxed pool swapping those amounts does.
@@ -95,10 +95,10 @@ func TestTaxedAeroPool_UpdateBalance(t *testing.T) {
 	} {
 		taxed, untaxed := taxedAeroPool(t, degenTaxed), taxedAeroPool(t, "")
 		got := aeroQuote(t, taxed, tc.tokenIn, tc.amountIn, tc.tokenOut)
-		taxed.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: tc.amountIn},
+		taxed.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: tc.amountIn},
 			TokenAmountOut: *got.TokenAmountOut, Fee: *got.Fee, SwapInfo: got.SwapInfo})
 		want := aeroQuote(t, untaxed, tc.tokenIn, tc.credited, tc.tokenOut)
-		untaxed.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: tc.credited},
+		untaxed.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: tc.credited},
 			TokenAmountOut: *want.TokenAmountOut, Fee: *want.Fee, SwapInfo: want.SwapInfo})
 		assert.Equal(t, untaxed.Info.Reserves, taxed.Info.Reserves, tc.tokenIn)
 	}
@@ -135,7 +135,7 @@ func TestTrackTokenTax(t *testing.T) {
 	assert.Equal(t, &due, on.trackTokenTax(t.Context(), p, big.NewInt(9), true, now), "overrides keep it")
 	assert.EqualValues(t, 1, stub.Calls.Load())
 
-	updated, err := on.updatePool(p, ReserveData{Reserve0: big.NewInt(1), Reserve1: big.NewInt(2)}, false, 30, info, 10)
+	updated, err := on.updatePool(p, ReserveData{Reserve0: uint256.NewInt(1), Reserve1: uint256.NewInt(2)}, false, 30, info, 10)
 	require.NoError(t, err)
 	var extra PoolExtra
 	require.NoError(t, json.Unmarshal([]byte(updated.Extra), &extra))
@@ -159,9 +159,9 @@ func TestUpdateBalanceEmptySwapInfo(t *testing.T) {
 	sim := taxedAeroPool(t, "")
 	res := aeroQuote(t, sim, aeroWETH, big.NewInt(1e16), aeroDEGEN)
 	want := sim.CloneState().(*PoolSimulator)
-	want.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: aeroWETH, Amount: big.NewInt(1e16)},
+	want.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: aeroWETH, Amount: big.NewInt(1e16)},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee})
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: aeroWETH, Amount: big.NewInt(1e16)},
+	sim.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: aeroWETH, Amount: big.NewInt(1e16)},
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: SwapInfo{}})
 	assert.Equal(t, want.Info.Reserves, sim.Info.Reserves)
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -55,7 +56,7 @@ var ybV3Cases = []struct{ in, out, amtIn, want string }{
 }
 
 func quoteYB(sim *PoolSimulator, in, out, amt string) (string, error) {
-	res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: bigFrom(amt)}, TokenOut: out,
 	})
 	if err != nil {

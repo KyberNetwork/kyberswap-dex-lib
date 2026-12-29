@@ -2,7 +2,8 @@ package stonkbrokersfunv2
 
 import (
 	"context"
-	"math/big"
+
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -50,7 +51,7 @@ func (p *EventParser) DecodePoolAddressesFromFactoryLog(_ context.Context, log t
 	}
 
 	// All six events index the launch id first.
-	launchID := new(big.Int).SetBytes(log.Topics[1][:])
+	launchID := new(uint256.Int).SetBytes(log.Topics[1][:])
 	if !launchID.IsUint64() {
 		return nil, nil
 	}

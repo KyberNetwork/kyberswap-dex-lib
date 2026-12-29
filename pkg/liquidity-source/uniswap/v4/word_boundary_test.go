@@ -10,6 +10,7 @@ import (
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -61,7 +62,7 @@ func TestDustPoolWordBoundedSteps(t *testing.T) {
 	sim, err := NewPoolSimulator(poolEnt, valueobject.ChainIDAvalancheCChain)
 	require.NoError(t, err)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: avaxBTCb, Amount: bignumber.NewBig10("19")},
 		TokenOut:      avaxWETHe,
 	})
@@ -89,11 +90,11 @@ func TestPolygonEmptyWordGasIsV4AndChainScoped(t *testing.T) {
 	require.NoError(t, err)
 
 	amountIn := pool.TokenAmount{Token: avaxBTCb, Amount: bignumber.NewBig10("19")}
-	polygonOut, err := polygonSim.CalcAmountOut(pool.CalcAmountOutParams{
+	polygonOut, err := polygonSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: amountIn, TokenOut: avaxWETHe,
 	})
 	require.NoError(t, err)
-	avaxOut, err := avaxSim.CalcAmountOut(pool.CalcAmountOutParams{
+	avaxOut, err := avaxSim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: amountIn, TokenOut: avaxWETHe,
 	})
 	require.NoError(t, err)
@@ -103,11 +104,11 @@ func TestPolygonEmptyWordGasIsV4AndChainScoped(t *testing.T) {
 
 	// Exact-out quotes use the same chain-specific scan cost and retain it across cloning.
 	polygonClone := polygonSim.CloneState().(*PoolSimulator)
-	polygonIn, err := polygonClone.CalcAmountIn(pool.CalcAmountInParams{
+	polygonIn, err := polygonClone.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: *polygonOut.TokenAmountOut, TokenIn: avaxBTCb,
 	})
 	require.NoError(t, err)
-	avaxIn, err := avaxSim.CalcAmountIn(pool.CalcAmountInParams{
+	avaxIn, err := avaxSim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: *avaxOut.TokenAmountOut, TokenIn: avaxBTCb,
 	})
 	require.NoError(t, err)
@@ -156,7 +157,7 @@ func TestDustPoolOutputIsBoundedByWordCost(t *testing.T) {
 			sim, err := NewPoolSimulator(poolEnt, valueobject.ChainIDAvalancheCChain)
 			require.NoError(t, err)
 
-			res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: avaxBTCb, Amount: bignumber.NewBig10(tc.amountIn)},
 				TokenOut:      avaxWETHe,
 			})

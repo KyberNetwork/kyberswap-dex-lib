@@ -2,19 +2,18 @@ package clipper
 
 import (
 	"math"
-	"math/big"
 	"strings"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra Extra
 
 	addressToToken map[string]PoolAsset
@@ -29,17 +28,23 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	reserves := make([]uint256.Int, len(entityPool.Reserves))
+	for i, reserve := range entityPool.Reserves {
+		if err := reserves[i].SetFromDecimal(reserve); err != nil {
+			return nil, err
+		}
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  strings.ToLower(entityPool.Address),
 			Exchange: entityPool.Exchange,
 			Type:     entityPool.Type,
 			Tokens: lo.Map(entityPool.Tokens,
 				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
+			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		extra: extra,
 		addressToToken: lo.SliceToMap(extra.Assets,
 			func(item PoolAsset) (string, PoolAsset) { return item.Address, item }),
@@ -86,7 +91,7 @@ func (p *PoolSimulator) CanSwapTo(address string) []string {
 	return swapToTokens
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	// Find the pair that has the same token as the input & output token
 	assetIn, ok := p.addressToToken[params.TokenAmountIn.Token]
 	if !ok {
@@ -115,7 +120,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	// However, it's not accurate, leading Build route often fails.
 	// So we switch to the Accurate Calculation.
 
-	inX, _ := params.TokenAmountIn.Amount.Float64()
+	inX := u256ToFloat(&params.TokenAmountIn.Amount)
 	inX /= math.Pow10(int(assetIn.Decimals))
 
 	pX := assetIn.PriceInUSD
@@ -124,12 +129,12 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrMinAmountInNotEnough
 	}
 
-	qX, _ := assetIn.Quantity.Float64()
+	qX := u256ToFloat(assetIn.Quantity)
 	qX /= math.Pow10(int(assetIn.Decimals))
 	wX := float64(assetIn.ListingWeight)
 
 	pY := assetOut.PriceInUSD
-	qY, _ := assetOut.Quantity.Float64()
+	qY := u256ToFloat(assetOut.Quantity)
 	qY /= math.Pow10(int(assetOut.Decimals))
 	wY := float64(assetOut.ListingWeight)
 
@@ -150,31 +155,64 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrAmountOutNaN
 	}
 
-	amountOut, _ := big.NewFloat(outY).Int(nil)
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  assetOut.Address,
-			Amount: amountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  assetOut.Address,
-			Amount: bignumber.ZeroBI,
-		},
+	res := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: assetOut.Address},
 
 		Gas: defaultGas,
 
 		SwapInfo: SwapInfo{
 			ChainID:           p.extra.ChainID,
 			TimeInSeconds:     p.extra.TimeInSeconds,
-			InputAmount:       params.TokenAmountIn.Amount.String(),
+			InputAmount:       params.TokenAmountIn.Amount.Dec(),
 			InputAssetSymbol:  assetIn.Symbol,
 			OutputAssetSymbol: assetOut.Symbol,
 		},
-	}, nil
+	}
+	if !setFromFloat(&res.TokenAmountOut.Amount, outY) {
+		return nil, ErrInvalidAmountOut
+	}
+	return res, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {}
+// u256ToFloat rounds to the nearest float64; uint256.Float64 truncates above 2^64.
+func u256ToFloat(x *uint256.Int) float64 {
+	bitLen := x.BitLen()
+	if bitLen <= 64 {
+		return float64(x.Uint64())
+	}
+	shift := uint(bitLen - 64)
+	var top, back uint256.Int
+	top.Rsh(x, shift)
+	hi := top.Uint64()
+	// A set sticky bit keeps the dropped low bits from turning a non-tie into a tie.
+	if back.Lsh(&top, shift); !back.Eq(x) {
+		hi |= 1
+	}
+	return math.Ldexp(float64(hi), int(shift))
+}
+
+// setFromFloat sets z to f truncated toward zero; it reports false if that is negative or above 256 bits.
+func setFromFloat(z *uint256.Int, f float64) bool {
+	f = math.Trunc(f)
+	if f < 0 || math.IsInf(f, 0) {
+		return false
+	}
+	if f < 1<<64 {
+		z.SetUint64(uint64(f))
+		return true
+	}
+	// f = frac * 2^exp with a 53-bit mantissa, so the shift is exact.
+	frac, exp := math.Frexp(f)
+	if exp > 256 {
+		return false
+	}
+	z.Lsh(z.SetUint64(uint64(math.Ldexp(frac, 53))), uint(exp-53))
+	return true
+}
+
+func (p *PoolSimulator) UpdateState(_ pool.UpdateStateParams) {}
+
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (p *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return pool.MetaInfo{BlockNumber: p.Info.BlockNumber}

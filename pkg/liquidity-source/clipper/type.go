@@ -1,6 +1,6 @@
 package clipper
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type Extra struct {
 	ChainID       uint
@@ -16,7 +16,7 @@ type PoolAsset struct {
 	Symbol        string
 	Decimals      uint8
 	PriceInUSD    float64
-	Quantity      *big.Int
+	Quantity      *uint256.Int
 	ListingWeight int
 }
 

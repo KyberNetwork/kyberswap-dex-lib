@@ -2,7 +2,6 @@ package upshiftvaultv2
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -11,11 +10,11 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -86,7 +85,7 @@ func (t *PoolTracker) fetchExtra(
 	var (
 		paused                                                   bool
 		sendersWL, assetsWL                                      common.Address
-		externalAssets, maxDeposit, depositCap, sup, totalAssets *big.Int
+		externalAssets, maxDeposit, depositCap, sup, totalAssets *uint256.Int
 	)
 	vaultCall := func(method string) *ethrpc.Call {
 		return &ethrpc.Call{ABI: vaultABI, Target: p.Address, Method: method}
@@ -108,7 +107,7 @@ func (t *PoolTracker) fetchExtra(
 		return Extra{}, 0, ErrInvalidExtra
 	}
 
-	var valuation *big.Int
+	var valuation *uint256.Int
 	if _, err = t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
 		SetBlockNumber(resp.BlockNumber).SetFrom(common.HexToAddress(p.Address)).
 		AddCall(&ethrpc.Call{
@@ -121,10 +120,10 @@ func (t *PoolTracker) fetchExtra(
 	return Extra{
 		DepositsPaused: paused,
 		SenderGated:    sendersWL != (common.Address{}),
-		Supply:         big256.FromBig(sup),
-		Valuation:      big256.FromBig(valuation),
-		TotalAssets:    big256.FromBig(totalAssets),
-		MaxDeposit:     big256.FromBig(maxDeposit),
-		DepositCap:     big256.FromBig(depositCap),
+		Supply:         sup,
+		Valuation:      valuation,
+		TotalAssets:    totalAssets,
+		MaxDeposit:     maxDeposit,
+		DepositCap:     depositCap,
 	}, resp.BlockNumber.Uint64(), nil
 }

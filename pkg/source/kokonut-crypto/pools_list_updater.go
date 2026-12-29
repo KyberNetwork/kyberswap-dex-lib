@@ -2,7 +2,6 @@ package kokonutcrypto
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,9 +9,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolsListUpdater struct {
@@ -44,7 +45,7 @@ func (d *PoolsListUpdater) GetNewPools(
 		}
 	}
 
-	var lengthBI *big.Int
+	var lengthBI *uint256.Int
 
 	getNumPoolsRequest := d.ethrpcClient.NewRequest()
 	getNumPoolsRequest.AddCall(&ethrpc.Call{
@@ -59,7 +60,7 @@ func (d *PoolsListUpdater) GetNewPools(
 		return nil, metadataBytes, err
 	}
 
-	totalNumberOfPools := int(lengthBI.Int64())
+	totalNumberOfPools := int(lengthBI.Uint64())
 
 	currentOffset := metadata.Offset
 	batchSize := d.config.NewPoolLimit
@@ -78,7 +79,7 @@ func (d *PoolsListUpdater) GetNewPools(
 			ABI:    poolRegistryABI,
 			Target: d.config.RegistryAddress,
 			Method: registryMethodPoolList,
-			Params: []any{big.NewInt(int64(currentOffset + j))},
+			Params: []any{uint256.NewInt(uint64(currentOffset + j))},
 		}, []any{&pairAddresses[j]})
 	}
 	if _, err := getPairAddressRequest.Aggregate(); err != nil {
@@ -127,7 +128,7 @@ func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []com
 				ABI:    cryptoSwap2PoolABI,
 				Target: poolAddress.Hex(),
 				Method: poolMethodCoins,
-				Params: []any{big.NewInt(int64(j))},
+				Params: []any{uint256.NewInt(uint64(j))},
 			}, []any{&coins[i][j]})
 		}
 	}
@@ -166,8 +167,11 @@ func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []com
 			LpToken: hexutil.Encode(lpTokens[i][:]),
 		}
 		for j := range coins[i] {
-			precision := new(big.Int).Exp(big.NewInt(10), new(big.Int).Sub(big.NewInt(18), big.NewInt(int64(decimals[i][j]))), nil)
-			staticExtra.PrecisionMultipliers = append(staticExtra.PrecisionMultipliers, precision.String())
+			precision := big256.U1 // 10^0 also for more than 18 decimals
+			if decimals[i][j] < 18 {
+				precision = big256.TenPow(18 - decimals[i][j])
+			}
+			staticExtra.PrecisionMultipliers = append(staticExtra.PrecisionMultipliers, precision.Dec())
 			reserves = append(reserves, zeroString)
 			tokens = append(tokens, &entity.PoolToken{
 				Address:   hexutil.Encode(coins[i][j][:]),

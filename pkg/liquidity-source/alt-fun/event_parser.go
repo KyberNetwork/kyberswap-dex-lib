@@ -2,7 +2,6 @@ package altfun
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
@@ -163,10 +162,10 @@ func (ep *EventParser) fetchPairAddress(ctx context.Context, tokenAddr string) (
 // fetchProtocolParams fetches immutable on-chain constants in one multicall.
 func (ep *EventParser) fetchProtocolParams(ctx context.Context) (*protocolParams, error) {
 	var (
-		buyFee     = new(big.Int)
-		sellFee    = new(big.Int)
+		buyFee     = new(uint256.Int)
+		sellFee    = new(uint256.Int)
 		baseAsset  common.Address
-		gradThresh = new(big.Int)
+		gradThresh = new(uint256.Int)
 	)
 	req := ep.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
@@ -197,6 +196,6 @@ func (ep *EventParser) fetchProtocolParams(ctx context.Context) (*protocolParams
 		usdc:                   hexutil.Encode(baseAsset[:]),
 		buyFeeBps:              buyFee.Uint64(),
 		sellFeeBps:             sellFee.Uint64(),
-		graduationThresholdUsd: uint256.MustFromBig(gradThresh),
+		graduationThresholdUsd: gradThresh,
 	}, nil
 }

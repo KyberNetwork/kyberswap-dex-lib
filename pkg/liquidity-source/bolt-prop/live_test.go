@@ -69,10 +69,10 @@ func TestLiveBoltArbitrum(t *testing.T) {
 						AddCall(&ethrpc.Call{ABI: boltABI, Target: sim.staticExtra.Pools[dir], Method: "simulateSwap",
 							Params: []any{common.HexToAddress(quote), amtIn, anyRecipient}}, []any{&want}).Aggregate()
 					require.NoError(t, err)
-					res, err := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
+					res, err := testutil.QuoteOut(sim, testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: quote, Amount: amtIn}, TokenOut: base})
 					require.NoError(t, err)
-					wantF, _ := want.BaseOut.Float64()
+					wantF := want.BaseOut.Float64()
 					gotF, _ := res.TokenAmountOut.Amount.Float64()
 					rel := gotF/wantF - 1
 					maxRel = math.Max(maxRel, math.Abs(rel))

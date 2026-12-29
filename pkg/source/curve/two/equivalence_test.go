@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // On-chain state of three Ethereum curve-two pools read at block 26188397 (the values the pool tracker stores),
@@ -224,7 +225,7 @@ func pinClock(t testing.TB, now *int64) {
 
 // legacyCalcAmountOut runs the native uint256 CalcAmtOut and returns the legacy big.Int result shape, so the
 // comparisons below can check it against the oracle.
-func legacyCalcAmountOut(p *PoolSimulator, params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func legacyCalcAmountOut(p *PoolSimulator, params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	amt, err := toU256(params.TokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
@@ -234,7 +235,7 @@ func legacyCalcAmountOut(p *PoolSimulator, params pool.CalcAmountOutParams) (*po
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountOutResult{
+	return &testutil.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: res.TokenAmountOut.Token, Amount: res.TokenAmountOut.Amount.ToBig()},
 		Gas:            res.Gas,
 	}, nil
@@ -269,7 +270,7 @@ func requireSameState(t *testing.T, msg string, old *legacyPoolSimulator, nw *Po
 // requireSameQuote checks that both implementations agree on a quote: same amount, fee and gas, or both fail.
 // It returns whether the quote succeeded.
 func requireSameQuote(t *testing.T, msg string, old *legacyPoolSimulator, nw *PoolSimulator,
-	params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, bool) {
+	params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, bool) {
 	t.Helper()
 	oldRes, oldErr := old.CalcAmountOut(params)
 	newRes, newErr := legacyCalcAmountOut(nw, params)
@@ -304,7 +305,7 @@ func TestMatchesOnchainGetDy(t *testing.T) {
 		old, nw := newPair(t, s.entityPool())
 		for _, q := range s.getDy {
 			dx, _ := new(big.Int).SetString(q.dx, 10)
-			res, err := legacyCalcAmountOut(nw, pool.CalcAmountOutParams{
+			res, err := legacyCalcAmountOut(nw, testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: s.coins[q.i], Amount: dx}, TokenOut: s.coins[q.j]})
 			require.NoError(t, err, "%s %d->%d dx=%s", name, q.i, q.j, q.dx)
 			got := res.TokenAmountOut.Amount
@@ -340,7 +341,7 @@ func TestEquivalence_CalcAmountOut(t *testing.T) {
 			}
 			for _, amt := range amounts {
 				msg := fmt.Sprintf("%s %d->%d dx=%s", name, i, j, amt)
-				_, success := requireSameQuote(t, msg, old, nw, pool.CalcAmountOutParams{
+				_, success := requireSameQuote(t, msg, old, nw, testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: s.coins[i], Amount: amt},
 					TokenOut:      s.coins[j],
 				})
@@ -380,14 +381,14 @@ func TestEquivalence_SwapSequences(t *testing.T) {
 				j := 1 - i
 				amt := randomAmount(rng, nw.Info.Reserves[i].ToBig(), 0.3)
 				msg := fmt.Sprintf("%s seed %d step %d %d->%d dx=%s", name, seed, step, i, j, amt)
-				params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.coins[i], Amount: amt},
+				params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.coins[i], Amount: amt},
 					TokenOut: s.coins[j]}
 				res, success := requireSameQuote(t, msg, old, nw, params)
 				if !success {
 					continue
 				}
 				before := nw.PriceScale
-				update := pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut}
+				update := testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut}
 				old.UpdateBalance(update)
 				nw.UpdateBalance(update)
 				requireSameState(t, msg, old, nw)
@@ -439,13 +440,13 @@ func TestEquivalence_AGammaRamp(t *testing.T) {
 			j := 1 - i
 			amt := randomAmount(rng, nw.Info.Reserves[i].ToBig(), 0.1)
 			msg := fmt.Sprintf("ramp seed %d step %d %d->%d dx=%s", seed, step, i, j, amt)
-			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: state.coins[i], Amount: amt},
+			params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: state.coins[i], Amount: amt},
 				TokenOut: state.coins[j]}
 			res, success := requireSameQuote(t, msg, old, nw, params)
 			if !success {
 				continue
 			}
-			update := pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut}
+			update := testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut}
 			old.UpdateBalance(update)
 			nw.UpdateBalance(update)
 			requireSameState(t, msg, old, nw)
@@ -472,7 +473,7 @@ func TestBeforeRampStartFails(t *testing.T) {
 	p, err := NewPoolSimulator(state.entityPool())
 	require.NoError(t, err)
 
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: state.coins[0], Amount: big.NewInt(1e18)}, TokenOut: state.coins[1]}
 	_, err = legacyCalcAmountOut(p, params)
 	require.ErrorIs(t, err, ErrUnderflow)
@@ -503,10 +504,10 @@ func TestRejectsInvalidInput(t *testing.T) {
 
 	p, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
-	_, err = legacyCalcAmountOut(p, pool.CalcAmountOutParams{
+	_, err = legacyCalcAmountOut(p, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: cvxETH.coins[0], Amount: big.NewInt(-1)}, TokenOut: cvxETH.coins[1]})
 	require.ErrorIs(t, err, errNegativeAmount)
-	_, err = legacyCalcAmountOut(p, pool.CalcAmountOutParams{
+	_, err = legacyCalcAmountOut(p, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: cvxETH.coins[0], Amount: new(big.Int).Lsh(big.NewInt(1), 256)},
 		TokenOut:      cvxETH.coins[1]})
 	require.ErrorIs(t, err, ErrOverflow)
@@ -583,7 +584,7 @@ func TestFailedExchangeLeavesPoolUnchanged(t *testing.T) {
 	require.ErrorIs(t, err, errLoss)
 	require.Equal(t, before, p)
 
-	p.UpdateBalance(pool.UpdateBalanceParams{
+	p.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: cvxETH.coins[0], Amount: big.NewInt(1e18)},
 		TokenAmountOut: pool.TokenAmount{Token: cvxETH.coins[1], Amount: big.NewInt(1)},
 	})

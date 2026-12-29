@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -144,15 +145,15 @@ func TestFactory_RegisteredAndPermissions(t *testing.T) {
 }
 
 func TestExtraFromPoolInfo(t *testing.T) {
-	birth, _ := new(big.Int).SetString("1927678248329847372080333878109930", 10) // FABLE/ETH: getSqrtPriceAtTick(202000)
+	birth := uint256.MustFromDecimal("1927678248329847372080333878109930") // FABLE/ETH: getSqrtPriceAtTick(202000)
 	assert.Equal(t, Extra{FeePips: 10_000, LaunchedAt: launchedAt}, extraFromPoolInfo(&poolInfoRaw{
-		FeePips: big.NewInt(10_000), LaunchedAt: big.NewInt(launchedAt), CoinIsCurrency1: true, BirthSqrtPriceX96: birth,
+		FeePips: uint256.NewInt(10_000), LaunchedAt: uint256.NewInt(uint64(launchedAt)), CoinIsCurrency1: true, BirthSqrtPriceX96: birth,
 	}))
 	// a mesh pool keeps the same two values: its kind changes nothing in pricing
 	assert.Equal(t, Extra{FeePips: 40_000, LaunchedAt: launchedAt}, extraFromPoolInfo(&poolInfoRaw{
-		FeePips: big.NewInt(40_000), LaunchedAt: big.NewInt(launchedAt), BirthSqrtPriceX96: big.NewInt(4295128740), Mesh: true,
+		FeePips: uint256.NewInt(40_000), LaunchedAt: uint256.NewInt(uint64(launchedAt)), BirthSqrtPriceX96: uint256.NewInt(4295128740), Mesh: true,
 	}))
 	// never initialised by the hook: all zero, kept unpriceable
-	assert.Equal(t, Extra{}, extraFromPoolInfo(&poolInfoRaw{FeePips: new(big.Int), LaunchedAt: new(big.Int), BirthSqrtPriceX96: new(big.Int)}))
+	assert.Equal(t, Extra{}, extraFromPoolInfo(&poolInfoRaw{FeePips: new(uint256.Int), LaunchedAt: new(uint256.Int), BirthSqrtPriceX96: new(uint256.Int)}))
 	assert.Equal(t, Extra{}, extraFromPoolInfo(&poolInfoRaw{}))
 }

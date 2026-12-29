@@ -2,7 +2,6 @@ package nativeob
 
 import (
 	"context"
-	"math/big"
 	"strconv"
 	"time"
 
@@ -56,7 +55,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, nil
 	}
 
-	configs := make([]*big.Int, n)
+	configs := make([]*uint256.Int, n)
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 	for i := range n {
 		req.AddCall(&ethrpc.Call{ABI: oloABI, Target: u.config.Core, Method: "configOf",
@@ -69,12 +68,12 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	tokens := make([]common.Address, 2*n)
 	req = u.ethrpcClient.NewRequest().SetContext(ctx)
 	for i := range n {
-		c := uint256.MustFromBig(configs[i])
+		c := configs[i]
 		var t uint256.Int
 		for j := range 2 { // base id in bits 0-31, quote id in 32-63
 			id := t.Rsh(c, uint(32*j)).Uint64() & 0xffffffff
 			req.AddCall(&ethrpc.Call{ABI: oloABI, Target: u.config.Core, Method: "tokenAddr",
-				Params: []any{new(big.Int).SetUint64(id)}}, []any{&tokens[2*i+j]})
+				Params: []any{uint256.NewInt(id)}}, []any{&tokens[2*i+j]})
 		}
 	}
 	if _, err := req.Aggregate(); err != nil {
@@ -83,7 +82,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 	pools := make([]entity.Pool, 0, n)
 	for i := range n {
-		if configs[i].Bit(170) != 0 {
+		if new(uint256.Int).Rsh(configs[i], 170).Uint64()&1 != 0 {
 			continue
 		}
 		marketID := metadata.Offset + uint32(i) + 1

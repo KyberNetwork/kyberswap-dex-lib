@@ -22,6 +22,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -442,7 +443,7 @@ func TestSimpleContractCall(t *testing.T) {
 			// Let's also try the high-level CalcAmountOut method
 			logger.Debugf("🔄 Trying high-level CalcAmountOut...")
 
-			result, err2 := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+			result, err2 := testutil.LegacySim{IPoolSim: poolSim}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  usdcAddr.String(),
 					Amount: smallUSdc.ToBig(),

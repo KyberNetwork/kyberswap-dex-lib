@@ -1,8 +1,6 @@
 package integral
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 )
 
@@ -35,16 +33,16 @@ type MetaInfo struct {
 }
 
 type PoolState struct {
-	Price     *big.Int
-	Fee       *big.Int
-	LimitMin0 *big.Int
-	LimitMax0 *big.Int
-	LimitMin1 *big.Int
-	LimitMax1 *big.Int
+	Price     *uint256.Int
+	Fee       *uint256.Int
+	LimitMin0 *uint256.Int
+	LimitMax0 *uint256.Int
+	LimitMin1 *uint256.Int
+	LimitMax1 *uint256.Int
 }
 
 type PriceByPair struct {
 	XDecimals uint8
 	YDecimals uint8
-	Price     *big.Int
+	Price     *uint256.Int
 }

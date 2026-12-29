@@ -2,10 +2,10 @@ package arcade
 
 import (
 	"bytes"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 // arcadeHookABIJson covers the public getters ArcadeHook.sol exposes that decide the
@@ -61,9 +61,9 @@ func init() {
 // Decode targets, field order matching the ABI outputs (go-ethereum fills
 // positionally, so every output is kept even when unused).
 type curveStateRaw struct {
-	VirtualUsdcReserve *big.Int
-	RealUsdcReserve    *big.Int
-	TokensSold         *big.Int
+	VirtualUsdcReserve *uint256.Int
+	RealUsdcReserve    *uint256.Int
+	TokensSold         *uint256.Int
 	Mode               uint8
 	Status             uint8
 	Creator            common.Address
@@ -73,14 +73,14 @@ type curveStateRaw struct {
 
 type feeObsRaw struct {
 	EmaTickE3    int64
-	GradMcapTick *big.Int
+	GradMcapTick *int32
 	LastTs       uint32
 	Init         bool
 }
 
 type clankerPosRaw struct {
-	TickLower  *big.Int
-	TickUpper  *big.Int
+	TickLower  int32
+	TickUpper  int32
 	Seeded     bool
 	LaunchedAt uint64
 }

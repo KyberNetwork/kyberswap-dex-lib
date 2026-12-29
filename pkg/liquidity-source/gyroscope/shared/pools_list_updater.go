@@ -2,7 +2,6 @@ package shared
 
 import (
 	"context"
-	"math/big"
 	"net/http"
 
 	"github.com/goccy/go-json"
@@ -25,7 +24,7 @@ type (
 	}
 
 	Metadata struct {
-		LastCreateTime *big.Int `json:"lastCreateTime"`
+		LastCreateTime int64 `json:"lastCreateTime"`
 	}
 )
 
@@ -46,10 +45,6 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			return nil, nil, err
 		}
 	}
-	if metadata.LastCreateTime == nil {
-		metadata.LastCreateTime = big.NewInt(0)
-	}
-
 	pools, lastCreateTime, err := u.querySubgraph(ctx, metadata.LastCreateTime)
 	if err != nil {
 		return nil, nil, err
@@ -69,7 +64,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	return pools, newMetadataBytes, nil
 }
 
-func (u *PoolsListUpdater) querySubgraph(ctx context.Context, lastCreateTime *big.Int) ([]*SubgraphPool, *big.Int, error) {
+func (u *PoolsListUpdater) querySubgraph(ctx context.Context, lastCreateTime int64) ([]*SubgraphPool, int64, error) {
 	var response struct {
 		Pools []*SubgraphPool `json:"pools"`
 	}
@@ -83,7 +78,7 @@ func (u *PoolsListUpdater) querySubgraph(ctx context.Context, lastCreateTime *bi
 	req := graphqlpkg.NewRequest(query)
 
 	if err := u.graphqlClient.Run(ctx, req, &response); err != nil {
-		return nil, nil, err
+		return nil, 0, err
 	}
 
 	if len(response.Pools) != 0 {

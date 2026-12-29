@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -50,34 +51,34 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
 	t.Run("it should return correct amount out", func(t *testing.T) {
 		poolSimulator := PoolSimulator{
-			a:      bignumber.NewBig("1000000000000000"),
-			lpFee:  bignumber.NewBig("100000000000000"),
+			a:      big256.New("1000000000000000"),
+			lpFee:  big256.New("100000000000000"),
 			paused: false,
 
 			assetByToken: map[string]Asset{
 				"0x176211869ca2b568f2a7d4ee941e073a821ee1ff": {
-					Cash:        bignumber.NewBig("109755508503386757517651"),
-					Liability:   bignumber.NewBig("111705981295320099096585"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("111566749817365287931821"),
+					Cash:        big256.New("109755508503386757517651"),
+					Liability:   big256.New("111705981295320099096585"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("111566749817365287931821"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0x176211869ca2b568f2a7d4ee941e073a821ee1ff"),
 					Active:      true,
 				},
 				"0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5": {
-					Cash:        bignumber.NewBig("31982154523056912809541"),
-					Liability:   bignumber.NewBig("32315214600033595639643"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("32294182514254242328808"),
+					Cash:        big256.New("31982154523056912809541"),
+					Liability:   big256.New("32315214600033595639643"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("32294182514254242328808"),
 					Decimals:    18,
 					Token:       common.HexToAddress("0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5"),
 					Active:      true,
 				},
 				"0xa219439258ca9da29e9cc4ce5596924745e12b93": {
-					Cash:        bignumber.NewBig("108295197536453495651912"),
-					Liability:   bignumber.NewBig("106011578468650285163146"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("105904081724488185350374"),
+					Cash:        big256.New("108295197536453495651912"),
+					Liability:   big256.New("106011578468650285163146"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("105904081724488185350374"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0xa219439258ca9da29e9cc4ce5596924745e12b93"),
 					Active:      true,
@@ -92,8 +93,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			gas: defaultGas,
 		}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return poolSimulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x176211869ca2b568f2a7d4ee941e073a821ee1ff",
 					Amount: bignumber.NewBig("1000000"),
@@ -112,8 +113,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			paused: true,
 		}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return poolSimulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x176211869ca2b568f2a7d4ee941e073a821ee1ff",
 					Amount: bignumber.NewBig("1000000"),
@@ -132,8 +133,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			paused: false,
 		}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return poolSimulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x176211869ca2b568f2a7d4ee941e073a821ee1ff",
 					Amount: bignumber.NewBig("1000000"),
@@ -152,11 +153,11 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			paused: false,
 		}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return poolSimulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x176211869ca2b568f2a7d4ee941e073a821ee1ff",
-					Amount: bignumber.NewBig("-1"),
+					Amount: bignumber.NewBig("0"),
 				},
 				TokenOut: "0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5",
 				Limit:    nil,
@@ -169,34 +170,34 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	t.Run("it returns correct errors when tokenIn is inactive", func(t *testing.T) {
 		poolSimulator := PoolSimulator{
-			a:      bignumber.NewBig("1000000000000000"),
-			lpFee:  bignumber.NewBig("100000000000000"),
+			a:      big256.New("1000000000000000"),
+			lpFee:  big256.New("100000000000000"),
 			paused: false,
 
 			assetByToken: map[string]Asset{
 				"0x176211869ca2b568f2a7d4ee941e073a821ee1ff": {
-					Cash:        bignumber.NewBig("109755508503386757517651"),
-					Liability:   bignumber.NewBig("111705981295320099096585"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("111566749817365287931821"),
+					Cash:        big256.New("109755508503386757517651"),
+					Liability:   big256.New("111705981295320099096585"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("111566749817365287931821"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0x176211869ca2b568f2a7d4ee941e073a821ee1ff"),
 					Active:      false,
 				},
 				"0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5": {
-					Cash:        bignumber.NewBig("31982154523056912809541"),
-					Liability:   bignumber.NewBig("32315214600033595639643"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("32294182514254242328808"),
+					Cash:        big256.New("31982154523056912809541"),
+					Liability:   big256.New("32315214600033595639643"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("32294182514254242328808"),
 					Decimals:    18,
 					Token:       common.HexToAddress("0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5"),
 					Active:      true,
 				},
 				"0xa219439258ca9da29e9cc4ce5596924745e12b93": {
-					Cash:        bignumber.NewBig("108295197536453495651912"),
-					Liability:   bignumber.NewBig("106011578468650285163146"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("105904081724488185350374"),
+					Cash:        big256.New("108295197536453495651912"),
+					Liability:   big256.New("106011578468650285163146"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("105904081724488185350374"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0xa219439258ca9da29e9cc4ce5596924745e12b93"),
 					Active:      true,
@@ -211,8 +212,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			gas: defaultGas,
 		}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return poolSimulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x176211869ca2b568f2a7d4ee941e073a821ee1ff",
 					Amount: bignumber.NewBig("1000000"),
@@ -228,34 +229,34 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	t.Run("it returns correct errors when tokenOut is inactive", func(t *testing.T) {
 		poolSimulator := PoolSimulator{
-			a:      bignumber.NewBig("1000000000000000"),
-			lpFee:  bignumber.NewBig("100000000000000"),
+			a:      big256.New("1000000000000000"),
+			lpFee:  big256.New("100000000000000"),
 			paused: false,
 
 			assetByToken: map[string]Asset{
 				"0x176211869ca2b568f2a7d4ee941e073a821ee1ff": {
-					Cash:        bignumber.NewBig("109755508503386757517651"),
-					Liability:   bignumber.NewBig("111705981295320099096585"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("111566749817365287931821"),
+					Cash:        big256.New("109755508503386757517651"),
+					Liability:   big256.New("111705981295320099096585"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("111566749817365287931821"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0x176211869ca2b568f2a7d4ee941e073a821ee1ff"),
 					Active:      true,
 				},
 				"0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5": {
-					Cash:        bignumber.NewBig("31982154523056912809541"),
-					Liability:   bignumber.NewBig("32315214600033595639643"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("32294182514254242328808"),
+					Cash:        big256.New("31982154523056912809541"),
+					Liability:   big256.New("32315214600033595639643"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("32294182514254242328808"),
 					Decimals:    18,
 					Token:       common.HexToAddress("0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5"),
 					Active:      false,
 				},
 				"0xa219439258ca9da29e9cc4ce5596924745e12b93": {
-					Cash:        bignumber.NewBig("108295197536453495651912"),
-					Liability:   bignumber.NewBig("106011578468650285163146"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("105904081724488185350374"),
+					Cash:        big256.New("108295197536453495651912"),
+					Liability:   big256.New("106011578468650285163146"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("105904081724488185350374"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0xa219439258ca9da29e9cc4ce5596924745e12b93"),
 					Active:      true,
@@ -270,8 +271,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			gas: defaultGas,
 		}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return poolSimulator.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "0x176211869ca2b568f2a7d4ee941e073a821ee1ff",
 					Amount: bignumber.NewBig("1000000"),
@@ -290,34 +291,34 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	t.Run("it should update pool state correctly", func(t *testing.T) {
 		poolSimulator := PoolSimulator{
-			a:      bignumber.NewBig("1000000000000000"),
-			lpFee:  bignumber.NewBig("100000000000000"),
+			a:      big256.New("1000000000000000"),
+			lpFee:  big256.New("100000000000000"),
 			paused: false,
 
 			assetByToken: map[string]Asset{
 				"0x176211869ca2b568f2a7d4ee941e073a821ee1ff": {
-					Cash:        bignumber.NewBig("109755508503386757517651"),
-					Liability:   bignumber.NewBig("111705981295320099096585"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("111566749817365287931821"),
+					Cash:        big256.New("109755508503386757517651"),
+					Liability:   big256.New("111705981295320099096585"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("111566749817365287931821"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0x176211869ca2b568f2a7d4ee941e073a821ee1ff"),
 					Active:      true,
 				},
 				"0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5": {
-					Cash:        bignumber.NewBig("31982154523056912809541"),
-					Liability:   bignumber.NewBig("32315214600033595639643"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("32294182514254242328808"),
+					Cash:        big256.New("31982154523056912809541"),
+					Liability:   big256.New("32315214600033595639643"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("32294182514254242328808"),
 					Decimals:    18,
 					Token:       common.HexToAddress("0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5"),
 					Active:      true,
 				},
 				"0xa219439258ca9da29e9cc4ce5596924745e12b93": {
-					Cash:        bignumber.NewBig("108295197536453495651912"),
-					Liability:   bignumber.NewBig("106011578468650285163146"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("105904081724488185350374"),
+					Cash:        big256.New("108295197536453495651912"),
+					Liability:   big256.New("106011578468650285163146"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("105904081724488185350374"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0xa219439258ca9da29e9cc4ce5596924745e12b93"),
 					Active:      true,
@@ -332,18 +333,18 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			gas: defaultGas,
 		}
 
-		poolSimulator.UpdateBalance(poolpkg.UpdateBalanceParams{
+		poolSimulator.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  poolpkg.TokenAmount{Token: "0x176211869ca2b568f2a7d4ee941e073a821ee1ff", Amount: big.NewInt(1000000)},
 			TokenAmountOut: poolpkg.TokenAmount{Token: "0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5", Amount: big.NewInt(937047)},
 			Fee:            poolpkg.TokenAmount{Token: "0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5", Amount: big.NewInt(12)},
 			SwapInfo: vooiSwapInfo{
-				newFromAssetCash: bignumber.NewBig10("109756508503386757517651"),
-				newToAssetCash:   bignumber.NewBig10("31981154708194793575825"),
+				newFromAssetCash: *big256.New("109756508503386757517651"),
+				newToAssetCash:   *big256.New("31981154708194793575825"),
 			},
 		})
 
-		assert.Equal(t, poolSimulator.assetByToken["0x176211869ca2b568f2a7d4ee941e073a821ee1ff"].Cash.Cmp(bignumber.NewBig("109756508503386757517651")), 0)
-		assert.Equal(t, poolSimulator.assetByToken["0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5"].Cash.Cmp(bignumber.NewBig("31981154708194793575825")), 0)
+		assert.Equal(t, poolSimulator.assetByToken["0x176211869ca2b568f2a7d4ee941e073a821ee1ff"].Cash.Cmp(big256.New("109756508503386757517651")), 0)
+		assert.Equal(t, poolSimulator.assetByToken["0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5"].Cash.Cmp(big256.New("31981154708194793575825")), 0)
 	})
 }
 
@@ -351,34 +352,34 @@ func TestPoolSimulator_GetMetaInfo(t *testing.T) {
 	t.Parallel()
 	t.Run("it should return correct meta", func(t *testing.T) {
 		poolSimulator := PoolSimulator{
-			a:      bignumber.NewBig("1000000000000000"),
-			lpFee:  bignumber.NewBig("100000000000000"),
+			a:      big256.New("1000000000000000"),
+			lpFee:  big256.New("100000000000000"),
 			paused: false,
 
 			assetByToken: map[string]Asset{
 				"0x176211869ca2b568f2a7d4ee941e073a821ee1ff": {
-					Cash:        bignumber.NewBig("109755508503386757517651"),
-					Liability:   bignumber.NewBig("111705981295320099096585"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("111566749817365287931821"),
+					Cash:        big256.New("109755508503386757517651"),
+					Liability:   big256.New("111705981295320099096585"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("111566749817365287931821"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0x176211869ca2b568f2a7d4ee941e073a821ee1ff"),
 					Active:      true,
 				},
 				"0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5": {
-					Cash:        bignumber.NewBig("31982154523056912809541"),
-					Liability:   bignumber.NewBig("32315214600033595639643"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("32294182514254242328808"),
+					Cash:        big256.New("31982154523056912809541"),
+					Liability:   big256.New("32315214600033595639643"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("32294182514254242328808"),
 					Decimals:    18,
 					Token:       common.HexToAddress("0x4af15ec2a0bd43db75dd04e62faa3b8ef36b00d5"),
 					Active:      true,
 				},
 				"0xa219439258ca9da29e9cc4ce5596924745e12b93": {
-					Cash:        bignumber.NewBig("108295197536453495651912"),
-					Liability:   bignumber.NewBig("106011578468650285163146"),
-					MaxSupply:   bignumber.NewBig("1000000000000000000000000000"),
-					TotalSupply: bignumber.NewBig("105904081724488185350374"),
+					Cash:        big256.New("108295197536453495651912"),
+					Liability:   big256.New("106011578468650285163146"),
+					MaxSupply:   big256.New("1000000000000000000000000000"),
+					TotalSupply: big256.New("105904081724488185350374"),
 					Decimals:    6,
 					Token:       common.HexToAddress("0xa219439258ca9da29e9cc4ce5596924745e12b93"),
 					Active:      true,

@@ -3,7 +3,6 @@ package premium
 import (
 	"context"
 	"errors"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -130,11 +129,9 @@ func deskFee(amount *uint256.Int) *uint256.Int {
 }
 
 // deskGrossUp returns the fee to add to net so that deducting deskFee from the sum leaves net.
-// GrossBeforeFee is the shared big.Int math, so this converts at the boundary.
 func deskGrossUp(net *uint256.Int) *uint256.Int {
-	netBig := big256.ToBig(net)
-	gross := uniswapv4.GrossBeforeFee(netBig, big.NewInt(feeBps), big.NewInt(bps))
-	return big256.FromBig(gross.Sub(gross, netBig))
+	gross := uniswapv4.GrossBeforeFee(net, uint256.NewInt(feeBps), uint256.NewInt(bps))
+	return gross.Sub(gross, net)
 }
 
 // deskIsInput mirrors PremiumLaunchHook._deskCurrencyAndSpecified for exact-in: currency0 is the

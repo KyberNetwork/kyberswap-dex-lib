@@ -2,7 +2,6 @@ package uniswapv3
 
 import (
 	"bytes"
-	"math/big"
 	"text/template"
 )
 
@@ -10,7 +9,7 @@ type PoolsListQueryParams struct {
 	SubgraphPoolField      string
 	IncludeFeeTier         bool
 	AllowSubgraphError     bool
-	LastCreatedAtTimestamp *big.Int
+	LastCreatedAtTimestamp uint64
 	First                  int
 	Skip                   int
 }
@@ -22,7 +21,7 @@ type PoolTicksQueryParams struct {
 }
 
 func getPoolsListQuery(subgraphPoolField string, includeFeeTier, allowSubgraphError bool,
-	lastCreatedAtTimestamp *big.Int, first, skip int) string {
+	lastCreatedAtTimestamp uint64, first, skip int) string {
 	var tpl bytes.Buffer
 	if subgraphPoolField == "" {
 		subgraphPoolField = "pools"

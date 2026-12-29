@@ -128,7 +128,7 @@ func TestHighHalfMatchesTheContractsVectors(t *testing.T) {
 		left := highLeft(h, r.Bid, r.Filled)
 		assert.Equal(t, r.Left, left, r.Name)
 		board := qhBoardWord(r.Tag, r.Filled, r.PayerExp)
-		gotHeld := highCut(h, r.Bid, board, r.MakerTs, r.LeadMs+r.AgeSlackMs+sightSlackMs)
+		gotHeld := highCut(h, r.Bid, u256(board), r.MakerTs, r.LeadMs+r.AgeSlackMs+sightSlackMs)
 		assert.Equal(t, r.Held, gotHeld, r.Name)
 		gotOffer := left
 		if gotHeld {
@@ -139,13 +139,13 @@ func TestHighHalfMatchesTheContractsVectors(t *testing.T) {
 	}
 	assert.Equal(t, 8, held, "the rows the cut holds")
 	for _, r := range v.Units {
-		exp, ok := boardExp(word(r.PairWord), !r.Bid)
+		exp, ok := boardExp(u256(word(r.PairWord)), !r.Bid)
 		require.True(t, ok, r.Name)
 		assert.Equal(t, r.Exp, exp, r.Name)
 	}
 	for _, r := range v.Controls {
 		w := word(r.Word)
-		assert.Equal(t, [3]uint64{r.Version, r.Nonce, r.KeyEpoch}, [3]uint64{bits(w, 0, 8), bits(w, 16, 48),
-			bits(w, 136, 32)}, r.Name)
+		assert.Equal(t, [3]uint64{r.Version, r.Nonce, r.KeyEpoch}, [3]uint64{bits(u256(w), 0, 8), bits(u256(w), 16, 48),
+			bits(u256(w), 136, 32)}, r.Name)
 	}
 }

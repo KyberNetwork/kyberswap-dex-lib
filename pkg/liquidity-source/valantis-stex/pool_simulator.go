@@ -1,8 +1,6 @@
 package valantisstex
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -11,12 +9,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	StaticExtra
 	reserve0, reserve1 *uint256.Int
@@ -38,16 +35,13 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(ep.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(item string, _ int) *big.Int { return bignum.NewBig(item) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:         sim,
 		Extra:       extra,
 		StaticExtra: staticExtra,
 		reserve0:    uint256.MustFromDecimal(ep.Reserves[0]),
@@ -55,7 +49,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 {
@@ -72,7 +66,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		}
 	}
 
-	amountIn := uint256.MustFromBig(tokenAmountIn.Amount)
+	amountIn := &tokenAmountIn.Amount
 	if amountIn.IsZero() {
 		return nil, ErrZeroSwap
 	}
@@ -103,16 +97,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidGasConfig
 	}
 
-	fee := new(uint256.Int).Sub(amountIn, amountInWithoutFee)
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: fee.ToBig(),
+			Amount: *amountOut,
 		},
 		Gas: int64(lo.Ternary(isZeroToOne, s.Gas[0], s.Gas[1])),
 	}, nil
@@ -143,7 +131,7 @@ func (s *PoolSimulator) GetMetaInfo(tokenIn, _ string) any {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.reserve0 = new(uint256.Int).Set(s.reserve0)
 	cloned.reserve1 = new(uint256.Int).Set(s.reserve1)
@@ -151,15 +139,15 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
 	isZeroToOne := indexIn == 0
 
 	if isZeroToOne {
-		s.reserve0.Add(s.reserve0, uint256.MustFromBig(params.TokenAmountIn.Amount))
-		s.reserve1.Sub(s.reserve1, uint256.MustFromBig(params.TokenAmountOut.Amount))
+		s.reserve0.Add(s.reserve0, &params.TokenAmountIn.Amount)
+		s.reserve1.Sub(s.reserve1, &params.TokenAmountOut.Amount)
 	} else {
-		s.reserve0.Sub(s.reserve0, uint256.MustFromBig(params.TokenAmountOut.Amount))
-		s.reserve1.Add(s.reserve1, uint256.MustFromBig(params.TokenAmountIn.Amount))
+		s.reserve0.Sub(s.reserve0, &params.TokenAmountOut.Amount)
+		s.reserve1.Add(s.reserve1, &params.TokenAmountIn.Amount)
 	}
 }

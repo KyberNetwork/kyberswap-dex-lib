@@ -15,7 +15,9 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // signedOrdersSigServer answers /orders/operator-signature with a signature for every
@@ -282,10 +284,10 @@ func TestRFQ_RefillMatchesSimulatorWithoutDroppedOrder(t *testing.T) {
 		return &order{
 			ID:                    id,
 			Maker:                 maker,
-			MakingAmount:          bignumber.NewBig10(making),
-			TakingAmount:          bignumber.NewBig10(taking),
-			AvailableMakingAmount: bignumber.NewBig10(making),
-			MakerBalanceAllowance: bignumber.NewBig10("1000000000000"),
+			MakingAmount:          big256.New(making),
+			TakingAmount:          big256.New(taking),
+			AvailableMakingAmount: big256.New(making),
+			MakerBalanceAllowance: big256.New("1000000000000"),
 			MakerTokenFeePercent:  feePct,
 			IsTakerAssetFee:       takerAssetFee,
 		}
@@ -298,7 +300,7 @@ func TestRFQ_RefillMatchesSimulatorWithoutDroppedOrder(t *testing.T) {
 		newOrder(104, "0xb04", "700", "1000", 0, false),
 		newOrder(105, "0xb05", "400", "800", 0, false),
 	}
-	quote := func(t *testing.T, skip int64, amountIn string) (*pool.CalcAmountOutResult, error) {
+	quote := func(t *testing.T, skip int64, amountIn string) (*testutil.CalcAmountOutResult, error) {
 		kept := slices.DeleteFunc(slices.Clone(orders), func(o *order) bool { return o.ID == skip })
 		extra, err := json.Marshal(Extra{BuyOrders: kept})
 		require.NoError(t, err)
@@ -310,10 +312,10 @@ func TestRFQ_RefillMatchesSimulatorWithoutDroppedOrder(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		return sim.CalcAmountOut(pool.CalcAmountOutParams{
+		return sim.CalcAmountOut(amountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: "a", Amount: bignumber.NewBig10(amountIn)},
 			TokenOut:      "b",
-			Limit:         pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sim.CalculateLimit()))),
+			Limit:         swaplimit.NewInventory("", swaplimit.ToU256Balances(sim.CalculateLimit())),
 		})
 	}
 

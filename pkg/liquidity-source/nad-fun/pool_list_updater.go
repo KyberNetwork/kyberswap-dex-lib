@@ -2,16 +2,17 @@ package nadfun
 
 import (
 	"context"
-	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/goccy/go-json"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
 	graphqlpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/graphql"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
-	"github.com/goccy/go-json"
 )
 
 var _ = poollist.RegisterFactoryCEG(DexType, NewPoolsListUpdater)
@@ -34,7 +35,7 @@ func NewPoolsListUpdater(config *Config, ethrpcClient *ethrpc.Client, graphqlCli
 	}
 }
 
-func (u *PoolsListUpdater) getCurvesList(ctx context.Context, lastBlockTimestamp *big.Int, first int) ([]SubgraphCurve, error) {
+func (u *PoolsListUpdater) getCurvesList(ctx context.Context, lastBlockTimestamp *uint256.Int, first int) ([]SubgraphCurve, error) {
 	req := graphqlpkg.NewRequest(getCurvesQuery(lastBlockTimestamp, first))
 
 	var response struct {
@@ -58,9 +59,9 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		}
 	}
 
-	lastBlockTimestamp, ok := new(big.Int).SetString(metadata.LastBlockTimestamp, 10)
-	if !ok {
-		lastBlockTimestamp = integer.Zero()
+	lastBlockTimestamp, err := uint256.FromDecimal(metadata.LastBlockTimestamp)
+	if err != nil {
+		lastBlockTimestamp = new(uint256.Int)
 	}
 
 	batchSize := u.config.NewPoolLimit

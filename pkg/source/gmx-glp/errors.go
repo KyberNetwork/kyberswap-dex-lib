@@ -6,6 +6,7 @@ var (
 	ErrVaultSwapsNotEnabled                = errors.New("vault: swaps not enabled")
 	ErrVaultMaxUsdgExceeded                = errors.New("vault: max USDG exceeded") // code: 51
 	ErrVaultPoolAmountExceeded             = errors.New("vault: poolAmount exceeded")
+	ErrVaultInvalidTokenWeights            = errors.New("vault: invalid total token weights")
 	ErrVaultReserveExceedsPool             = errors.New("vault: reserve exceeds pool") // code: 50
 	ErrVaultPoolAmountLessThanBufferAmount = errors.New("vault: poolAmount < buffer")
 	ErrVaultNegativeTokenAmount            = errors.New("vault: tokenAmount < 0")      // code: 17

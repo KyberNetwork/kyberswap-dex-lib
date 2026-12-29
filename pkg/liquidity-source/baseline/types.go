@@ -1,10 +1,6 @@
 package baseline
 
-import (
-	"math/big"
-
-	"github.com/holiman/uint256"
-)
+import "github.com/holiman/uint256"
 
 type Metadata struct {
 	Offset int `json:"offset"`
@@ -57,7 +53,7 @@ type quoteResult struct {
 	AmountOut     *uint256.Int
 	Fee           *uint256.Int
 	AccountingFee *uint256.Int
-	ReserveDelta  *big.Int
+	ReserveDelta  *uint256.Int // signed
 	State         *QuoteState
 }
 

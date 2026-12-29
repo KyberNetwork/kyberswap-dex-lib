@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -191,8 +194,8 @@ func scanTicks(ctx context.Context, t *testing.T, rpc *ethrpc.Client, spec poolS
 		if infos[i].LiquidityGross == nil || infos[i].LiquidityGross.Sign() == 0 {
 			continue
 		}
-		ticks = append(ticks, uniswapv3.Tick{Index: int(ti), LiquidityGross: infos[i].LiquidityGross,
-			LiquidityNet: infos[i].LiquidityNet})
+		ticks = append(ticks, uniswapv3.Tick{Index: int(ti), LiquidityGross: uint256.MustFromBig(infos[i].LiquidityGross),
+			LiquidityNet: int256.MustFromBig(infos[i].LiquidityNet)})
 	}
 	return ticks
 }
@@ -207,8 +210,8 @@ func trackPool(ctx context.Context, t *testing.T, rpc *ethrpc.Client, spec poolS
 	})
 	require.NoError(t, err)
 	extra, err := json.Marshal(uniswapv4.Extra{Extra: &uniswapv3.Extra{
-		Liquidity: big.NewInt(0), SqrtPriceX96: big.NewInt(0), TickSpacing: uint64(spec.TickSpacing),
-		Tick: big.NewInt(0), Ticks: ticks}})
+		Liquidity: new(uint256.Int), SqrtPriceX96: new(uint256.Int), TickSpacing: uint64(spec.TickSpacing),
+		Tick: new(int), Ticks: ticks}})
 	require.NoError(t, err)
 
 	p := entity.Pool{
@@ -247,11 +250,11 @@ func v4Quotes(ctx context.Context, t *testing.T, rpc *ethrpc.Client, block *big.
 		req.SetBlockNumber(block)
 	}
 	for i, amt := range amts {
-		qp := quoteParams{ZeroForOne: zeroForOne, ExactAmount: amt, HookData: []byte{}}
+		qp := quoteParams{ZeroForOne: zeroForOne, ExactAmount: uint256.MustFromBig(amt), HookData: []byte{}}
 		qp.PoolKey.Currency0 = common.HexToAddress(spec.Currency0)
 		qp.PoolKey.Currency1 = common.HexToAddress(spec.Currency1)
-		qp.PoolKey.Fee = big.NewInt(int64(spec.Fee))
-		qp.PoolKey.TickSpacing = big.NewInt(int64(spec.TickSpacing))
+		qp.PoolKey.Fee = spec.Fee
+		qp.PoolKey.TickSpacing = spec.TickSpacing
 		qp.PoolKey.Hooks = common.HexToAddress(spec.Hooks)
 		req.AddCall(&ethrpc.Call{ABI: quoterABI, Target: quoter, Method: "quoteExactInputSingle",
 			Params: []any{qp}}, []any{&outs[i]})
@@ -261,7 +264,7 @@ func v4Quotes(ctx context.Context, t *testing.T, rpc *ethrpc.Client, block *big.
 	got := make([]*big.Int, len(amts))
 	for i := range amts {
 		if res.Result[i] && outs[i].AmountOut != nil {
-			got[i] = outs[i].AmountOut
+			got[i] = outs[i].AmountOut.ToBig()
 		}
 	}
 	return got

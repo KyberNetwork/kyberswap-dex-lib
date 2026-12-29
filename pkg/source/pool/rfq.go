@@ -4,7 +4,6 @@ import (
 	"context"
 	"math/big"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -127,5 +126,4 @@ type ManagerExtraData map[string]any
 type FindRouteState struct {
 	Pools     map[string]IPoolSim  // map PoolAddress-IPoolSim implementation
 	SwapLimit map[string]SwapLimit // map dexType-SwapLimit
-	StateRoot common.Hash          // aevm state root
 }

@@ -2,8 +2,9 @@ package navjit
 
 import (
 	"context"
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -12,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -37,7 +38,7 @@ func TestLive_QuoteGas(t *testing.T) {
 		key := quoteParams{HookData: []byte{}}
 		key.PoolKey.Currency0, key.PoolKey.Currency1 = common.HexToAddress(v.Currency0), common.HexToAddress(v.Currency1)
 		key.PoolKey.Hooks = HookAddresses[0]
-		key.PoolKey.Fee, key.PoolKey.TickSpacing = big.NewInt(int64(v.Fee)), big.NewInt(int64(v.TickSpacing))
+		key.PoolKey.Fee, key.PoolKey.TickSpacing = v.Fee, v.TickSpacing
 
 		// nav and float via the same multicall, to size the sells exactly as Track does.
 		hook, lot := HookAddresses[0], common.HexToAddress(v.Currency1)
@@ -50,35 +51,35 @@ func TestLive_QuoteGas(t *testing.T) {
 		require.NoError(t, err)
 		fc, err := newCappedCall(erc20ABI, lot, "balanceOf", pm)
 		require.NoError(t, err)
-		nc.GasLimit, fc.GasLimit = big.NewInt(measureCap), big.NewInt(measureCap)
+		nc.GasLimit, fc.GasLimit = uint256.NewInt(measureCap), uint256.NewInt(measureCap)
 		res, err := cappedMulticall(ctx, rpc, nil, nil, []cappedCall{nc, fc})
 		require.NoError(t, err)
-		var nav, float *big.Int
+		var nav, float *uint256.Int
 		require.True(t, res[0].unpack(navGuardABI, "checkedNavPerUnit18", &nav))
 		require.True(t, res[1].unpack(erc20ABI, "balanceOf", &float))
 		t.Logf("%s nav %v float %v nav-call gas %v float-call gas %v", v.Name, nav, float, res[0].GasUsed, res[1].GasUsed)
 
-		buyIn := make([]*big.Int, len(rungsUsd))
-		var sellIn []*big.Int
+		buyIn := make([]*uint256.Int, len(rungsUsd))
+		var sellIn []*uint256.Int
 		for i, usd := range rungsUsd {
-			buyIn[i] = new(big.Int).Mul(new(big.Int).SetUint64(usd), bignumber.TenPowInt(int(v.Dec0)))
-			amt := new(big.Int).Mul(new(big.Int).SetUint64(usd), bignumber.TenPowInt(36))
-			if amt.Div(amt, nav).Cmp(float) < 0 {
+			buyIn[i] = new(uint256.Int).Mul(uint256.NewInt(usd), big256.TenPow(v.Dec0))
+			amt := new(uint256.Int).Mul(uint256.NewInt(usd), big256.TenPow(36))
+			if amt.Div(amt, nav).Lt(float) {
 				sellIn = append(sellIn, amt)
 			}
 		}
 		for _, fb := range floatRungsBps {
-			sellIn = append(sellIn, new(big.Int).Div(new(big.Int).Mul(float, big.NewInt(fb)), bignumber.BasisPoint))
+			sellIn = append(sellIn, big256.MulDivDown(new(uint256.Int), float, uint256.NewInt(uint64(fb)), big256.UBasisPoint))
 		}
 		for _, d := range []struct {
 			name string
 			zfo  bool
-			in   []*big.Int
+			in   []*uint256.Int
 		}{{"buy", true, buyIn}, {"sell", false, sellIn}} {
 			for _, amt := range d.in {
-				calls, err := appendLadder(nil, quoter, key, d.zfo, []*big.Int{amt})
+				calls, err := appendLadder(nil, quoter, key, d.zfo, []*uint256.Int{amt})
 				require.NoError(t, err)
-				calls[0].GasLimit = big.NewInt(measureCap)
+				calls[0].GasLimit = uint256.NewInt(measureCap)
 				res, err := cappedMulticall(ctx, rpc, nil, nil, calls)
 				require.NoError(t, err)
 				t.Logf("%s %s in=%v ok=%v gasUsed=%v", v.Name, d.name, amt, res[0].Success, res[0].GasUsed)

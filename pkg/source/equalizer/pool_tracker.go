@@ -2,8 +2,10 @@ package equalizer
 
 import (
 	"context"
-	"math/big"
+	"errors"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -42,7 +44,7 @@ func (d *PoolTracker) GetNewPoolState(
 
 	var (
 		reserve     Reserves
-		realFee     *big.Int
+		realFee     *uint256.Int
 		poolAddress = common.HexToAddress(p.Address)
 	)
 
@@ -74,6 +76,10 @@ func (d *PoolTracker) GetNewPoolState(
 
 	if resp.BlockNumber != nil {
 		p.BlockNumber = resp.BlockNumber.Uint64()
+	}
+
+	if reserve.Reserve0 == nil || reserve.Reserve1 == nil || realFee == nil { // a call of the multicall failed
+		return entity.Pool{}, errors.New("failed to read reserves or fee")
 	}
 
 	p.Reserves = entity.PoolReserves{reserve.Reserve0.String(), reserve.Reserve1.String()}

@@ -2,18 +2,15 @@ package vooi
 
 import (
 	"errors"
-	"math/big"
+	"fmt"
 
-	"github.com/KyberNetwork/blockchain-toolkit/dsmath"
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/logger"
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/goccy/go-json"
-	"github.com/samber/lo"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/wombat"
 )
 
 var (
@@ -30,10 +27,10 @@ var (
 
 type (
 	PoolSimulator struct {
-		pool.Pool
+		pool.Sim
 
-		a      *big.Int
-		lpFee  *big.Int
+		a      *uint256.Int
+		lpFee  *uint256.Int
 		paused bool
 
 		assetByToken map[string]Asset
@@ -45,8 +42,8 @@ type (
 	PoolExtra struct {
 		AssetByToken map[string]Asset `json:"assetByToken"`
 		IndexByToken map[string]int   `json:"indexByToken"`
-		A            *big.Int         `json:"a"`
-		LPFee        *big.Int         `json:"lpFee"`
+		A            *uint256.Int     `json:"a"`
+		LPFee        *uint256.Int     `json:"lpFee"`
 		Paused       bool             `json:"paused"`
 	}
 
@@ -61,8 +58,8 @@ type (
 	}
 
 	vooiSwapInfo struct {
-		newFromAssetCash *big.Int
-		newToAssetCash   *big.Int
+		newFromAssetCash uint256.Int
+		newToAssetCash   uint256.Int
 	}
 )
 
@@ -74,15 +71,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim: sim,
 
 		a:      poolExtra.A,
 		lpFee:  poolExtra.LPFee,
@@ -95,11 +90,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-// CalcAmountOut calculate amount out from amount in, token in and token out
+// CalcAmtOut calculate amount out from amount in, token in and token out
 // Reference: https://lineascan.build/address/0xBc7f67fA9C72f9fcCf917cBCEe2a50dEb031462A
-func (s *PoolSimulator) CalcAmountOut(
-	param pool.CalcAmountOutParams,
-) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(
+	param pool.CalcAmtOutParams,
+) (res *pool.CalcAmtOutResult, err error) {
+	// the math panics where the contract reverts
+	defer func() {
+		if r := recover(); r != nil {
+			res, err = nil, fmt.Errorf("swap failed: %v", r)
+		}
+	}()
+
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	if s.paused {
@@ -110,7 +112,8 @@ func (s *PoolSimulator) CalcAmountOut(
 		return nil, ErrSameAddress
 	}
 
-	if tokenAmountIn.Amount.Cmp(integer.Zero()) <= 0 {
+	// the amount is an int256 on chain: the top bit is the sign
+	if tokenAmountIn.Amount.Sign() <= 0 {
 		return nil, ErrInvalidValue
 	}
 
@@ -124,44 +127,46 @@ func (s *PoolSimulator) CalcAmountOut(
 		return nil, ErrAssetDeactivated
 	}
 
-	if new(big.Int).Add(fromAsset.Cash, dsmath.ToWAD(tokenAmountIn.Amount, fromAsset.Decimals)).Cmp(fromAsset.MaxSupply) > 0 {
+	fromAmount := wombat.ToWAD(&tokenAmountIn.Amount, fromAsset.Decimals)
+	if wombat.Add(fromAsset.Cash, fromAmount).Gt(fromAsset.MaxSupply) {
 		return nil, ErrMaxSupplyExceeded
 	}
 
-	actualToAmount, lpFeeAmount, newFromAssetCash, newToAssetCash, err := s._swap(
+	actualToAmount, _, newFromAssetCash, newToAssetCash, err := s._swap(
 		fromAsset,
 		toAsset,
-		dsmath.ToWAD(tokenAmountIn.Amount, fromAsset.Decimals),
-		integer.Zero(),
+		fromAmount,
+		new(uint256.Int),
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	actualToAmount = dsmath.FromWAD(actualToAmount, toAsset.Decimals)
-	lpFeeAmount = dsmath.FromWAD(lpFeeAmount, toAsset.Decimals)
+	actualToAmount = wombat.FromWAD(actualToAmount, toAsset.Decimals)
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: actualToAmount},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: lpFeeAmount},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *actualToAmount},
 		Gas:            s.gas.Swap,
 		SwapInfo: vooiSwapInfo{
-			newFromAssetCash: newFromAssetCash,
-			newToAssetCash:   newToAssetCash,
+			newFromAssetCash: *newFromAssetCash,
+			newToAssetCash:   *newToAssetCash,
 		},
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// CloneState is unimplemented.
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(vooiSwapInfo)
 	if !ok {
-		logger.Warnf("failed to UpdateBalance for Vooi %v %v pool, wrong swapInfo type", s.Info.Address, s.Info.Exchange)
+		logger.Warnf("failed to UpdateState for Vooi %v %v pool, wrong swapInfo type", s.Info.Address, s.Info.Exchange)
 		return
 	}
 	fromAsset, toAsset := s.assetByToken[params.TokenAmountIn.Token], s.assetByToken[params.TokenAmountOut.Token]
 
-	fromAsset.Cash = new(big.Int).Set(swapInfo.newFromAssetCash)
-	toAsset.Cash = new(big.Int).Set(swapInfo.newToAssetCash)
+	fromAsset.Cash = new(uint256.Int).Set(&swapInfo.newFromAssetCash)
+	toAsset.Cash = new(uint256.Int).Set(&swapInfo.newToAssetCash)
 
 	s.assetByToken[params.TokenAmountIn.Token] = fromAsset
 	s.assetByToken[params.TokenAmountOut.Token] = toAsset
@@ -179,10 +184,11 @@ func (s *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 func (s *PoolSimulator) _swap(
 	fromAsset Asset,
 	toAsset Asset,
-	fromAmount *big.Int,
-	minimumToAmount *big.Int,
-) (*big.Int, *big.Int, *big.Int, *big.Int, error) {
-	if !_isConvertableToInt256(new(big.Int).Add(fromAmount, fromAsset.Cash)) {
+	fromAmount *uint256.Int,
+	minimumToAmount *uint256.Int,
+) (*uint256.Int, *uint256.Int, *uint256.Int, *uint256.Int, error) {
+	newFromAssetCash, overflow := new(uint256.Int).AddOverflow(fromAmount, fromAsset.Cash)
+	if overflow {
 		return nil, nil, nil, nil, ErrInitialAmountTooHigh
 	}
 
@@ -191,18 +197,15 @@ func (s *PoolSimulator) _swap(
 		return nil, nil, nil, nil, err
 	}
 
-	if minimumToAmount.Cmp(actualToAmount) > 0 {
+	if minimumToAmount.Gt(actualToAmount) {
 		return nil, nil, nil, nil, ErrAmountTooLow
 	}
 
-	newFromAssetCash := new(big.Int).Add(fromAsset.Cash, fromAmount)
-	newToAssetCash := new(big.Int).Add(
-		new(big.Int).Sub(toAsset.Cash, actualToAmount),
-		lpFeeAmount,
-	)
+	// actualToAmount <= toCash (_quoteFrom checks)
+	newToAssetCash := wombat.Add(wombat.Sub(toAsset.Cash, actualToAmount), lpFeeAmount)
 
 	// revert if cov ratio < 1% to avoid precision error
-	if dsmath.WDiv(newToAssetCash, toAsset.Liability).Cmp(new(big.Int).Div(dsmath.WAD, big.NewInt(100))) < 0 {
+	if wombat.WDiv(newToAssetCash, toAsset.Liability).Lt(minCovRatio) {
 		return nil, nil, nil, nil, ErrForbidden
 	}
 
@@ -219,96 +222,31 @@ func (s *PoolSimulator) _swap(
 func (s *PoolSimulator) _quoteFrom(
 	fromAsset Asset,
 	toAsset Asset,
-	fromAmount *big.Int,
-) (*big.Int, *big.Int, error) {
+	fromAmount *uint256.Int,
+) (*uint256.Int, *uint256.Int, error) {
 	var (
-		idealToAmount  *big.Int
-		actualToAmount *big.Int
-		toCash         = toAsset.Cash
-		toLiability    = toAsset.Liability
-		fromCash       = fromAsset.Cash
-		fromLiability  = fromAsset.Liability
-		ampFactor      = s.a
+		toCash        = toAsset.Cash
+		toLiability   = toAsset.Liability
+		fromCash      = fromAsset.Cash
+		fromLiability = fromAsset.Liability
+		ampFactor     = s.a
 	)
 
-	if toLiability.Cmp(integer.Zero()) == 0 || fromLiability.Cmp(integer.Zero()) == 0 {
+	if toLiability.IsZero() || fromLiability.IsZero() {
 		return nil, nil, ErrInvalidValue
 	}
 
-	d := new(big.Int).Sub(
-		new(big.Int).Add(fromCash, toCash),
-		dsmath.WMul(
-			ampFactor,
-			new(big.Int).Add(
-				new(big.Int).Div(
-					new(big.Int).Mul(fromLiability, fromLiability),
-					fromCash,
-				),
-				new(big.Int).Div(
-					new(big.Int).Mul(toLiability, toLiability),
-					toCash,
-				),
-			),
-		),
-	)
+	idealToAmount := wombat.SwapDy(fromCash, toCash, fromLiability, toLiability, fromAmount, ampFactor)
 
-	rx := dsmath.WDiv(new(big.Int).Add(fromCash, fromAmount), fromLiability)
-	b := new(big.Int).Sub(
-		new(big.Int).Div(
-			new(big.Int).Mul(
-				fromLiability,
-				new(big.Int).Sub(
-					rx,
-					dsmath.WDiv(ampFactor, rx),
-				),
-			),
-			toLiability,
-		),
-		dsmath.WDiv(d, toLiability),
-	)
-	ry := _solveQuad(b, ampFactor)
-	dy := new(big.Int).Sub(dsmath.WMul(toLiability, ry), toCash)
-
-	if dy.Cmp(integer.Zero()) < 0 {
-		idealToAmount = new(big.Int).Mul(dy, big.NewInt(-1))
-	} else {
-		idealToAmount = new(big.Int).Set(dy)
-	}
-
-	if toCash.Cmp(idealToAmount) < 0 {
+	if toCash.Lt(idealToAmount) {
 		return nil, nil, ErrNotEnoughCash
 	}
 
-	lpFeeAmount := dsmath.WMul(idealToAmount, s.lpFee)
-	if fromAmount.Cmp(integer.Zero()) > 0 {
-		actualToAmount = new(big.Int).Sub(idealToAmount, lpFeeAmount)
-	} else {
-		actualToAmount = new(big.Int).Set(idealToAmount)
+	lpFeeAmount := wombat.WMul(idealToAmount, s.lpFee)
+	actualToAmount := idealToAmount
+	if !fromAmount.IsZero() {
+		actualToAmount = wombat.Sub(idealToAmount, lpFeeAmount)
 	}
 
 	return actualToAmount, lpFeeAmount, nil
-}
-
-func _isConvertableToInt256(value *big.Int) bool {
-	return value.Cmp(abi.MaxUint256) <= 0
-}
-
-// _solveQuad Solve quadratic equation
-// (((b * b) + (c * 4 * WAD_I)).sqrt(b) - b) / 2;
-//   - @param b quadratic equation b coefficient
-//   - @param c quadratic equation c coefficient
-func _solveQuad(b *big.Int, c *big.Int) *big.Int {
-	return new(big.Int).Div(
-		new(big.Int).Sub(
-			sqrt(
-				new(big.Int).Add(
-					new(big.Int).Mul(b, b),
-					new(big.Int).Mul(new(big.Int).Mul(c, integer.Four()), dsmath.WAD),
-				),
-				b,
-			),
-			b,
-		),
-		integer.Two(),
-	)
 }

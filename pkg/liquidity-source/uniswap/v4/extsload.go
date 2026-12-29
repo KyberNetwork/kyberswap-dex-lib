@@ -1,12 +1,12 @@
 package uniswapv4
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 )
 
 // With no StateViewAddress, pool state is read straight from the PoolManager: StateView is only a
@@ -74,22 +74,21 @@ func decodeSlot0(w [32]byte) Slot0Data {
 		tick -= 1 << 24
 	}
 	return Slot0Data{
-		SqrtPriceX96: sqrt.ToBig(),
-		Tick:         big.NewInt(tick),
+		SqrtPriceX96: &sqrt,
+		Tick:         lo.ToPtr(int32(tick)),
 		ProtocolFee:  uint32(rest >> 24 & 0xffffff),
 		LpFee:        uint32(new(uint256.Int).Rsh(&v, 208).Uint64() & 0xffffff), // bits 208-231 exceed rest's 64-bit window
 	}
 }
 
 // decodeLiquidity reads the low uint128 of a word.
-func decodeLiquidity(w [32]byte) *big.Int { return new(big.Int).SetBytes(w[16:]) }
+func decodeLiquidity(w [32]byte) *uint256.Int { return new(uint256.Int).SetBytes(w[16:]) }
 
 // decodeTickInfo reads TickInfo's first word: liquidityGross (low uint128) | liquidityNet (high int128).
-func decodeTickInfo(w [32]byte) (gross, net *big.Int) {
-	gross = new(big.Int).SetBytes(w[16:])
-	net = new(big.Int).SetBytes(w[:16])
-	if w[0]&0x80 != 0 {
-		net.Sub(net, new(big.Int).Lsh(big.NewInt(1), 128))
-	}
-	return gross, net
+func decodeTickInfo(w [32]byte) (gross *uint256.Int, net *int256.Int) {
+	gross = new(uint256.Int).SetBytes(w[16:])
+	var v uint256.Int
+	v.SetBytes(w[:16])
+	v.ExtendSign(&v, uint256.NewInt(15))
+	return gross, (*int256.Int)(&v)
 }

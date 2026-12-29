@@ -1,8 +1,10 @@
 package velocimeter
 
 import (
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
+	"github.com/stretchr/testify/require"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -11,14 +13,14 @@ func TestGetAmountOut(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
 		Name           string
-		amountIn       *big.Int
-		reserveIn      *big.Int
-		reserveOut     *big.Int
-		decimalIn      *big.Int
-		decimalOut     *big.Int
-		swapFee        *big.Int
+		amountIn       *uint256.Int
+		reserveIn      *uint256.Int
+		reserveOut     *uint256.Int
+		decimalIn      *uint256.Int
+		decimalOut     *uint256.Int
+		swapFee        *uint256.Int
 		stable         bool
-		expectedOutput *big.Int
+		expectedOutput *uint256.Int
 	}{
 		{
 			Name:           "Test volatile: normal case",
@@ -84,7 +86,7 @@ func TestGetAmountOut(t *testing.T) {
 			decimalOut:     setBigValue("1000000000000000000"),
 			swapFee:        setBigValue("200000000000000"),
 			stable:         true,
-			expectedOutput: setBigValue("1069785590448332953758440"),
+			expectedOutput: nil, // x^3*y passes 256 bits: the pair reverts
 		},
 	}
 
@@ -92,14 +94,18 @@ func TestGetAmountOut(t *testing.T) {
 		test := tc
 		t.Run(test.Name, func(t *testing.T) {
 			t.Parallel()
-			actualAmountOut := getAmountOut(test.amountIn, test.reserveIn, test.reserveOut, test.decimalIn, test.decimalOut, test.swapFee, test.stable)
+			actualAmountOut, err := getAmountOut(test.amountIn, test.reserveIn, test.reserveOut, test.decimalIn, test.decimalOut, test.swapFee, test.stable)
+			if test.expectedOutput == nil {
+				require.ErrorIs(t, err, errMath)
+				return
+			}
+			require.NoError(t, err)
 
 			assert.Equal(t, test.expectedOutput, actualAmountOut)
 		})
 	}
 }
 
-func setBigValue(value string) *big.Int {
-	bigValue, _ := new(big.Int).SetString(value, 10)
-	return bigValue
+func setBigValue(value string) *uint256.Int {
+	return uint256.MustFromDecimal(value)
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,8 +46,8 @@ func TestPoolTracker_RegularPoolWithLegacyExtra(t *testing.T) {
 		ethrpcClient: ethrpc.New("http://127.0.0.1:0"),
 		logDecoder: staticLogDecoder{
 			reserveData: ReserveData{
-				Reserve0:           big.NewInt(1000),
-				Reserve1:           big.NewInt(2000),
+				Reserve0:           uint256.NewInt(1000),
+				Reserve1:           uint256.NewInt(2000),
 				BlockTimestampLast: 200,
 			},
 			blockNumber: big.NewInt(11),

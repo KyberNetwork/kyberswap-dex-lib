@@ -2,11 +2,11 @@ package madmex
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/holiman/uint256"
 )
 
 type PriceFeedReader struct {
@@ -60,12 +60,13 @@ func (r *PriceFeedReader) getLatestRoundData(ctx context.Context, address string
 
 	priceFeed.RoundID = latestRoundData.RoundId
 	priceFeed.Answer = latestRoundData.Answer
-	priceFeed.Answers[latestRoundData.RoundId.String()] = latestRoundData.Answer
+	priceFeed.Answers[roundKey(latestRoundData.RoundId)] = latestRoundData.Answer
 
 	return nil
 }
 
-func (r *PriceFeedReader) getHistoryRoundData(ctx context.Context, address string, priceFeed *PriceFeed, roundCount int) error {
+func (r *PriceFeedReader) getHistoryRoundData(ctx context.Context, address string, priceFeed *PriceFeed,
+	roundCount int) error {
 	if roundCount < minRoundCount {
 		return nil
 	}
@@ -73,7 +74,10 @@ func (r *PriceFeedReader) getHistoryRoundData(ctx context.Context, address strin
 	rpcRequest := r.ethrpcClient.NewRequest().SetContext(ctx)
 	roundDataList := make([]RoundData, roundCount-1)
 	for i := 1; i < roundCount; i++ {
-		roundID := new(big.Int).Sub(priceFeed.RoundID, big.NewInt(int64(i)))
+		if priceFeed.RoundID.LtUint64(uint64(i)) {
+			break // no such round: the call would fail
+		}
+		roundID := new(uint256.Int).SubUint64(priceFeed.RoundID, uint64(i))
 
 		rpcRequest.AddCall(&ethrpc.Call{
 			ABI:    r.abi,
@@ -88,8 +92,16 @@ func (r *PriceFeedReader) getHistoryRoundData(ctx context.Context, address strin
 	}
 
 	for _, roundData := range roundDataList {
-		priceFeed.Answers[roundData.RoundId.String()] = roundData.Answer
+		priceFeed.Answers[roundKey(roundData.RoundId)] = roundData.Answer
 	}
 
 	return nil
+}
+
+// roundKey keys a failed getRoundData call, which has no round ID, as "<nil>".
+func roundKey(roundID *uint256.Int) string {
+	if roundID == nil {
+		return "<nil>"
+	}
+	return roundID.String()
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -34,10 +35,10 @@ func snapshotSimulator(t *testing.T) (*PoolSimulator, entity.Pool) {
 	// Historical price fixture predates liquidity tracking; use ample synthetic
 	// limits so this test isolates the independently verified swap math.
 	for i := range 2 {
-		f.Extra.FloatBalance[i] = big.NewInt(0)
-		f.Extra.SwapOutWithdraw[i] = big.NewInt(1_000_000_000_000)
-		f.Extra.SwapOutBorrow[i] = big.NewInt(1_000_000_000_000)
-		f.Extra.LiquidityDebt[i] = big.NewInt(1_000_000_000_000)
+		f.Extra.FloatBalance[i] = uint256.NewInt(0)
+		f.Extra.SwapOutWithdraw[i] = uint256.NewInt(1_000_000_000_000)
+		f.Extra.SwapOutBorrow[i] = uint256.NewInt(1_000_000_000_000)
+		f.Extra.LiquidityDebt[i] = uint256.NewInt(1_000_000_000_000)
 		f.Extra.LiquidityLimits[i] = &LiquidityLimits{Allowed: [4]bool{true, true, true, true}}
 		l := f.Extra.LiquidityLimits[i]
 		l.DepositSafe = true
@@ -63,7 +64,7 @@ func TestEthereumD3Snapshot(t *testing.T) {
 		in           int
 		amount, want int64
 	}{{0, 1000000000, 1000353801}, {1, 10000000, 9990187}} {
-		q, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[tc.in].Address, Amount: big.NewInt(tc.amount)}, TokenOut: p.Tokens[1-tc.in].Address})
+		q, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[tc.in].Address, Amount: big.NewInt(tc.amount)}, TokenOut: p.Tokens[1-tc.in].Address})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +76,7 @@ func TestEthereumD3Snapshot(t *testing.T) {
 
 func TestD3SettlementConstraints(t *testing.T) {
 	sim, p := snapshotSimulator(t)
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
 	first, err := sim.CalcAmountOut(params)
 	if err != nil {
 		t.Fatal(err)
@@ -103,14 +104,14 @@ func TestD3SettlementConstraints(t *testing.T) {
 func TestD3SharedLimitAndClone(t *testing.T) {
 	sim, p := snapshotSimulator(t)
 	clone := sim.CloneState().(*PoolSimulator)
-	limit := pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit())))
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address, Limit: limit}
+	limit := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit()))
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address, Limit: limit}
 	q, err := sim.CalcAmountOut(params)
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := new(big.Int).Set(limit.GetLimit(sim.liquidityKey(1, liquidityBorrow)))
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *q.TokenAmountOut, SwapInfo: q.SwapInfo, SwapLimitBig: limit})
+	original := limit.GetLimit(sim.liquidityKey(1, liquidityBorrow)).ToBig()
+	sim.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *q.TokenAmountOut, SwapInfo: q.SwapInfo, SwapLimit: limit})
 	// SwapInfo belongs to the quote; subsequent caller mutation must not change state.
 	si := q.SwapInfo.(SwapInfo)
 	stateLiquidity := new(uint256.Int).Set(sim.V3Pool.Liquidity)
@@ -119,10 +120,10 @@ func TestD3SharedLimitAndClone(t *testing.T) {
 		t.Fatal("updated state aliases quote liquidity")
 	}
 	want := new(big.Int).Sub(original, q.TokenAmountOut.Amount)
-	if got := limit.GetLimit(sim.liquidityKey(1, liquidityBorrow)); got.Cmp(want) != 0 {
+	if got := limit.GetLimit(sim.liquidityKey(1, liquidityBorrow)).ToBig(); got.Cmp(want) != 0 {
 		t.Fatalf("limit %s, want %s", got, want)
 	}
-	cloneQuote, err := clone.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: params.TokenAmountIn, TokenOut: params.TokenOut})
+	cloneQuote, err := clone.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: params.TokenAmountIn, TokenOut: params.TokenOut})
 	if err != nil || cloneQuote.TokenAmountOut.Amount.Cmp(q.TokenAmountOut.Amount) != 0 {
 		t.Fatalf("clone changed: %v", err)
 	}
@@ -160,7 +161,7 @@ func TestLiquidityTrackingVersionGate(t *testing.T) {
 	if sim.CalculateLimit() != nil {
 		t.Fatal("legacy state unexpectedly registered a shared limit")
 	}
-	if _, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}); err != nil {
+	if _, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -171,7 +172,7 @@ func TestFetchDynamicFeeFlagRejected(t *testing.T) {
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		t.Fatal(err)
 	}
-	extra.DexVariables2.SetBit(extra.DexVariables2, 141, 1)
+	extra.DexVariables2[2] |= 1 << (141 - 128)
 	b, err := json.Marshal(extra)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +182,7 @@ func TestFetchDynamicFeeFlagRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sim.CalcAmountOut(pool.CalcAmountOutParams{}); err != ErrUnsupportedDynamicFee {
+	if _, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{}); err != ErrUnsupportedDynamicFee {
 		t.Fatalf("got %v", err)
 	}
 }

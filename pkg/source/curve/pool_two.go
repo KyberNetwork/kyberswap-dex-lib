@@ -2,9 +2,11 @@ package curve
 
 import (
 	"context"
-	"math/big"
+	"fmt"
 	"strings"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -22,7 +24,7 @@ func (d *PoolsListUpdater) getNewPoolsTypeTwo(
 ) ([]entity.Pool, error) {
 	var (
 		coins    = make([][8]common.Address, len(poolAndRegistries))
-		decimals = make([][8]*big.Int, len(poolAndRegistries))
+		decimals = make([][8]*uint256.Int, len(poolAndRegistries))
 		lpTokens = make([]common.Address, len(poolAndRegistries))
 	)
 
@@ -63,7 +65,7 @@ func (d *PoolsListUpdater) getNewPoolsTypeTwo(
 			if strings.EqualFold(coinAddress, addressZero) {
 				break
 			}
-			precision := new(big.Int).Exp(big.NewInt(10), new(big.Int).Sub(big.NewInt(18), decimals[i][j]), nil)
+			precision := precisionMultiplier(18, decimals[i][j])
 			staticExtra.PrecisionMultipliers = append(staticExtra.PrecisionMultipliers, precision.String())
 			reserves = append(reserves, zeroString)
 			tokens = append(tokens, &entity.PoolToken{
@@ -99,11 +101,11 @@ func (d *PoolTracker) getNewPoolStateTypeTwo(
 	logger.Infof("[Curve] Start getting new state of pool %v with type %v", p.Address, p.Type)
 
 	var (
-		a, dExtra, gamma, feeGamma, midFee, outFee, futureAGammaTime, futureAGamma, initialAGammaTime, initialAGamma *big.Int
-		lastPriceTimestamp, lpSupply, xcpProfit, virtualPrice, allowedExtraProfit, adjustmentStep, maHalfTime        *big.Int
-		priceScale, priceOracle, lastPrices                                                                          *big.Int
+		a, dExtra, gamma, feeGamma, midFee, outFee, futureAGammaTime, futureAGamma, initialAGammaTime, initialAGamma *uint256.Int
+		lastPriceTimestamp, lpSupply, xcpProfit, virtualPrice, allowedExtraProfit, adjustmentStep, maHalfTime        *uint256.Int
+		priceScale, priceOracle, lastPrices                                                                          *uint256.Int
 
-		balances = make([]*big.Int, len(p.Tokens))
+		balances = make([]*uint256.Int, len(p.Tokens))
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetFrom(AddrDummy).
@@ -199,7 +201,7 @@ func (d *PoolTracker) getNewPoolStateTypeTwo(
 			ABI:    twoABI,
 			Target: p.Address,
 			Method: poolMethodBalances,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&balances[i]})
 	}
 
@@ -223,6 +225,10 @@ func (d *PoolTracker) getNewPoolStateTypeTwo(
 		reserves[i] = balances[i].String()
 	}
 
+	if lpSupply == nil {
+		return entity.Pool{}, fmt.Errorf("failed to get total supply of pool %s", p.Address)
+	}
+
 	var extra = PoolTwoExtra{
 		A:                  a.String(),
 		D:                  dExtra.String(),
@@ -230,9 +236,9 @@ func (d *PoolTracker) getNewPoolStateTypeTwo(
 		FeeGamma:           feeGamma.String(),
 		MidFee:             midFee.String(),
 		OutFee:             outFee.String(),
-		FutureAGammaTime:   futureAGammaTime.Int64(),
+		FutureAGammaTime:   int64(futureAGammaTime.Uint64()),
 		FutureAGamma:       futureAGamma.String(),
-		InitialAGammaTime:  initialAGammaTime.Int64(),
+		InitialAGammaTime:  int64(initialAGammaTime.Uint64()),
 		InitialAGamma:      initialAGamma.String(),
 		PriceScale:         priceScale.String(),
 		LastPrices:         lastPrices.String(),
@@ -244,7 +250,7 @@ func (d *PoolTracker) getNewPoolStateTypeTwo(
 		AdjustmentStep:     adjustmentStep.String(),
 		MaHalfTime:         maHalfTime.String(),
 
-		LastPricesTimestamp: lastPriceTimestamp.Int64(),
+		LastPricesTimestamp: int64(lastPriceTimestamp.Uint64()),
 	}
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {

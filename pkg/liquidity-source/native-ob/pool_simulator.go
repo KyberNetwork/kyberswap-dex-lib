@@ -2,7 +2,6 @@ package nativeob
 
 import (
 	"math"
-	"math/big"
 	"slices"
 	"time"
 
@@ -10,13 +9,11 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra  Extra
 	router string
 	feePpm uint64
@@ -45,15 +42,12 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	extra.Synced, extra.Idle = 0, nil // the tracker's bookkeeping
 	extra.Orders, extra.Flips = withFlips(extra.Orders, extra.Flips), [2][]Order{}
 
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      lo.Map(p.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(p.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:    sim,
 		extra:  extra,
 		router: staticExtra.Router,
 		feePpm: feePpm(extra.Config),
@@ -66,15 +60,12 @@ func feePpm(c *uint256.Int) uint64 {
 	return t.Rsh(c, 188).Uint64() & 0xfffff
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
 	if in < 0 || out < 0 || in == out {
 		return nil, ErrInvalidToken
 	}
-	var amount uint256.Int
-	if params.TokenAmountIn.Amount.Sign() < 0 || amount.SetFromBig(params.TokenAmountIn.Amount) {
-		return nil, ErrAmountTooBig
-	}
+	amount := params.TokenAmountIn.Amount
 
 	orders, buy := s.extra.Orders[in], in == 1
 	res, err := take(orders, buy, &amount, s.feePpm)
@@ -87,24 +78,25 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 
 	info := s.swapInfo(orders, buy, res.fills)
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut:         &pool.TokenAmount{Token: s.Info.Tokens[out], Amount: res.out.ToBig()},
-		RemainingTokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[in], Amount: amount.Sub(&amount, &res.in).ToBig()},
+	// no underflow check: a sell takes at most amount, and a buy's quote budget keeps in + fee within it.
+	amount.Sub(&amount, &res.in)
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: s.Info.Tokens[out], Amount: res.out},
+		RemainingTokenAmountIn: &pool.TokenAmt{Token: s.Info.Tokens[in], Amount: amount},
 		// the fee is in the quote token and already in the amounts
-		Fee:      &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: bignumber.ZeroBI},
 		Gas:      gas(res.fills, info.Flips),
 		SwapInfo: info,
 	}, nil
 }
 
-// CalcAmountIn searches for the least amount in whose CalcAmountOut covers the amount out.
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// CalcAmtIn searches for the least amount in whose CalcAmtOut covers the amount out.
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	in, out := s.GetTokenIndex(params.TokenIn), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if in < 0 || out < 0 || in == out {
 		return nil, ErrInvalidToken
 	}
-	var want uint256.Int
-	if params.TokenAmountOut.Amount.Sign() <= 0 || want.SetFromBig(params.TokenAmountOut.Amount) {
+	want := params.TokenAmountOut.Amount
+	if want.IsZero() {
 		return nil, ErrAmountTooBig
 	}
 
@@ -138,10 +130,9 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	}
 
 	info := s.swapInfo(orders, buy, best.fills)
-	return &pool.CalcAmountInResult{
-		TokenAmountIn:           &pool.TokenAmount{Token: params.TokenIn, Amount: hi.ToBig()},
-		RemainingTokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[out], Amount: remaining.ToBig()},
-		Fee:                     &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn:           &pool.TokenAmt{Token: params.TokenIn, Amount: hi},
+		RemainingTokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[out], Amount: remaining},
 		Gas:                     gas(best.fills, info.Flips),
 		SwapInfo:                info,
 	}, nil
@@ -160,7 +151,7 @@ func gas(fills []fill, flips []FlipStep) int64 {
 	return total
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -172,7 +163,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.extra.Orders = [2][]Order{slices.Clone(s.extra.Orders[0]), slices.Clone(s.extra.Orders[1])}
 	return &cloned

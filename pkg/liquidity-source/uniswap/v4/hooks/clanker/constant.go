@@ -1,8 +1,6 @@
 package clanker
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
@@ -19,9 +17,9 @@ type Fork struct {
 }
 
 var (
-	Million              = big.NewInt(1_000_000)
+	Million              = uint256.NewInt(1_000_000)
 	FeeDenominator       = Million // Uniswap 100% fee
-	ProtocolFeeNumerator = big.NewInt(200_000)
+	ProtocolFeeNumerator = uint256.NewInt(200_000)
 
 	BpsDenominator        = uint256.NewInt(10_000)
 	FeeControlDenominator = uint256.NewInt(10_000_000_000)

@@ -3,8 +3,10 @@ package lotflow
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
+
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
 )
 
 // NamedError is a simulator error that mirrors one of the contracts' custom errors: ErrorName is the
@@ -66,7 +68,7 @@ var (
 
 // OutsideBandError: NavJitHookV17 `_requireInBand`, the venue price after the user's swap is more than
 // bandBps from NAV.
-type OutsideBandError struct{ Px, Nav *big.Int }
+type OutsideBandError struct{ Px, Nav *uint256.Int }
 
 func (e *OutsideBandError) Error() string {
 	return fmt.Sprintf("lotflow: OutsideBand(%s, %s)", e.Px, e.Nav)
@@ -75,27 +77,30 @@ func (e *OutsideBandError) ErrorName() string   { return "OutsideBand" }
 func (e *OutsideBandError) ErrorArgs() []string { return []string{e.Px.String(), e.Nav.String()} }
 
 // NotProfitableError: NavJitHookV17 `_unwind`, the hook's USDG delta is negative.
-type NotProfitableError struct{ Delta *big.Int }
+type NotProfitableError struct{ Delta *int256.Int }
 
 func (e *NotProfitableError) Error() string {
-	return fmt.Sprintf("lotflow: NotProfitable(%s)", e.Delta)
+	return fmt.Sprintf("lotflow: NotProfitable(%s)", e.Delta.Dec())
 }
 func (e *NotProfitableError) ErrorName() string   { return "NotProfitable" }
-func (e *NotProfitableError) ErrorArgs() []string { return []string{e.Delta.String()} }
+func (e *NotProfitableError) ErrorArgs() []string { return []string{e.Delta.Dec()} }
 
 // SellExceedsFloatError: NavJitHookV17 `_unwind`, a sell needs more LOT than the PoolManager holds.
-type SellExceedsFloatError struct{ Float, Needed *big.Int }
+type SellExceedsFloatError struct {
+	Float  *int256.Int
+	Needed *uint256.Int
+}
 
 func (e *SellExceedsFloatError) Error() string {
-	return fmt.Sprintf("lotflow: SellExceedsFloat(%s, %s)", e.Float, e.Needed)
+	return fmt.Sprintf("lotflow: SellExceedsFloat(%s, %s)", e.Float.Dec(), e.Needed)
 }
 func (e *SellExceedsFloatError) ErrorName() string { return "SellExceedsFloat" }
 func (e *SellExceedsFloatError) ErrorArgs() []string {
-	return []string{e.Float.String(), e.Needed.String()}
+	return []string{e.Float.Dec(), e.Needed.String()}
 }
 
 // NavMismatchError: NavGuard `_requireAgree`, spot NAV and the Chainlink NAV disagree beyond tolerance.
-type NavMismatchError struct{ Spot, Chainlink *big.Int }
+type NavMismatchError struct{ Spot, Chainlink *uint256.Int }
 
 func (e *NavMismatchError) Error() string {
 	return fmt.Sprintf("lotflow: NavMismatch(%s, %s)", e.Spot, e.Chainlink)

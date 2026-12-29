@@ -141,8 +141,8 @@ func (u *PoolsListUpdater) initPool(subgraphPool *shared.SubgraphPool, vault str
 
 	for j, token := range subgraphPool.PoolTokens {
 		if token.NormalizedWeight != nil {
-			weight, overflow := uint256.FromBig(token.NormalizedWeight)
-			if overflow || weight.IsZero() || weight.Gt(big256.BONE) {
+			weight := token.NormalizedWeight
+			if weight.IsZero() || weight.Gt(big256.BONE) {
 				return entity.Pool{}, ErrInvalidWeight
 			}
 			normalizedWeights[j] = weight

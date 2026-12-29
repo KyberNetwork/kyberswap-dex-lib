@@ -59,11 +59,11 @@ func TestInvariantCacheMatchesUncachedThroughSwaps(t *testing.T) {
 
 		for swap := range 30 {
 			for in := range 2 {
-				reserveIn, reserveOut := sim.Info.Reserves[in], sim.Info.Reserves[1-in]
+				reserveIn, reserveOut := sim.Info.Reserves[in].ToBig(), sim.Info.Reserves[1-in].ToBig()
 				for k, amount := range []*big.Int{big.NewInt(1000), frac(reserveIn, 1, 1e6), frac(reserveIn, 1, 1000),
 					frac(reserveIn, 1, 100), frac(reserveIn, 1, 10), frac(reserveIn, 1, 2), frac(reserveIn, 2, 1)} {
 					msg := fmt.Sprintf("%s swap %d, in %d, amount %d", sim.Info.Address, swap, in, k)
-					params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[in], Amount: amount},
+					params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[in], Amount: amount},
 						TokenOut: tokens[1-in]}
 					want, wantErr := testutil.QuoteOut(ref, params)
 					got, gotErr := testutil.QuoteOut(sim, params)
@@ -76,10 +76,10 @@ func TestInvariantCacheMatchesUncachedThroughSwaps(t *testing.T) {
 				}
 				for k, amountOut := range []*big.Int{frac(reserveOut, 1, 1000), frac(reserveOut, 1, 10)} {
 					msg := fmt.Sprintf("%s swap %d, in %d, amount out %d", sim.Info.Address, swap, in, k)
-					params := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokens[1-in],
+					params := testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: tokens[1-in],
 						Amount: amountOut}, TokenIn: tokens[in]}
-					want, wantErr := ref.CalcAmountIn(params)
-					got, gotErr := sim.CalcAmountIn(params)
+					want, wantErr := testutil.CalcAmountInNative(ref, params)
+					got, gotErr := testutil.CalcAmountInNative(sim, params)
 					require.Equal(t, wantErr, gotErr, msg)
 					if wantErr == nil {
 						require.Zero(t, want.TokenAmountIn.Amount.Cmp(got.TokenAmountIn.Amount), msg)
@@ -89,15 +89,15 @@ func TestInvariantCacheMatchesUncachedThroughSwaps(t *testing.T) {
 			}
 
 			in := rng.Intn(2)
-			amount := frac(sim.Info.Reserves[in], 1+rng.Int63n(50), 1000)
-			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[in], Amount: amount},
+			amount := frac(sim.Info.Reserves[in].ToBig(), 1+rng.Int63n(50), 1000)
+			params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[in], Amount: amount},
 				TokenOut: tokens[1-in]}
 			for _, s := range []*base.PoolSimulator{sim, ref} {
 				res, err := testutil.QuoteOut(s, params)
 				if err != nil {
 					continue // past the pool's bounds: no swap, the same for both (checked above)
 				}
-				s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+				testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
 					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 			}
 		}
@@ -108,7 +108,7 @@ func TestInvariantCacheMatchesUncachedThroughSwaps(t *testing.T) {
 // is returned. Without this, a cache that is never used would pass every other test.
 func TestInvariantCacheIsUsed(t *testing.T) {
 	sim, sw := buildPool(t, pool1JSON, true)
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0],
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0],
 		Amount: big.NewInt(1e18)}, TokenOut: sim.Info.Tokens[1]}
 	want, err := testutil.QuoteOut(sim, params)
 	require.NoError(t, err)
@@ -193,8 +193,8 @@ func TestNewSwapperFindsTheInvariant(t *testing.T) {
 // Quotes run concurrently on one simulator and all read the cache.
 func TestInvariantCacheConcurrentSafe(t *testing.T) {
 	sim, _ := buildPool(t, pool1JSON, true)
-	_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-		return testutil.QuoteOut(sim, pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0],
+	_, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return testutil.QuoteOut(sim, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0],
 			Amount: big.NewInt(1e18)}, TokenOut: sim.Info.Tokens[1]})
 	})
 	require.NoError(t, err)
@@ -207,7 +207,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	}{{"invariant per quote", false}, {"invariant cached", true}} {
 		b.Run(bc.name, func(b *testing.B) {
 			sim, _ := buildPool(b, pool1JSON, bc.cached)
-			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0],
+			params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0],
 				Amount: big.NewInt(1e18)}, TokenOut: sim.Info.Tokens[1]}
 			b.ReportAllocs()
 			for b.Loop() {

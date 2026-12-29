@@ -3,8 +3,9 @@ package ironstable
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -40,8 +41,8 @@ func (d *PoolTracker) GetNewPoolState(
 
 	var (
 		swapStorage        SwapStorage
-		tokenBalances      []*big.Int
-		lpTokenTotalSupply *big.Int
+		tokenBalances      []*uint256.Int
+		lpTokenTotalSupply *uint256.Int
 	)
 
 	req := d.ethrpcClient.
@@ -81,8 +82,8 @@ func (d *PoolTracker) GetNewPoolState(
 	extra := Extra{
 		InitialA:           swapStorage.InitialA.String(),
 		FutureA:            swapStorage.FutureA.String(),
-		InitialATime:       swapStorage.InitialATime.Int64(),
-		FutureATime:        swapStorage.FutureATime.Int64(),
+		InitialATime:       int64(swapStorage.InitialATime.Uint64()),
+		FutureATime:        int64(swapStorage.FutureATime.Uint64()),
 		SwapFee:            swapStorage.Fee.String(),
 		AdminFee:           swapStorage.AdminFee.String(),
 		DefaultWithdrawFee: swapStorage.DefaultWithdrawFee.String(),

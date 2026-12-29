@@ -24,7 +24,7 @@ var (
 // CurrentTaxBps ports StonkSafeLaunchpadV2.currentTaxBps exactly (see
 // docs/source/stonksafelaunchpadv2-.../StonkSafeLaunchpadV2.sol lines
 // ~1008-1021). Callers must already have gated on armed/!graduated (matches
-// on-chain's early return of 0 in that case -- CalcAmountOut never reaches
+// on-chain's early return of 0 in that case -- CalcAmtOut never reaches
 // here for a non-tradeable pool since it returns a sentinel error first).
 func CurrentTaxBps(now uint64, se StaticExtra) uint16 {
 	if now <= se.StartTime {
@@ -63,7 +63,7 @@ func CalcBuyAmountOut(quoteIn, vQuote, vToken *uint256.Int, taxBps uint16) (
 	}
 
 	tax = big256.MulDivDown(new(uint256.Int), quoteIn, uint256.NewInt(uint64(taxBps)), bpsU256)
-	net := new(uint256.Int).Sub(quoteIn, tax)
+	net := new(uint256.Int).Sub(quoteIn, tax) // tax is taxBps/10000 of quoteIn, taxBps <= 10000
 	if net.IsZero() {
 		return nil, nil, nil, nil, ErrZeroTrade
 	}
@@ -80,7 +80,7 @@ func CalcBuyAmountOut(quoteIn, vQuote, vToken *uint256.Int, taxBps uint16) (
 	}
 
 	newVQuote = new(uint256.Int).Add(vQuote, net)
-	newVToken = new(uint256.Int).Sub(vToken, tokensOut)
+	newVToken = new(uint256.Int).Sub(vToken, tokensOut) // tokensOut <= vToken, checked above
 	return tokensOut, tax, newVQuote, newVToken, nil
 }
 

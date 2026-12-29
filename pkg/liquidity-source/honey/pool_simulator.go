@@ -1,10 +1,8 @@
 package honey
 
 import (
-	"math/big"
 	"slices"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
@@ -12,11 +10,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	forcedBasketMode       bool
 	registeredAssets       []string
 	isBasketEnabledMint    bool
@@ -40,15 +37,13 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      lo.Map(p.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(p.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:                    sim,
 		isBasketEnabledMint:    extra.IsBasketEnabledMint,
 		isBasketEnabledRedeem:  extra.IsBasketEnabledRedeem,
 		isPegged:               extra.IsPegged,
@@ -64,7 +59,7 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = param.TokenAmountIn
 		tokenOut      = param.TokenOut
@@ -75,12 +70,9 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &tokenAmountIn.Amount
 
-	if amountIn.Cmp(number.Zero) <= 0 {
+	if amountIn.IsZero() {
 		return nil, ErrInsufficientInputAmount
 	}
 
@@ -96,12 +88,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	if isMint && !p.forcedBasketMode && !p.isBasketEnabledMint && !p.isBadCollateral[assetIndex] && p.isPegged[assetIndex] {
-		assetAmount := uint256.MustFromBig(tokenAmountIn.Amount)
-		shares := p.convertToShares(assetAmount, assetIndex)
-		amountOut, feeShares, _ := p.getHoneyMintedFromShares(shares, assetIndex)
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{Token: p.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-			Fee:            &pool.TokenAmount{Token: p.Info.Tokens[indexIn], Amount: feeShares.ToBig()},
+		shares := p.convertToShares(amountIn, assetIndex)
+		amountOut, _, _ := p.getHoneyMintedFromShares(shares, assetIndex)
+		return &pool.CalcAmtOutResult{
+			TokenAmountOut: &pool.TokenAmt{Token: p.Info.Tokens[indexOut], Amount: *amountOut},
 			Gas:            defaultGas,
 			SwapInfo:       SwapInfo{deltaShares: amountOut, assetIndex: assetIndex},
 		}, nil
@@ -109,7 +99,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		if assetIndex >= len(p.vaultsMaxRedeems) {
 			return nil, ErrMaxRedeemAmountExceeded
 		}
-		shares, feeShares, polFeeCollectorFeeShares := p.getSharesRedeemedFromHoney(amountIn, assetIndex)
+		shares, _, polFeeCollectorFeeShares := p.getSharesRedeemedFromHoney(amountIn, assetIndex)
 		// https://berascan.com/address/0x8fe54a1fb9d97ab6f02ad9e0931e9ab788f5d942#codeL597
 		// redeem polFeeCollectorFeeShares will reduce the amount of vaultsMaxRedeems
 		availableRedeemAmount := new(uint256.Int).Sub(p.vaultsMaxRedeems[assetIndex], polFeeCollectorFeeShares)
@@ -118,9 +108,8 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			return nil, ErrMaxRedeemAmountExceeded
 		}
 		redeemedAssets := p.convertToAssets(shares, assetIndex)
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{Token: p.Info.Tokens[indexOut], Amount: redeemedAssets.ToBig()},
-			Fee:            &pool.TokenAmount{Token: p.Info.Tokens[indexIn], Amount: feeShares.ToBig()},
+		return &pool.CalcAmtOutResult{
+			TokenAmountOut: &pool.TokenAmt{Token: p.Info.Tokens[indexOut], Amount: *redeemedAssets},
 			Gas:            defaultGas,
 			SwapInfo:       SwapInfo{deltaShares: new(uint256.Int).Neg(amountIn), assetIndex: assetIndex},
 		}, nil
@@ -177,13 +166,13 @@ func (p *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return pool.MetaInfo{BlockNumber: p.Info.BlockNumber}
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.vaultsMaxRedeems = slices.Clone(p.vaultsMaxRedeems)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	if swapInfo, ok := params.SwapInfo.(SwapInfo); ok {
 		p.vaultsMaxRedeems[swapInfo.assetIndex] = new(uint256.Int).Add(
 			p.vaultsMaxRedeems[swapInfo.assetIndex], swapInfo.deltaShares)

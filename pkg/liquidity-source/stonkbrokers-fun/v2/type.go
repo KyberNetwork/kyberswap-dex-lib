@@ -5,7 +5,7 @@ import (
 )
 
 // StaticExtra holds per-launch data set once at arm/create and never
-// mutated again. One IPoolSimulator instance == one (pad, launchId) launch;
+// mutated again. One IPoolSim instance == one (pad, launchId) launch;
 // entity.Pool.Tokens is [token0=project token, token1=pad's quote asset].
 //
 // LaunchID is the ON-CHAIN launch id (StonkSafeLaunchpadV2.getLaunch's `id`
@@ -37,7 +37,7 @@ type StaticExtra struct {
 	// it is set and msg.sender != tx.origin. An aggregator swap ALWAYS calls
 	// buy() from the executor contract, so msg.sender can never equal
 	// tx.origin on this path -- an eoaOnly launch is permanently unroutable
-	// and CalcAmountOut must refuse it outright rather than quote a trade
+	// and CalcAmtOut must refuse it outright rather than quote a trade
 	// that is guaranteed to revert. 74 of 283 live launches set this.
 	EoaOnly bool `json:"eoaOnly"`
 
@@ -114,14 +114,14 @@ type Extra struct {
 	Twap       *TwapReading   `json:"twap,omitempty"`
 }
 
-// SwapInfo carries the post-trade virtual reserves for UpdateBalance to
-// apply -- CalcAmountOut must not mutate pool state itself.
+// SwapInfo carries the post-trade virtual reserves for UpdateState to
+// apply -- CalcAmtOut must not mutate pool state itself.
 type SwapInfo struct {
 	NewVQuote *uint256.Int `json:"newVQuote"`
 	NewVToken *uint256.Int `json:"newVToken"`
 	// Graduates is true when this trade's post-trade mcap crosses
 	// GradMcapUsd8 -- mirrors StonkSafeLaunchpadV2._buy's `if (mcap >=
-	// l.gradMcapUsd8) _close(id, l);`. UpdateBalance sets Extra.Graduated.
+	// l.gradMcapUsd8) _close(id, l);`. UpdateState sets Extra.Graduated.
 	Graduates bool `json:"graduates"`
 }
 

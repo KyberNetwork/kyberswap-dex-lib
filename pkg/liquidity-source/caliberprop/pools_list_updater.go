@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -91,7 +90,7 @@ func (l *PoolsListUpdater) listPools(ctx context.Context, address string, start 
 		ABI:    caliberABI,
 		Target: address,
 		Method: methodGetAllPairIds,
-		Params: []any{big.NewInt(int64(start)), maxFetchPairCount},
+		Params: []any{uint256.NewInt(uint64(start)), maxFetchPairCount},
 	}, []any{&pairIds}).Call(); err != nil {
 		return nil, err
 	}

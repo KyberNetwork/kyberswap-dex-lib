@@ -1,7 +1,6 @@
 package iziswap
 
 import (
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/logger"
@@ -11,11 +10,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/iziswap/swap"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	PoolInfo swap.PoolInfoU256
 }
 
@@ -35,31 +33,25 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, ErrInvalidTokensLength
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(entityPool.Address)
+	sim.Info.Tokens = []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			BlockNumber: entityPool.BlockNumber,
-			Tokens:      []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address},
-			Reserves: []*big.Int{bignumber.NewBig10(entityPool.Reserves[0]),
-				bignumber.NewBig10(entityPool.Reserves[1])},
-		},
+		Sim:      sim,
 		PoolInfo: extra,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenIn, tokenOut := tokenAmountIn.Token, param.TokenOut
 	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if tokenInIndex < 0 || tokenOutIndex < 0 || tokenInIndex == tokenOutIndex {
 		return nil, ErrInvalidToken
-	}
-
-	tokenAmountInAmount, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmount
 	}
 
 	x2y := tokenIn < tokenOut
@@ -72,7 +64,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		swapFn = swap.SwapY2X
 	}
 
-	ret, err := swapFn(tokenAmountInAmount, ptLimit, p.PoolInfo)
+	ret, err := swapFn(&tokenAmountIn.Amount, ptLimit, p.PoolInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -82,13 +74,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		amountOut = ret.AmountY
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenAmountIn.Token,
+			Amount: *amountOut,
 		},
 		Gas: gasBase + gasPerCrossedLiqPt*ret.CrossedPoints,
 		SwapInfo: iZiSwapInfo{
@@ -99,17 +88,42 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut := param.TokenAmountOut
 	tokenIn, tokenOut := param.TokenIn, tokenAmountOut.Token
-	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
-	if tokenInIndex < 0 || tokenOutIndex < 0 || tokenInIndex == tokenOutIndex {
-		return nil, ErrInvalidToken
+	amountIn, filled, ret, err := p.swapExactOut(tokenIn, tokenOut, &tokenAmountOut.Amount)
+	if err != nil {
+		return nil, err
 	}
 
-	tokenAmountOutAmount, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrInvalidAmount
+	remaining := &pool.TokenAmt{Token: tokenOut}
+	// rounding can deliver more than asked: then nothing remains
+	if tokenAmountOut.Amount.Gt(filled) {
+		remaining.Amount.Sub(&tokenAmountOut.Amount, filled)
+	}
+
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{
+			Token:  tokenIn,
+			Amount: *amountIn,
+		},
+		RemainingTokenAmountOut: remaining,
+		Gas:                     gasBase + gasPerCrossedLiqPt*ret.CrossedPoints,
+		SwapInfo: iZiSwapInfo{
+			nextPoint:      ret.CurrentPoint,
+			nextLiquidity:  ret.Liquidity,
+			nextLiquidityX: ret.LiquidityX,
+		},
+	}, nil
+}
+
+// swapExactOut returns the input the swap for desired takes and the output it delivers, which can exceed desired
+// by rounding.
+func (p *PoolSimulator) swapExactOut(tokenIn, tokenOut string, desired *uint256.Int) (amountIn, filled *uint256.Int,
+	ret swap.SwapResult, err error) {
+	tokenInIndex, tokenOutIndex := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
+	if tokenInIndex < 0 || tokenOutIndex < 0 || tokenInIndex == tokenOutIndex {
+		return nil, nil, ret, ErrInvalidToken
 	}
 
 	x2y := tokenIn < tokenOut
@@ -122,67 +136,43 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		swapFn = swap.SwapY2XDesireX
 	}
 
-	ret, err := swapFn(tokenAmountOutAmount, ptLimit, p.PoolInfo)
+	// the swap consumes the amount it is given
+	ret, err = swapFn(new(uint256.Int).Set(desired), ptLimit, p.PoolInfo)
 	if err != nil {
-		return nil, err
+		return nil, nil, ret, err
 	}
-
-	amountIn := ret.AmountY
-	remainingAmountOut := new(big.Int)
 	if x2y {
-		amountIn = ret.AmountX
-		remainingAmountOut.Sub(tokenAmountOut.Amount, ret.AmountY.ToBig())
-	} else {
-		remainingAmountOut.Sub(tokenAmountOut.Amount, ret.AmountX.ToBig())
+		return ret.AmountX, ret.AmountY, ret, nil
 	}
-
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn.ToBig(),
-		},
-		RemainingTokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: remainingAmountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token: tokenAmountOut.Token,
-		},
-		Gas: gasBase + gasPerCrossedLiqPt*ret.CrossedPoints,
-		SwapInfo: iZiSwapInfo{
-			nextPoint:      ret.CurrentPoint,
-			nextLiquidity:  ret.Liquidity,
-			nextLiquidityX: ret.LiquidityX,
-		},
-	}, nil
+	return ret.AmountY, ret.AmountX, ret, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.PoolInfo.Liquidity = p.PoolInfo.Liquidity.Clone()
 	cloned.PoolInfo.LiquidityX = p.PoolInfo.LiquidityX.Clone()
 	return &cloned
 }
 
-// UpdateBalance updates pool state
+// UpdateState updates pool state
 // we should notice that,
 // unlike liquidity distribution,
 // limit orders may change more frequently, and often changed after each exchange
 // (if any limit order is dealt during that exchange)
 //
-// the function `UpdateBalance` which only change
+// the function `UpdateState` which only change
 // `currentPoint`, `liquidity` and `liquidityX` on currentPoint
 // is not enough to trace actual limit order distribution on the pool in time,
-// since then we may get inaccurate value of `amountOut` in `CalcAmountOut` if there
+// since then we may get inaccurate value of `amountOut` in `CalcAmtOut` if there
 // exists too many limit orders (especially around current point) on that pool
 //
 // that means, if there exists some limit orders around the current point of a pool
 // and we still want to get the value of `amountOut` as accurate as possible, we need
 // to call pool_tracker of that pool more frequently to update limit order distribution in time
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(iZiSwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for UniV3 pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for UniV3 pool, wrong swapInfo type")
 		return
 	}
 	p.PoolInfo.CurrentPoint = si.nextPoint

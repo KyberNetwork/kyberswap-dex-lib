@@ -1,6 +1,9 @@
 package utils
 
-import "math/big"
+import (
+	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
+	"github.com/holiman/uint256"
+)
 
 type Rounding int
 
@@ -9,20 +12,15 @@ const (
 	Floor
 )
 
-// MulDiv performs multiplication and division of big integers with specified rounding.
-func MulDiv(a, b, x *big.Int, rounding Rounding) *big.Int {
-	// res = (a * b) / x
-	res := new(big.Int).Mul(a, b)
-	res.Div(res, x)
-
-	// Check if the rounding is Ceil and there is a remainder
+// MulDiv returns a*b/x with the given rounding. A result above 2^256-1 saturates.
+func MulDiv(a, b, x *uint256.Int, rounding Rounding) *uint256.Int {
+	res := new(uint256.Int)
 	if rounding == Ceil {
-		remainder := new(big.Int).Mul(a, b)
-		remainder.Mod(remainder, x)
-		if remainder.Sign() > 0 {
-			res.Add(res, big.NewInt(1))
+		if v3Utils.MulDivRoundingUpV2(a, b, x, res) != nil {
+			res.SetAllOne()
 		}
+	} else if _, overflow := res.MulDivOverflow(a, b, x); overflow {
+		res.SetAllOne()
 	}
-
 	return res
 }

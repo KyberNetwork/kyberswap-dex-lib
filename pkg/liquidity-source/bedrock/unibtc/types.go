@@ -1,7 +1,7 @@
 package unibtc
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -14,10 +14,10 @@ type PoolExtra struct {
 	Paused           bool           `json:"paused"`
 	TokensPaused     []bool         `json:"tokensPaused"`
 	TokensAllowed    []bool         `json:"tokensAllowed"`
-	Caps             []*big.Int     `json:"caps"`
-	ExchangeRateBase *big.Int       `json:"exchangeRateBase"`
+	Caps             []*uint256.Int `json:"caps"`
+	ExchangeRateBase *uint256.Int   `json:"exchangeRateBase"`
 	SupplyFeeder     common.Address `json:"supplyFeeder"`
-	TokenUsedCaps    []*big.Int     `json:"tokenUsedCaps"`
+	TokenUsedCaps    []*uint256.Int `json:"tokenUsedCaps"`
 }
 
 type Gas struct {

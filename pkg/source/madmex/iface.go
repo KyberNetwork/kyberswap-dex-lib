@@ -5,7 +5,8 @@ package madmex
 
 import (
 	"context"
-	"math/big"
+
+	"github.com/holiman/uint256"
 )
 
 // IVaultReader reads vault smart contract
@@ -49,5 +50,5 @@ type IPancakePairReader interface {
 
 type IFastPriceFeed interface {
 	GetVersion() int
-	GetPrice(token string, refPrice *big.Int, maximise bool) *big.Int
+	GetPrice(token string, refPrice *uint256.Int, maximise bool) *uint256.Int
 }

@@ -5,6 +5,9 @@ import (
 	"strings"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
@@ -33,6 +36,13 @@ var flapTokenCirculatingSupplyChangedEventTopic = portalABI.Events["FlapTokenCir
 // waiting for the next interval/trade-triggered refresh.
 var launchedToDEXEventTopic = portalABI.Events["LaunchedToDEX"].ID
 
+// tokenCreatedLog is TokenCreated's data; ethabi needs every argument declared.
+type tokenCreatedLog struct {
+	Ts, Nonce          uint256.Int
+	Creator, Token     common.Address
+	Name, Symbol, Meta string
+}
+
 // PoolFactory is the live pool-discovery path: it decodes Portal's TokenCreated event so a newly
 // launched token appears the block it is created, instead of waiting for the next
 // graduatinghot-board bootstrap pass (which is a one-shot backfill only, see pool_list_updater.go -
@@ -59,17 +69,11 @@ func (f *PoolFactory) IsEventSupported(topic common.Hash) bool {
 // tracker never refetches) but Extra is left empty for the tracker's first cycle to fill, same as the
 // pool_list_updater.go path.
 func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error) {
-	unpacked, err := portalABI.Events["TokenCreated"].Inputs.Unpack(event.Data)
-	if err != nil {
+	var created tokenCreatedLog
+	if err := ethabi.UnpackArgs(portalABI.Events["TokenCreated"].Inputs, &created, event.Data); err != nil {
 		return nil, err
 	}
-	if len(unpacked) < 4 {
-		return nil, ErrInvalidEvent
-	}
-	tokenAddress, ok := unpacked[3].(common.Address)
-	if !ok {
-		return nil, ErrInvalidEvent
-	}
+	tokenAddress := created.Token
 
 	var stateResult tokenStateV8Result
 	if _, err := f.ethrpcClient.NewRequest().SetContext(context.Background()).
@@ -129,44 +133,30 @@ func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, event
 	var tokenAddress common.Address
 	switch event.Topics[0] {
 	case tokenCreatedEventTopic:
-		unpacked, err := portalABI.Events["TokenCreated"].Inputs.Unpack(event.Data)
-		if err != nil {
+		var ev tokenCreatedLog
+		if err := ethabi.UnpackArgs(portalABI.Events["TokenCreated"].Inputs, &ev, event.Data); err != nil {
 			return nil, err
 		}
-		if len(unpacked) < 4 {
-			return nil, ErrInvalidEvent
-		}
-		addr, ok := unpacked[3].(common.Address)
-		if !ok {
-			return nil, ErrInvalidEvent
-		}
-		tokenAddress = addr
+		tokenAddress = ev.Token
 	case flapTokenCirculatingSupplyChangedEventTopic:
-		unpacked, err := portalABI.Events["FlapTokenCirculatingSupplyChanged"].Inputs.Unpack(event.Data)
-		if err != nil {
+		var ev struct {
+			Token     common.Address
+			NewSupply uint256.Int
+		}
+		if err := ethabi.UnpackArgs(portalABI.Events["FlapTokenCirculatingSupplyChanged"].Inputs, &ev,
+			event.Data); err != nil {
 			return nil, err
 		}
-		if len(unpacked) < 1 {
-			return nil, ErrInvalidEvent
-		}
-		addr, ok := unpacked[0].(common.Address)
-		if !ok {
-			return nil, ErrInvalidEvent
-		}
-		tokenAddress = addr
+		tokenAddress = ev.Token
 	case launchedToDEXEventTopic:
-		unpacked, err := portalABI.Events["LaunchedToDEX"].Inputs.Unpack(event.Data)
-		if err != nil {
+		var ev struct {
+			Token, Pool common.Address
+			Amount, Eth uint256.Int
+		}
+		if err := ethabi.UnpackArgs(portalABI.Events["LaunchedToDEX"].Inputs, &ev, event.Data); err != nil {
 			return nil, err
 		}
-		if len(unpacked) < 1 {
-			return nil, ErrInvalidEvent
-		}
-		addr, ok := unpacked[0].(common.Address)
-		if !ok {
-			return nil, ErrInvalidEvent
-		}
-		tokenAddress = addr
+		tokenAddress = ev.Token
 	default:
 		return nil, ErrInvalidEvent
 	}

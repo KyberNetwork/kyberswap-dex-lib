@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -64,9 +65,8 @@ func TestListAndTrack_Mainnet(t *testing.T) {
 					AddCall(&ethrpc.Call{ABI: estimateSwapABI, Target: p.Address, Method: "estimateSwap",
 						Params: []any{idxIn == 1, amountIn}}, []any{&est}).Call()
 				require.NoError(t, err)
-				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: p.Tokens[idxIn].Address, Amount: amountIn},
-					TokenOut:      p.Tokens[1-idxIn].Address})
+				res, err := testutil.CalcAmountOutNative(sim,
+					pool.TokenAmount{Token: p.Tokens[idxIn].Address, Amount: amountIn}, p.Tokens[1-idxIn].Address, nil)
 				if err != nil {
 					t.Logf("%s idxIn=%d in=%v: sim err=%v est=%v", p.Address, idxIn, amountIn, err, est.Result)
 					require.Zero(t, est.Result.AmountOut.Sign(), p.Address) // chain must agree it is unfillable

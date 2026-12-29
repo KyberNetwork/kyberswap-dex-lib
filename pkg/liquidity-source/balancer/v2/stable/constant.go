@@ -16,6 +16,8 @@ const (
 	poolMethodGetAmplificationParameter = "getAmplificationParameter"
 	poolMethodGetVault                  = "getVault"
 	poolMethodGetScalingFactors         = "getScalingFactors"
+	poolMethodGetPriceRateCache         = "getPriceRateCache"
+	poolMethodUpdatePriceRateCache      = "updatePriceRateCache"
 
 	protocolMethodGetSwapFeePercentage = "getSwapFeePercentage"
 

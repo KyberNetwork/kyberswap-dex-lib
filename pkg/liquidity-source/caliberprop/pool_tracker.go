@@ -39,7 +39,7 @@ func (t *PoolTracker) GetNewPoolState(
 	token0, token1 := common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)
 
 	var balances struct {
-		ReserveX, ReserveY *big.Int
+		ReserveX, ReserveY *uint256.Int
 	}
 	address, pairID := staticExtra.Address, common.HexToHash(p.Address)
 	for i, xor := range common.HexToAddress(address) {
@@ -56,16 +56,18 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 	blockNumber := resp.BlockNumber
 
-	points0 := ladder.SamplePoints(p, 0, balances.ReserveX, balances.ReserveY)
-	points1 := ladder.SamplePoints(p, 1, balances.ReserveY, balances.ReserveX)
+	if balances.ReserveX == nil || balances.ReserveY == nil {
+		return p, ErrNoBalances
+	}
+	// An unscalable grid is empty, so that direction quotes nothing.
+	points0, _ := ladder.SamplePointsU256(p, 0, balances.ReserveX, balances.ReserveY)
+	points1, _ := ladder.SamplePointsU256(p, 1, balances.ReserveY, balances.ReserveX)
 	ladders, err := t.probeQuotes(ctx, address, pairID, token0, token1, points0, points1, blockNumber)
 	if err != nil {
 		return p, err
 	}
-	r0, r1 := uint256.MustFromBig(balances.ReserveX), uint256.MustFromBig(balances.ReserveY)
-
 	extra := ladder.Extra{Ladders: ladders}
-	return t.persist(p, extra, r0, r1, blockNumber), nil
+	return t.persist(p, extra, balances.ReserveX, balances.ReserveY, blockNumber), nil
 }
 
 func (t *PoolTracker) probeQuotes(
@@ -73,7 +75,7 @@ func (t *PoolTracker) probeQuotes(
 	contract string,
 	pairID common.Hash,
 	token0, token1 common.Address,
-	grid0, grid1 []*big.Int,
+	grid0, grid1 []*uint256.Int,
 	blockNumber *big.Int,
 ) ([2][]ladder.Point, error) {
 	requests := make([]quoteCallArg, 0, len(grid0)+len(grid1))
@@ -97,18 +99,21 @@ func (t *PoolTracker) probeQuotes(
 		return [2][]ladder.Point{}, err
 	}
 
+	if len(results) != len(requests) { // batchQuote itself reverted
+		return [2][]ladder.Point{}, ErrNoQuotes
+	}
 	ladder0, ladder1 := collectLadder(grid0, results), collectLadder(grid1, results[len(grid0):])
 	return [2][]ladder.Point{ladder0, ladder1}, nil
 }
 
-func collectLadder(grid []*big.Int, results []quoteCallResult) []ladder.Point {
-	outputs := make([]*big.Int, len(results))
+func collectLadder(grid []*uint256.Int, results []quoteCallResult) []ladder.Point {
+	outputs := make([]*uint256.Int, len(results))
 	for i, res := range results {
 		if res.Success {
 			outputs[i] = res.AmountOut
 		}
 	}
-	return ladder.CollectLadder(grid, outputs)
+	return ladder.CollectLadderU256(grid, outputs)
 }
 
 func (t *PoolTracker) persist(p entity.Pool, extra ladder.Extra, r0, r1 *uint256.Int, blockNumber *big.Int) entity.Pool {

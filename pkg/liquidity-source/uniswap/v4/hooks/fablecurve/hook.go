@@ -13,6 +13,7 @@ package fablecurve
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -76,11 +77,11 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 // initialised reads as all zero (cannot happen for a pool that exists with this hook): it keeps nothing, so
 // BeforeSwap refuses to price it rather than quote a fee the pool would not charge.
 func extraFromPoolInfo(raw *poolInfoRaw) Extra {
-	if raw.FeePips == nil || raw.FeePips.Sign() == 0 || !raw.FeePips.IsUint64() ||
-		raw.LaunchedAt == nil || !raw.LaunchedAt.IsInt64() {
+	if raw.FeePips == nil || raw.FeePips.IsZero() || !raw.FeePips.IsUint64() ||
+		raw.LaunchedAt == nil || !raw.LaunchedAt.IsUint64() || raw.LaunchedAt.Uint64() > math.MaxInt64 {
 		return Extra{}
 	}
-	return Extra{FeePips: uint32(raw.FeePips.Uint64()), LaunchedAt: raw.LaunchedAt.Int64()}
+	return Extra{FeePips: uint32(raw.FeePips.Uint64()), LaunchedAt: int64(raw.LaunchedAt.Uint64())}
 }
 
 // BeforeSwap mirrors FableHook.beforeSwap: no deltas, only the LP fee override, plus the locker checkpoint's gas.

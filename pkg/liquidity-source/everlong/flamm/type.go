@@ -1,8 +1,6 @@
 package everlongflamm
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -99,10 +97,10 @@ type tokenConfig struct {
 	Decimals         uint8          `abi:"decimals"`
 	SwapPriceBandWad uint64         `abi:"swapPriceBandWad"`
 	FeeFloorWad      uint64         `abi:"feeFloorWad"`
-	MaxSwapNotional  *big.Int       `abi:"maxSwapNotional"`
-	ReserveTarget    *big.Int       `abi:"reserveTarget"`
-	MinSupplyBatch   *big.Int       `abi:"minSupplyBatch"`
-	Held             *big.Int       `abi:"held"`
+	MaxSwapNotional  *uint256.Int   `abi:"maxSwapNotional"`
+	ReserveTarget    *uint256.Int   `abi:"reserveTarget"`
+	MinSupplyBatch   *uint256.Int   `abi:"minSupplyBatch"`
+	Held             *uint256.Int   `abi:"held"`
 	Partner          uint8          `abi:"partner"`
 	PairId           uint8          `abi:"pairId"`
 	DebtFree         bool           `abi:"debtFree"`
@@ -113,22 +111,22 @@ type tokenConfigResult struct {
 }
 
 type tradableResult struct {
-	Tradable      *big.Int `abi:"tradable"`
-	HookPairs     *big.Int `abi:"hookPairs"`
-	OperatorPairs *big.Int `abi:"operatorPairs"`
-	PendingPairs  *big.Int `abi:"pendingPairs"`
-	ExecutableAt  *big.Int `abi:"executableAt"`
+	Tradable      *uint256.Int `abi:"tradable"`
+	HookPairs     *uint256.Int `abi:"hookPairs"`
+	OperatorPairs *uint256.Int `abi:"operatorPairs"`
+	PendingPairs  *uint256.Int `abi:"pendingPairs"`
+	ExecutableAt  uint64       `abi:"executableAt"`
 }
 
 type pairHookResult struct {
 	Hook common.Address `abi:"hook"`
-	Mask *big.Int       `abi:"mask"`
+	Mask *uint256.Int   `abi:"mask"`
 }
 
 type laneResult struct {
-	LaneWord   *big.Int `abi:"laneWord"`
-	LaneConfig *big.Int `abi:"laneConfig"`
-	Pending    *big.Int `abi:"pending"`
+	LaneWord   *uint256.Int `abi:"laneWord"`
+	LaneConfig *uint256.Int `abi:"laneConfig"`
+	Pending    *uint256.Int `abi:"pending"`
 }
 
 // venueView is the Router's record of one of a pool's lending venues (IMMRouter.VenueView): the source reads its
@@ -144,8 +142,8 @@ type venueView struct {
 	BorrowEnabled    bool           `abi:"borrowEnabled"`
 	SupplyEnabled    bool           `abi:"supplyEnabled"`
 	Status           uint8          `abi:"status"`
-	DebtCap          *big.Int       `abi:"debtCap"`
-	SupplyCap        *big.Int       `abi:"supplyCap"`
+	DebtCap          *uint256.Int   `abi:"debtCap"`
+	SupplyCap        *uint256.Int   `abi:"supplyCap"`
 	MaxBorrowRateWad uint64         `abi:"maxBorrowRateWad"`
 }
 

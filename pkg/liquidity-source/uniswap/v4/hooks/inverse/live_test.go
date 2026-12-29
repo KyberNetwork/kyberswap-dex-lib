@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -77,7 +78,7 @@ func TestRobinhoodDeployment(t *testing.T) {
 		receipt, e := client.TransactionReceipt(ctx, hash)
 		require.NoError(t, e)
 		require.Equal(t, uint64(1), receipt.Status)
-		before := track(new(big.Int).Sub(receipt.BlockNumber, n(1)))
+		before := track(new(big.Int).Sub(receipt.BlockNumber, big.NewInt(1)))
 		after := track(receipt.BlockNumber)
 		// Local transitions retain the refresh block; the next refresh advances it.
 		after.BlockNumber = before.BlockNumber
@@ -92,11 +93,11 @@ func TestRobinhoodDeployment(t *testing.T) {
 		}
 		require.NotNil(t, output)
 		input := new(big.Int).SetUint64(launch.Plan.BuyAmount)
-		quoted, next, e := quote(before, !inverse0, input)
+		quoted, next, e := quote(before, !inverse0, uint256.MustFromBig(input))
 		require.NoError(t, e)
 		require.Equal(t, output.String(), quoted.String())
 		require.Equal(t, after, next, "all modeled state fields must match mined execution")
-		fixtures = append(fixtures, vector{Name: "robinhood-buy-" + strconv.Itoa(i+1), Before: before, After: after, ZeroForOne: !inverse0, Input: *u(input), Output: *u(output), Success: true})
+		fixtures = append(fixtures, vector{Name: "robinhood-buy-" + strconv.Itoa(i+1), Before: before, After: after, ZeroForOne: !inverse0, Input: *uint256.MustFromBig(input), Output: *uint256.MustFromBig(output), Success: true})
 		t.Logf("block %d tx %s: output=%s; all modeled fields match", receipt.BlockNumber.Uint64(), hash.Hex(), output)
 	}
 	if out := os.Getenv("INVERSE_LIVE_FIXTURE_OUT"); out != "" {

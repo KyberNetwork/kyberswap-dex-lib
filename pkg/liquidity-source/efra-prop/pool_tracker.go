@@ -8,13 +8,14 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -52,7 +53,7 @@ func (t *PoolTracker) GetNewPoolState(
 
 	// Balances are the only reserve the venue exposes (it holds every market's inventory),
 	// and they size the probe grid and cap each direction's payout.
-	var balances [2]*big.Int
+	var balances [2]*uint256.Int
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	for i, token := range tokens {
 		req.AddCall(&ethrpc.Call{ABI: abi.Erc20ABI, Target: token.Hex(), Method: "balanceOf",
@@ -66,9 +67,10 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, ErrNoBlockNumber
 	}
 
-	points := [2][]*big.Int{
-		ladder.SamplePoints(p, 0, balances[0], balances[1]),
-		ladder.SamplePoints(p, 1, balances[1], balances[0]),
+	var points [2][]*uint256.Int
+	for dir := range points {
+		// An unscalable grid is empty, so that direction quotes nothing.
+		points[dir], _ = ladder.SamplePointsU256(p, dir, balances[dir], balances[1-dir])
 	}
 	outputs, err := t.probeQuotes(ctx, venue, tokens, points, common.HexToAddress(staticExtra.Taker), resp.BlockNumber)
 	if err != nil {
@@ -79,8 +81,8 @@ func (t *PoolTracker) GetNewPoolState(
 		t.applyBuffer(outputs[dir])
 	}
 	ladders := [2][]ladder.Point{
-		ladder.CollectLadder(points[0], outputs[0]),
-		ladder.CollectLadder(points[1], outputs[1]),
+		ladder.CollectLadderU256(points[0], outputs[0]),
+		ladder.CollectLadderU256(points[1], outputs[1]),
 	}
 
 	extraBytes, err := json.Marshal(ladder.Extra{Ladders: ladders})
@@ -102,16 +104,16 @@ func (t *PoolTracker) GetNewPoolState(
 // update, and mixing blocks would build a ladder out of two different curves.
 func (t *PoolTracker) probeQuotes(
 	ctx context.Context, venue common.Address, tokens [2]common.Address,
-	points [2][]*big.Int, taker common.Address, blockNumber *big.Int,
-) ([2][]*big.Int, error) {
-	var outputs [2][]*big.Int
+	points [2][]*uint256.Int, taker common.Address, blockNumber *big.Int,
+) ([2][]*uint256.Int, error) {
+	var outputs [2][]*uint256.Int
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
 	callCount := 0
 	for dir := range points {
 		tokenIn, tokenOut := tokens[dir], tokens[1-dir]
-		outputs[dir] = make([]*big.Int, len(points[dir]))
+		outputs[dir] = make([]*uint256.Int, len(points[dir]))
 		for i, pt := range points[dir] {
-			outputs[dir][i] = new(big.Int)
+			outputs[dir][i] = new(uint256.Int)
 			req.AddCall(&ethrpc.Call{ABI: venueABI, Target: venue.Hex(), Method: "quoteExactIn",
 				Params: []any{tokenIn, tokenOut, pt, taker}}, []any{&outputs[dir][i]})
 			callCount++
@@ -126,21 +128,21 @@ func (t *PoolTracker) probeQuotes(
 	return outputs, nil
 }
 
-func (t *PoolTracker) applyBuffer(results []*big.Int) {
+func (t *PoolTracker) applyBuffer(results []*uint256.Int) {
 	if t.cfg.Buffer <= 0 {
 		return
 	}
-	buf := big.NewInt(t.cfg.Buffer)
+	buf := uint256.NewInt(uint64(t.cfg.Buffer))
 	for _, r := range results {
 		if r != nil {
-			bignumber.MulDivDown(r, r, buf, bignumber.BasisPoint)
+			big256.MulDivDown(r, r, buf, big256.UBasisPoint)
 		}
 	}
 }
 
-func balStr(v *big.Int) string {
+func balStr(v *uint256.Int) string {
 	if v == nil {
 		return "0"
 	}
-	return v.String()
+	return v.Dec()
 }

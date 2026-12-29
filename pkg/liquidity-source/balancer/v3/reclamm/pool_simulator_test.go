@@ -2,13 +2,18 @@ package reclamm
 
 import (
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/math"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -57,11 +62,11 @@ func TestCalcAmountOutInRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(poolSimInRange, pool.TokenAmount{
-					Token:  entityPoolInRange.Tokens[tc.tokenInIdx].Address,
+					Token:  strings.ToLower(entityPoolInRange.Tokens[tc.tokenInIdx].Address),
 					Amount: tc.amountIn,
-				}, entityPoolInRange.Tokens[tc.tokenOutIdx].Address, nil)
+				}, strings.ToLower(entityPoolInRange.Tokens[tc.tokenOutIdx].Address), nil)
 			})
 			tc.expectedError(t, err)
 			if err == nil {
@@ -100,11 +105,11 @@ func TestCalcAmountOutOutOfRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
 				return testutil.CalcAmountOutNative(poolSimOutOfRange, pool.TokenAmount{
-					Token:  entityPoolOutOfRange.Tokens[tc.tokenInIdx].Address,
+					Token:  strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenInIdx].Address),
 					Amount: tc.amountIn,
-				}, entityPoolOutOfRange.Tokens[tc.tokenOutIdx].Address, nil)
+				}, strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenOutIdx].Address), nil)
 			})
 			tc.expectedError(t, err)
 			if err == nil {
@@ -143,13 +148,13 @@ func TestCalcAmountInInRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return poolSimInRange.CalcAmountIn(pool.CalcAmountInParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return testutil.CalcAmountInNative(poolSimInRange, testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{
-						Token:  entityPoolInRange.Tokens[tc.tokenOutIdx].Address,
+						Token:  strings.ToLower(entityPoolInRange.Tokens[tc.tokenOutIdx].Address),
 						Amount: tc.amountOut,
 					},
-					TokenIn: entityPoolInRange.Tokens[tc.tokenInIdx].Address,
+					TokenIn: strings.ToLower(entityPoolInRange.Tokens[tc.tokenInIdx].Address),
 				})
 			})
 			tc.expectedError(t, err)
@@ -189,13 +194,13 @@ func TestCalcAmountInOutOfRange(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return poolSimOutOfRange.CalcAmountIn(pool.CalcAmountInParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return testutil.CalcAmountInNative(poolSimOutOfRange, testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{
-						Token:  entityPoolOutOfRange.Tokens[tc.tokenOutIdx].Address,
+						Token:  strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenOutIdx].Address),
 						Amount: tc.amountOut,
 					},
-					TokenIn: entityPoolOutOfRange.Tokens[tc.tokenInIdx].Address,
+					TokenIn: strings.ToLower(entityPoolOutOfRange.Tokens[tc.tokenInIdx].Address),
 				})
 			})
 			tc.expectedError(t, err)
@@ -208,5 +213,34 @@ func TestCalcAmountInOutOfRange(t *testing.T) {
 
 func TestCalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, poolSimInRange)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSimInRange})
+}
+
+// The first swap of a block stores the virtual balances and the block time, so a later swap in the block uses the same
+// virtual balances on the new real balances.
+func TestSecondSwapKeepsVirtualBalances(t *testing.T) {
+	t.Parallel()
+	var extra Extra
+	require.NoError(t, json.Unmarshal([]byte(entityPoolOutOfRange.Extra), &extra))
+	require.False(t, extra.LastTimestamp.Eq(extra.CurrentTimestamp))
+	before := extra.BalancesLiveScaled18
+	stored, err := math.ReClammMath.ComputeCurrentVirtualBalances(extra.CurrentTimestamp, before,
+		extra.LastVirtualBalances[0], extra.LastVirtualBalances[1], extra.DailyPriceShiftBase, extra.LastTimestamp,
+		extra.CenterednessMargin, &math.PriceRatioState{
+			PriceRatioUpdateStartTime: extra.PriceRatioUpdateStartTime,
+			PriceRatioUpdateEndTime:   extra.PriceRatioUpdateEndTime,
+			StartFourthRootPriceRatio: extra.StartFourthRootPriceRatio,
+			EndFourthRootPriceRatio:   extra.EndFourthRootPriceRatio,
+		})
+	require.NoError(t, err)
+
+	after := []*uint256.Int{new(uint256.Int).Rsh(before[0], 1), new(uint256.Int).Lsh(before[1], 1)}
+	amountIn := uint256.NewInt(1e15)
+	want, err := math.ReClammMath.ComputeOutGivenIn(after, stored.CurrentVirtualBalanceA, stored.CurrentVirtualBalanceB,
+		1, 0, amountIn)
+	require.NoError(t, err)
+	got, err := poolSimOutOfRange.OnSwap(shared.PoolSwapParams{Kind: shared.ExactIn, BalancesScaled18: after,
+		IndexIn: 1, IndexOut: 0, AmountGivenScaled18: amountIn})
+	require.NoError(t, err)
+	assert.Equal(t, want.Dec(), got.Dec())
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -185,7 +186,7 @@ func TestQuoteParity_Live(t *testing.T) {
 				require.NoError(t, err)
 
 				for i, size := range sizes {
-					res, simErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
+					res, simErr := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(size)},
 						TokenOut:      tokenOut,
 					})

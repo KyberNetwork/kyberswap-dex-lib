@@ -18,7 +18,7 @@ var _ = pool.RegisterFactory(DexType, NewPoolSimulator)
 const swapGas = 112_031
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	curve       curve
 	staleCheck  bool
 	expiresAtMs int64
@@ -45,7 +45,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, errInvalidSnapshot
 	}
 	sim := &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address: p.Address, Type: DexType, Exchange: p.Exchange, BlockNumber: p.BlockNumber,
 			Tokens: []string{p.Tokens[0].Address, p.Tokens[1].Address},
 		}},
@@ -185,8 +185,6 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 func (s *PoolSimulator) GetReserves() []uint256.Int {
 	return []uint256.Int{s.curve.snapshot.Reserve0, s.curve.snapshot.Reserve1}
 }
-
-func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int { return nil }
 
 // PoolMeta gives the encoder the swapExactIn direction.
 type PoolMeta struct {

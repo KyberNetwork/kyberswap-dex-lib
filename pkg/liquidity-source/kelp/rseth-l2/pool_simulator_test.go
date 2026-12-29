@@ -19,7 +19,7 @@ var (
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[int]map[int]map[string]string{
 		0: {
 			2: {
 				"1000000000000000000": "1151693789202348101", //
@@ -35,7 +35,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 func TestPoolSimulator_CalcAmountOut_1(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[int]map[int]map[string]string{
 		0: {
 			1: {
 				"1000000000000000000": "",
@@ -51,7 +51,7 @@ func TestPoolSimulator_CalcAmountOut_1(t *testing.T) {
 
 func TestPoolSimulator_CalcAmountOut_2(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[int]map[int]map[string]string{
 		1: {
 			0: {
 				"1000000000000000000": "",

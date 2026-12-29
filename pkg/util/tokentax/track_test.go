@@ -389,13 +389,13 @@ func TestTrack(t *testing.T) {
 			"nothing delivered: as it is": {probed(0, 10000, 10000), probeAmount, 10000},
 			"buy rounded to 10000":        {probed(0, 10000, 200), probeAmount, 10000},
 		} {
-			got := coarse(tc.tax, big.NewInt(tc.amount))
-			assert.EqualValues(t, tc.sell, got.SellBps.Int64(), name)
+			got := coarse(tc.tax, uint256.NewInt(uint64(tc.amount)))
+			assert.EqualValues(t, tc.sell, got.SellBps.Uint64(), name)
 			assert.Equal(t, tc.tax.Status, got.Status, name)
 			assert.Equal(t, tc.tax.BuyBps, got.BuyBps, name)
 		}
-		assert.EqualValues(t, 10000, coarse(probed(0, 9999, 9000), big.NewInt(probeAmount)).SellBps.Int64())
-		assert.EqualValues(t, 300, coarse(probed(0, 0, 300), big.NewInt(probeAmount)).SellBps.Int64(), "BasisPoint not aliased")
+		assert.EqualValues(t, 10000, coarse(probed(0, 9999, 9000), uint256.NewInt(probeAmount)).SellBps.Uint64())
+		assert.EqualValues(t, 300, coarse(probed(0, 0, 300), uint256.NewInt(probeAmount)).SellBps.Uint64(), "BasisPoint not aliased")
 	})
 
 	t.Run("an older probe's record keeps its buy rate, not its sell, due or not; a miss too", func(t *testing.T) {

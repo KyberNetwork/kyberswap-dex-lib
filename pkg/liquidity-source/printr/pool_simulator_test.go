@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -63,7 +64,7 @@ func TestPoolSimulator_CalcAmountOut_Buy(t *testing.T) {
 	// Spend 0.01 ETH to buy tokens
 	amountIn := mustFromDecimal("10000000000000000") // 0.01e18
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: amountIn.ToBig()},
 		TokenOut:      testToken,
 	})
@@ -71,11 +72,11 @@ func TestPoolSimulator_CalcAmountOut_Buy(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.TokenAmountOut.Amount.Sign() > 0, "should receive tokens")
 	assert.Equal(t, testToken, result.TokenAmountOut.Token)
-	assert.True(t, result.Fee.Amount.Sign() > 0, "should have fee")
 
 	// Verify swap info (buy = not sell)
 	swapInfo := result.SwapInfo.(*SwapInfo)
 	assert.False(t, swapInfo.IsSell)
+	assert.True(t, swapInfo.reserveDelta.Lt(amountIn), "should have fee")
 }
 
 func TestPoolSimulator_CalcAmountOut_Sell(t *testing.T) {
@@ -87,7 +88,7 @@ func TestPoolSimulator_CalcAmountOut_Sell(t *testing.T) {
 	// Sell 1 token
 	amountIn := mustFromDecimal("1000000000000000000") // 1e18
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken, Amount: amountIn.ToBig()},
 		TokenOut:      testBasePair,
 	})
@@ -95,10 +96,10 @@ func TestPoolSimulator_CalcAmountOut_Sell(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.TokenAmountOut.Amount.Sign() > 0, "should receive basePair")
 	assert.Equal(t, testBasePair, result.TokenAmountOut.Token)
-	assert.True(t, result.Fee.Amount.Sign() > 0, "should have fee")
 
 	swapInfo := result.SwapInfo.(*SwapInfo)
 	assert.True(t, swapInfo.IsSell)
+	assert.True(t, swapInfo.reserveDelta.ToBig().Cmp(result.TokenAmountOut.Amount) > 0, "should have fee")
 }
 
 func TestPoolSimulator_CalcAmountOut_Paused(t *testing.T) {
@@ -108,7 +109,7 @@ func TestPoolSimulator_CalcAmountOut_Paused(t *testing.T) {
 
 	amountIn := mustFromDecimal("10000000000000000")
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: amountIn.ToBig()},
 		TokenOut:      testToken,
 	})
@@ -123,7 +124,7 @@ func TestPoolSimulator_CalcAmountOut_Graduated(t *testing.T) {
 
 	amountIn := mustFromDecimal("10000000000000000")
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: amountIn.ToBig()},
 		TokenOut:      testToken,
 	})
@@ -136,7 +137,7 @@ func TestPoolSimulator_CalcAmountOut_InvalidToken(t *testing.T) {
 	completionThreshold := mustFromDecimal("500000000000000000000000000")
 	sim := makeTestPool(t, reserve, completionThreshold, 100, false)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xinvalid", Amount: big.NewInt(1)},
 		TokenOut:      testToken,
 	})
@@ -149,7 +150,7 @@ func TestPoolSimulator_CalcAmountOut_ZeroAmount(t *testing.T) {
 	completionThreshold := mustFromDecimal("500000000000000000000000000")
 	sim := makeTestPool(t, reserve, completionThreshold, 100, false)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: big.NewInt(0)},
 		TokenOut:      testToken,
 	})
@@ -165,7 +166,7 @@ func TestPoolSimulator_CalcAmountIn_Buy(t *testing.T) {
 	// Want exactly 1e18 tokens
 	amountOut := mustFromDecimal("1000000000000000000")
 
-	result, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testToken, Amount: amountOut.ToBig()},
 		TokenIn:        testBasePair,
 	})
@@ -184,7 +185,7 @@ func TestPoolSimulator_CalcAmountIn_Sell(t *testing.T) {
 	// Want exactly 0.001 ETH out
 	amountOut := mustFromDecimal("1000000000000000") // 0.001e18
 
-	result, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testBasePair, Amount: amountOut.ToBig()},
 		TokenIn:        testToken,
 	})
@@ -203,16 +204,15 @@ func TestPoolSimulator_UpdateBalance_Buy(t *testing.T) {
 
 	// Simulate a buy
 	amountIn := mustFromDecimal("10000000000000000")
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: amountIn.ToBig()},
 		TokenOut:      testToken,
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testBasePair, Amount: amountIn.ToBig()},
 		TokenAmountOut: *result.TokenAmountOut,
-		Fee:            *result.Fee,
 		SwapInfo:       result.SwapInfo,
 	})
 
@@ -230,16 +230,15 @@ func TestPoolSimulator_UpdateBalance_Sell(t *testing.T) {
 
 	// Simulate a sell
 	amountIn := mustFromDecimal("1000000000000000000")
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken, Amount: amountIn.ToBig()},
 		TokenOut:      testBasePair,
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testToken, Amount: amountIn.ToBig()},
 		TokenAmountOut: *result.TokenAmountOut,
-		Fee:            *result.Fee,
 		SwapInfo:       result.SwapInfo,
 	})
 
@@ -273,7 +272,7 @@ func TestPoolSimulator_ConsecutiveSwaps(t *testing.T) {
 	var prevTokensOut *big.Int
 
 	for i := range 3 {
-		result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: buyAmount.ToBig()},
 			TokenOut:      testToken,
 		})
@@ -287,10 +286,9 @@ func TestPoolSimulator_ConsecutiveSwaps(t *testing.T) {
 		}
 		prevTokensOut = result.TokenAmountOut.Amount
 
-		sim.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: testBasePair, Amount: buyAmount.ToBig()},
 			TokenAmountOut: *result.TokenAmountOut,
-			Fee:            *result.Fee,
 			SwapInfo:       result.SwapInfo,
 		})
 	}
@@ -305,7 +303,7 @@ func TestPoolSimulator_CalcAmountOut_Buy_RemainingIn(t *testing.T) {
 	// Spend a large amount - most should be returned as remaining
 	amountIn := mustFromDecimal("10000000000000000000") // 10 ETH
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: amountIn.ToBig()},
 		TokenOut:      testToken,
 	})
@@ -330,7 +328,7 @@ func TestPoolSimulator_CalcAmountOut_Sell_RemainingIn(t *testing.T) {
 	// Try to sell way more tokens than issued supply
 	amountIn := mustFromDecimal("999000000000000000000000000") // nearly 1e27
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken, Amount: amountIn.ToBig()},
 		TokenOut:      testBasePair,
 	})
@@ -354,7 +352,7 @@ func TestPoolSimulator_CalcAmountIn_Sell_ZeroReserve(t *testing.T) {
 	// Want some basePair out by selling tokens, but reserve is 0 (no issued supply)
 	amountOut := mustFromDecimal("1000000000000000") // 0.001 ETH
 
-	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testBasePair, Amount: amountOut.ToBig()},
 		TokenIn:        testToken,
 	})
@@ -370,16 +368,15 @@ func TestPoolSimulator_UpdateBalance_BuySellConsistency(t *testing.T) {
 
 	// Buy tokens
 	buyAmount := mustFromDecimal("1000000000000000000") // 1 ETH
-	buyResult, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	buyResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: buyAmount.ToBig()},
 		TokenOut:      testToken,
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testBasePair, Amount: buyAmount.ToBig()},
 		TokenAmountOut: *buyResult.TokenAmountOut,
-		Fee:            *buyResult.Fee,
 		SwapInfo:       buyResult.SwapInfo,
 	})
 
@@ -388,16 +385,15 @@ func TestPoolSimulator_UpdateBalance_BuySellConsistency(t *testing.T) {
 
 	// Now sell all the tokens we bought back
 	tokensReceived := buyResult.TokenAmountOut.Amount
-	sellResult, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	sellResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testToken, Amount: tokensReceived},
 		TokenOut:      testBasePair,
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testToken, Amount: tokensReceived},
 		TokenAmountOut: *sellResult.TokenAmountOut,
-		Fee:            *sellResult.Fee,
 		SwapInfo:       sellResult.SwapInfo,
 	})
 
@@ -453,13 +449,13 @@ func TestPoolSimulator_MultipleCurves(t *testing.T) {
 
 	amountIn := mustFromDecimal("100000000000000000") // 0.1 ETH
 
-	result1, err := sim1.CalcAmountOut(pool.CalcAmountOutParams{
+	result1, err := testutil.LegacySim{IPoolSim: sim1}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: amountIn.ToBig()},
 		TokenOut:      testToken,
 	})
 	require.NoError(t, err)
 
-	result3, err := sim3.CalcAmountOut(pool.CalcAmountOutParams{
+	result3, err := testutil.LegacySim{IPoolSim: sim3}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: amountIn.ToBig()},
 		TokenOut:      testToken,
 	})
@@ -478,7 +474,7 @@ func TestPoolSimulator_CalcAmountOut_SwapInfoReserveDelta(t *testing.T) {
 
 	amountIn := mustFromDecimal("100000000000000000") // 0.1 ETH
 
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBasePair, Amount: amountIn.ToBig()},
 		TokenOut:      testToken,
 	})
@@ -533,12 +529,26 @@ func TestCalcAmountOut_RealPool(t *testing.T) {
 
 	// spend WMON, get token
 	amountIn := mustFromDecimal("1000000000000000000") // 1 WMON
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: basePairAddr, Amount: amountIn.ToBig()},
 		TokenOut:      tokenAddr,
 	})
 	require.NoError(t, err)
 	assert.True(t, result.TokenAmountOut.Amount.Sign() > 0, "should receive tokens")
 	assert.Equal(t, tokenAddr, result.TokenAmountOut.Token)
-	assert.True(t, result.Fee.Amount.Sign() >= 0)
+}
+
+// A buy above the completion threshold fills only up to it and must report the rest.
+func TestPoolSimulator_CalcAmountIn_Buy_Capped(t *testing.T) {
+	t.Parallel()
+	threshold := mustFromDecimal("500000000000000000000000000")
+	sim := makeTestPool(t, uint256.NewInt(0), threshold, 100, false)
+	want := new(uint256.Int).Add(threshold, uint256.NewInt(7))
+
+	res, err := sim.CalcAmtIn(pool.CalcAmtInParams{
+		TokenAmountOut: pool.TokenAmt{Token: testToken, Amount: *want}, TokenIn: testBasePair,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res.RemainingTokenAmountOut)
+	assert.Equal(t, uint256.NewInt(7), &res.RemainingTokenAmountOut.Amount)
 }

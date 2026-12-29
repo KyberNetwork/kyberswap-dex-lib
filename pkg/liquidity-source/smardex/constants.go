@@ -1,18 +1,16 @@
 package smardex
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 )
 
 var (
 	DefaultGas                 = Gas{Swap: 160000}
-	FEES_BASE                  = big.NewInt(1000000)
-	FEES_BASE_ETHEREUM         = big.NewInt(10000)
+	FEES_BASE                  = uint256.NewInt(1000000)
+	FEES_BASE_ETHEREUM         = uint256.NewInt(10000)
 	MAX_BLOCK_DIFF_SECONDS     = uint256.NewInt(300)
-	FEES_LP_DEFAULT_ETHEREUM   = big.NewInt(5)
-	FEES_POOL_DEFAULT_ETHEREUM = big.NewInt(2)
+	FEES_LP_DEFAULT_ETHEREUM   = uint256.NewInt(5)
+	FEES_POOL_DEFAULT_ETHEREUM = uint256.NewInt(2)
 )
 
 const (

@@ -1,13 +1,12 @@
 package feltir
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type Extra struct {
-	Samples [2][][2]*big.Int `json:"samples"` // [tokenInIndex][]{amountIn, amountOut}
+	Samples [2][][2]*uint256.Int `json:"samples"` // [tokenInIndex][]{amountIn, amountOut}
 }
 
 type StaticExtra struct {
@@ -20,7 +19,7 @@ type PoolMetaInfo struct {
 }
 
 type PoolRPC struct {
-	PoolId *big.Int       `json:"poolId"`
+	PoolId *uint256.Int   `json:"poolId"`
 	Token0 common.Address `json:"token0"`
 	Token1 common.Address `json:"token1"`
 }

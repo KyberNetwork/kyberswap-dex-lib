@@ -1,0 +1,31 @@
+[
+  {
+    "inputs": [],
+    "name": "wETH",
+    "outputs": [
+      {
+        "type": "address",
+        "name": ""
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "type": "address",
+        "name": "token"
+      }
+    ],
+    "name": "reserves",
+    "outputs": [
+      {
+        "type": "uint256",
+        "name": ""
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  }
+]

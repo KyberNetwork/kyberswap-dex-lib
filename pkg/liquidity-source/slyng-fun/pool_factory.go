@@ -2,10 +2,10 @@ package slyngfun
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
+	"github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -50,20 +50,12 @@ func (d *PoolFactoryDecoder) DecodePoolCreated(event types.Log) (*entity.Pool, e
 	// TokenCreated(address indexed token, address indexed creator, address indexed quote,
 	//              string name, string symbol, uint256 lockupSeconds, uint256 creatorUnlockAt,
 	//              uint256 graduationTarget)
-	values, err := tokenCreatedEvent.Inputs.NonIndexed().Unpack(event.Data)
-	if err != nil {
+	var data struct {
+		Name, Symbol                                     string
+		LockupSeconds, CreatorUnlockAt, GraduationTarget *uint256.Int
+	}
+	if err := abi.UnpackIntoInterface(&launchpadABI, &data, launchpadEventTokenCreated, event.Data); err != nil {
 		return nil, err
-	}
-	if len(values) != 5 {
-		return nil, ErrMalformedLog
-	}
-	graduationTarget, ok := values[4].(*big.Int)
-	if !ok || graduationTarget.Sign() < 0 {
-		return nil, ErrMalformedLog
-	}
-	target, overflow := uint256.FromBig(graduationTarget)
-	if overflow {
-		return nil, ErrMalformedLog
 	}
 
 	token := common.BytesToAddress(event.Topics[1].Bytes())
@@ -79,7 +71,7 @@ func (d *PoolFactoryDecoder) DecodePoolCreated(event types.Log) (*entity.Pool, e
 	staticExtraBytes, err := json.Marshal(StaticExtra{
 		Launchpad:        strings.ToLower(d.config.Launchpad),
 		IsNativeQuote:    isNativeQuote,
-		GraduationTarget: target,
+		GraduationTarget: data.GraduationTarget,
 	})
 	if err != nil {
 		return nil, err

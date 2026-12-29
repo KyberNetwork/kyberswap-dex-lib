@@ -154,7 +154,7 @@ func TestMalformedExtrasDoNotPanic(t *testing.T) {
 	}
 	ctrl, c := integrationHook(t, base)
 	r, err := ctrl.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: c.Input.ZeroForOne,
-		AmountSpecified: big256.FromBig(c.Input.AmountIn.Copy())})
+		AmountSpecified: c.Input.AmountIn.Copy()})
 	require.NoError(t, err, "control quote")
 	for name, row := range map[string]map[string]string{"control": entryPoints(hookFromJSON(mut(base,
 		func(map[string]any) {})), r.SwapInfo)} {

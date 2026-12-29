@@ -65,14 +65,22 @@ func (d *PoolTracker) GetNewPoolState(
 			Address:   token,
 			Swappable: true,
 		})
-		reserves = append(reserves, vault.PoolAmounts[token].String())
+		reserve := "0"
+		if amount := vault.PoolAmounts[token]; amount != nil {
+			reserve = amount.String()
+		}
+		reserves = append(reserves, reserve)
 	}
 	// Add glpToken
 	poolTokens = append(poolTokens, &entity.PoolToken{
 		Address:   strings.ToLower(yearnTokenVault.Address),
 		Swappable: true,
 	})
-	reserves = append(reserves, yearnTokenVault.TotalSupply.String())
+	totalSupply := "0"
+	if yearnTokenVault.TotalSupply != nil {
+		totalSupply = yearnTokenVault.TotalSupply.String()
+	}
+	reserves = append(reserves, totalSupply)
 
 	extra := Extra{
 		Vault:           vault,

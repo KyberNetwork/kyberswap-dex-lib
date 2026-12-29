@@ -11,15 +11,17 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum"
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -98,7 +100,7 @@ type liveVenue struct {
 	actions   uint8
 	actionsOk bool
 	held      bool
-	floor     *big.Int
+	floor     *uint256.Int
 }
 
 // direction is one ordered pair the pool trades now and this source routes, with what settles its ladder: its
@@ -262,17 +264,17 @@ func (t *PoolTracker) read(ctx context.Context, poolAddr, factory string, n int,
 func (t *PoolTracker) directions(ctx context.Context, factory string, n int, st *poolState,
 	overrides map[common.Address]gethclient.OverrideAccount) ([]direction, error) {
 	swapHook, laneOn := st.hooks.Set.Hook, laneVersion(st.lane.LaneConfig) != 0
-	liveBand := new(big.Int).SetUint64(st.tokens[1].Config.SwapPriceBandWad) // the hook pair's band: token 0 has none
+	liveBand := uint256.NewInt(st.tokens[1].Config.SwapPriceBandWad) // the hook pair's band: token 0 has none
 	verdicts := map[common.Address]pricerVerdict{}
 	var dirs []direction
 	for i := range n {
 		for j := range n {
-			if i == j || st.tradable.Tradable.Bit(16*i+j) == 0 {
+			if i == j || bit(st.tradable.Tradable, 16*i+j) == 0 {
 				continue
 			}
 			pricer := swapHook
 			if i < pairHookTokens && j < pairHookTokens && st.pairHook.Hook != (common.Address{}) &&
-				st.pairHook.Mask.Bit(pairBit(i, j)) == 1 {
+				bit(st.pairHook.Mask, pairBit(i, j)) == 1 {
 				pricer = st.pairHook.Hook
 			}
 			if pricer == (common.Address{}) {
@@ -355,7 +357,7 @@ func (t *PoolTracker) row(ctx context.Context, hook common.Address, block *big.I
 	if seen {
 		return r, true, nil
 	}
-	data, err := hookABI.Pack("params")
+	data, err := abi.Pack(&hookABI, "params")
 	if err != nil {
 		return hookRow{}, false, err
 	}
@@ -367,13 +369,12 @@ func (t *PoolTracker) row(ctx context.Context, hook common.Address, block *big.I
 			}
 			continue
 		}
-		out, err := hookABI.Unpack("params", ret)
-		if err != nil {
+		var w [paramsWords]uint256.Int
+		if err := abi.UnpackIntoInterface(&hookABI, &w, "params", ret); err != nil {
 			continue
 		}
-		w := *abi.ConvertType(out[0], new([paramsWords]*big.Int)).(*[paramsWords]*big.Int)
-		r = hookRow{spread: w[27], spreadDn: w[28], upCap: w[29], dnCap: w[30], ceiling: w[31], band: w[32],
-			feedGate: w[33], upFloor: w[34]}
+		r = hookRow{spread: &w[27], spreadDn: &w[28], upCap: &w[29], dnCap: &w[30], ceiling: &w[31], band: &w[32],
+			feedGate: &w[33], upFloor: &w[34]}
 		t.mu.Lock()
 		t.rows[hook] = r
 		t.mu.Unlock()
@@ -428,7 +429,7 @@ func (t *PoolTracker) readVenues(ctx context.Context, poolAddr string, st *poolS
 		return nil
 	}
 	pl, router := common.HexToAddress(poolAddr), hexutil.Encode(st.router[:])
-	var count *big.Int
+	var count *uint256.Int
 	views := make([]venueResult, maxVenues)
 	acts := make([]uint8, maxVenues)
 	read := func(lo, hi int, withCount bool) ([]bool, error) {
@@ -494,9 +495,9 @@ func (t *PoolTracker) readHeld(ctx context.Context, st *poolState,
 	overrides map[common.Address]gethclient.OverrideAccount) error {
 	type minimum struct {
 		Ok    bool
-		Floor *big.Int
+		Floor *uint256.Int
 	}
-	caps := make([]*big.Int, len(st.venues))
+	caps := make([]*uint256.Int, len(st.venues))
 	mins := make([]minimum, len(st.venues))
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(st.block).SetOverrides(overrides)
 	for k, v := range st.venues {
@@ -515,7 +516,7 @@ func (t *PoolTracker) readHeld(ctx context.Context, st *poolState,
 			return nil
 		}
 		v := &st.venues[k]
-		v.held = new(big.Int).And(caps[k], big.NewInt(capHeldRepay)).Sign() != 0
+		v.held = caps[k].Uint64()&capHeldRepay != 0
 		if v.held && res.Result[2*k+1] && mins[k].Ok && mins[k].Floor != nil {
 			v.floor = mins[k].Floor
 		}
@@ -580,11 +581,11 @@ func dark(p entity.Pool, block *big.Int) entity.Pool {
 
 // rooms is each token's payout room: the most any routed direction's ladder pays of it.
 func rooms(n int, ladders []Ladder) entity.PoolReserves {
-	top := make([]*big.Int, n)
+	top := make([]*uint256.Int, n)
 	for _, l := range ladders {
 		if k := len(l.Points); k != 0 {
-			y := l.Points[k-1][1].ToBig()
-			if top[l.Out] == nil || y.Cmp(top[l.Out]) > 0 {
+			y := l.Points[k-1][1]
+			if top[l.Out] == nil || y.Gt(top[l.Out]) {
 				top[l.Out] = y
 			}
 		}
@@ -593,14 +594,19 @@ func rooms(n int, ladders []Ladder) entity.PoolReserves {
 	for k := range r {
 		r[k] = "0"
 		if top[k] != nil {
-			r[k] = top[k].String()
+			r[k] = top[k].Dec()
 		}
 	}
 	return r
 }
 
-func laneVersion(laneConfig *big.Int) uint64 {
-	return new(big.Int).Rsh(laneConfig, laneVersionShift).Uint64() & laneVersionMask
+func laneVersion(laneConfig *uint256.Int) uint64 {
+	return new(uint256.Int).Rsh(laneConfig, laneVersionShift).Uint64() & laneVersionMask
+}
+
+// bit is bit n of x, 0 past its width.
+func bit(x *uint256.Int, n int) uint64 {
+	return new(uint256.Int).Rsh(x, uint(n)).Uint64() & 1
 }
 
 // pairBit is the pair-hook mask's bit of the unordered pair {i, j} (FLAMMStore.pairHookBit): from bit 160, the pair

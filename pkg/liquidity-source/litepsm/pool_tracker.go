@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -19,7 +21,6 @@ import (
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolTracker struct {
@@ -104,7 +105,7 @@ func (t *PoolTracker) fetchRPCData(
 	ctx context.Context,
 	pool *entity.Pool,
 	overrides map[common.Address]gethclient.OverrideAccount,
-) ([]*big.Int, *Extra, uint64, error) {
+) ([]*uint256.Int, *Extra, uint64, error) {
 	var staticExtra StaticExtra
 	if err := json.Unmarshal([]byte(pool.StaticExtra), &staticExtra); err != nil {
 		logger.WithFields(logger.Fields{
@@ -115,8 +116,8 @@ func (t *PoolTracker) fetchRPCData(
 	}
 
 	psm := common.HexToAddress(pool.Address)
-	var tIn, tOut *big.Int
-	reserves := make([]*big.Int, 2)
+	var tIn, tOut *uint256.Int
+	reserves := make([]*uint256.Int, 2)
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).AddCall(&ethrpc.Call{
 		ABI:    LitePSMABI,
 		Target: pool.Address,
@@ -162,15 +163,15 @@ func (t *PoolTracker) fetchRPCData(
 	}
 
 	if staticExtra.IsMint {
-		reserves[0] = bignumber.TenPowInt(9 + pool.Tokens[0].Decimals)
+		reserves[0] = big256.TenPow(9 + pool.Tokens[0].Decimals)
 	}
 
 	var extra Extra
-	if tIn.Sign() > 0 {
-		extra.TIn = big256.FromBig(tIn)
+	if !tIn.IsZero() {
+		extra.TIn = tIn
 	}
-	if tOut.Sign() > 0 {
-		extra.TOut = big256.FromBig(tOut)
+	if !tOut.IsZero() {
+		extra.TOut = tOut
 	}
 	if usddPsm != nil {
 		if extra.Vat, err = t.fetchVatState(ctx, psm, usddPsm, overrides, resp.BlockNumber); err != nil {
@@ -194,15 +195,15 @@ func (t *PoolTracker) isUsddPsm(psm string) bool {
 // usddPsmCalls holds what a vat-based psm and its joins expose. The Vat reads need the ilk, vat and usddJoin
 // returned here, so they are a second request. A nil gemLive means the psm joins itself.
 type usddPsmCalls struct {
-	sellEnabled, buyEnabled *big.Int
-	gemLive                 *big.Int
+	sellEnabled, buyEnabled *uint256.Int
+	gemLive                 *uint256.Int
 	ilk                     [32]byte
 	usddJoin, vat           common.Address
 }
 
 // addUsddPsmCalls queues the views of a vat-based psm that need no address or ilk of the same round.
 func addUsddPsmCalls(req *ethrpc.Request, psm common.Address, staticExtra StaticExtra) (*usddPsmCalls, *ethrpc.Request) {
-	c := &usddPsmCalls{sellEnabled: new(big.Int), buyEnabled: new(big.Int)}
+	c := &usddPsmCalls{sellEnabled: new(uint256.Int), buyEnabled: new(uint256.Int)}
 	req = req.AddCall(&ethrpc.Call{
 		ABI: LitePSMABI, Target: hexutil.Encode(psm[:]), Method: litePSMMethodSellEnabled,
 	}, []any{&c.sellEnabled}).AddCall(&ethrpc.Call{
@@ -215,7 +216,7 @@ func addUsddPsmCalls(req *ethrpc.Request, psm common.Address, staticExtra Static
 		ABI: LitePSMABI, Target: hexutil.Encode(psm[:]), Method: litePSMMethodIlk,
 	}, []any{&c.ilk})
 	if staticExtra.GemJoin != nil {
-		c.gemLive = new(big.Int)
+		c.gemLive = new(uint256.Int)
 		req = req.AddCall(&ethrpc.Call{
 			ABI: LitePSMABI, Target: hexutil.Encode(staticExtra.GemJoin[:]), Method: litePSMMethodLive,
 		}, []any{&c.gemLive})
@@ -233,9 +234,10 @@ func (t *PoolTracker) fetchVatState(
 ) (*VatState, error) {
 	usddJoin, vat := hexutil.Encode(c.usddJoin[:]), hexutil.Encode(c.vat[:])
 	joinBal, psmBal, usddLive, vatLive, debt, vatLine :=
-		new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int)
-	urn := &vatUrn{Ink: new(big.Int), Art: new(big.Int)}
-	ilk := &vatIlk{Art: new(big.Int), Rate: new(big.Int), Spot: new(big.Int), Line: new(big.Int), Dust: new(big.Int)}
+		new(uint256.Int), new(uint256.Int), new(uint256.Int), new(uint256.Int), new(uint256.Int), new(uint256.Int)
+	urn := &vatUrn{Ink: new(uint256.Int), Art: new(uint256.Int)}
+	ilk := &vatIlk{Art: new(uint256.Int), Rate: new(uint256.Int), Spot: new(uint256.Int), Line: new(uint256.Int),
+		Dust: new(uint256.Int)}
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber).
 		AddCall(&ethrpc.Call{
 			ABI: LitePSMABI, Target: usddJoin, Method: litePSMMethodLive,
@@ -270,36 +272,36 @@ func (t *PoolTracker) fetchVatState(
 	}
 
 	return &VatState{
-		JoinBal: big256.FromBig(joinBal),
-		PsmBal:  big256.FromBig(psmBal),
-		UrnInk:  big256.FromBig(urn.Ink),
-		UrnArt:  big256.FromBig(urn.Art),
-		IlkArt:  big256.FromBig(ilk.Art),
-		Rate:    big256.FromBig(ilk.Rate),
-		Spot:    big256.FromBig(ilk.Spot),
-		IlkLine: big256.FromBig(ilk.Line),
-		Dust:    big256.FromBig(ilk.Dust),
-		Debt:    big256.FromBig(debt),
-		VatLine: big256.FromBig(vatLine),
+		JoinBal: joinBal,
+		PsmBal:  psmBal,
+		UrnInk:  urn.Ink,
+		UrnArt:  urn.Art,
+		IlkArt:  ilk.Art,
+		Rate:    ilk.Rate,
+		Spot:    ilk.Spot,
+		IlkLine: ilk.Line,
+		Dust:    ilk.Dust,
+		Debt:    debt,
+		VatLine: vatLine,
 
-		SellEnabled: c.sellEnabled.Sign() > 0,
-		BuyEnabled:  c.buyEnabled.Sign() > 0,
-		GemLive:     c.gemLive == nil || c.gemLive.Sign() > 0,
-		UsddLive:    usddLive.Sign() > 0,
-		VatLive:     vatLive.Sign() > 0,
+		SellEnabled: !c.sellEnabled.IsZero(),
+		BuyEnabled:  !c.buyEnabled.IsZero(),
+		GemLive:     c.gemLive == nil || !c.gemLive.IsZero(),
+		UsddLive:    !usddLive.IsZero(),
+		VatLive:     !vatLive.IsZero(),
 	}, nil
 }
 
 // vatUrn and vatIlk are the tuple outputs of vat.urns and vat.ilks; ethrpc unpacks a call's return into its first output.
 type vatUrn struct {
-	Ink *big.Int
-	Art *big.Int
+	Ink *uint256.Int
+	Art *uint256.Int
 }
 
 type vatIlk struct {
-	Art  *big.Int
-	Rate *big.Int
-	Spot *big.Int
-	Line *big.Int
-	Dust *big.Int
+	Art  *uint256.Int
+	Rate *uint256.Int
+	Spot *uint256.Int
+	Line *uint256.Int
+	Dust *uint256.Int
 }

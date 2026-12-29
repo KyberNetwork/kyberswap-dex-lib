@@ -2,7 +2,8 @@ package ezeth
 
 import (
 	"errors"
-	"math/big"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 const (
@@ -58,7 +59,7 @@ var (
 
 var (
 	// Scale factor for all values of prices
-	SCALE_FACTOR = big.NewInt(1e18)
+	SCALE_FACTOR = big256.BONE
 	// The maximum staleness allowed for a price feed from chainlink
 	MAX_TIME_WINDOW int64 = 86400 + 60 // 24 hours + 60 seconds
 )

@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -70,4 +71,12 @@ func TestExtension(t *testing.T) {
 		assert.NotEmpty(t, e.TakingAmountData)
 		assert.NotEmpty(t, e.PostInteraction)
 	})
+}
+
+func TestDecodeExtension_DecreasingOffsets(t *testing.T) {
+	t.Parallel()
+	// offsets: slot 0 ends at byte 1, slot 1 at byte 0
+	_, err := DecodeExtension("0x" + strings.Repeat("0", 56) + "00000001" + "ff")
+
+	assert.Error(t, err)
 }

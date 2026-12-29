@@ -1,9 +1,8 @@
 package nightlyprop
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nightly-prop/math"
 )
@@ -50,8 +49,8 @@ type poolTokens struct {
 
 // rpcPoolStateV1 is the router's PoolStateV1, field by field.
 type rpcPoolStateV1 struct {
-	BlockNumber            *big.Int
-	BlockTimestamp         *big.Int
+	BlockNumber            *uint256.Int
+	BlockTimestamp         *uint256.Int
 	Base                   common.Address
 	Quote                  common.Address
 	BaseDecimals           uint8
@@ -67,10 +66,10 @@ type rpcPoolStateV1 struct {
 	MidPrice               uint64
 	BidSpread              uint32
 	AskSpread              uint32
-	PriceTimestampMs       *big.Int
+	PriceTimestampMs       *uint256.Int
 	MaxPriceAgeMs          uint32
 	PositionLevelID        int16
-	PositionFraction       *big.Int
+	PositionFraction       *uint256.Int
 	LowestLevelID          int16
 	Levels                 []rpcPoolStateV1PriceLevel
 }
@@ -81,6 +80,6 @@ type rpcPoolStateV1PriceLevel struct {
 	UpperOffset    int32
 	BidExtraSpread uint32
 	AskExtraSpread uint32
-	BaseAmount     *big.Int
-	QuoteAmount    *big.Int
+	BaseAmount     *uint256.Int
+	QuoteAmount    *uint256.Int
 }

@@ -1,9 +1,9 @@
 package dexv2
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 const (
@@ -50,29 +50,16 @@ var (
 	// multi-hop route is preferred to underestimating a single hop.
 	defaultGas = Gas{BaseGas: 260000, CrossInitTickGas: 21492}
 
-	SECONDS_PER_YEAR = big.NewInt(365 * 24 * 60 * 60)
+	SECONDS_PER_YEAR = uint256.NewInt(365 * 24 * 60 * 60)
 
-	FOUR_DECIMALS             = bignumber.TenPowInt(4)
-	TEN_DECIMALS              = bignumber.TenPowInt(10)
-	EXCHANGE_PRICES_PRECISION = bignumber.TenPowInt(12)
-	TenPow27                  = bignumber.TenPowInt(27)
-	TenPow54                  = bignumber.TenPowInt(54)
+	FOUR_DECIMALS             = big256.TenPow(4)
+	EXCHANGE_PRICES_PRECISION = big256.TenPow(12)
+	TenPow27                  = big256.TenPow(27)
+	TenPow54                  = big256.TenPow(54)
 
-	two255 = new(big.Int).Lsh(bignumber.One, 255)
-	two256 = new(big.Int).Lsh(bignumber.One, 256)
+	X12  = uint256.NewInt(0xfff)
+	X16  = uint256.NewInt(0xffff)
+	X128 = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(big256.U1, 128), 1)
 
-	X4   = bignumber.NewBig("0xf")
-	X12  = bignumber.NewBig("0xfff")
-	X14  = bignumber.NewBig("0x3fff")
-	X15  = bignumber.NewBig("0x7fff")
-	X16  = bignumber.NewBig("0xffff")
-	X33  = bignumber.NewBig("0x1ffffffff")
-	X64  = bignumber.NewBig("0xffffffffffffffff")
-	X86  = bignumber.NewBig("0x3fffffffffffffffffffff")
-	X128 = bignumber.NewBig("0xffffffffffffffffffffffffffffffff")
-
-	MAX_SQRT_PRICE_CHANGE_PERCENTAGE = big.NewInt(2_000_000_000)
-	MIN_SQRT_PRICE_CHANGE_PERCENTAGE = big.NewInt(5)
-
-	Q96 = new(big.Int).Lsh(bignumber.One, 96)
+	Q96 = new(uint256.Int).Lsh(big256.U1, 96)
 )

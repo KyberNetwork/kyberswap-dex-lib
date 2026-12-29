@@ -2,7 +2,6 @@ package upshiftusdf
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,11 +9,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -81,7 +80,7 @@ func (t *PoolTracker) fetchExtra(
 	p entity.Pool,
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (Extra, uint64, error) {
-	var startOfYear, period, minDeposit, maxSupply, totalSupply *big.Int
+	var startOfYear, period, minDeposit, maxSupply, totalSupply *uint256.Int
 	usdf := p.Tokens[1].Address
 
 	vaultCall := func(method string, params ...any) *ethrpc.Call {
@@ -105,10 +104,10 @@ func (t *PoolTracker) fetchExtra(
 	}
 
 	var snapshot struct {
-		Apr            *big.Int `abi:"apr"`
-		TokenPrice     *big.Int `abi:"tokenPrice"`
-		TotalDeposited *big.Int `abi:"totalDeposited"`
-		DailyInterest  *big.Int `abi:"dailyInterest"`
+		Apr            *uint256.Int `abi:"apr"`
+		TokenPrice     *uint256.Int `abi:"tokenPrice"`
+		TotalDeposited *uint256.Int `abi:"totalDeposited"`
+		DailyInterest  *uint256.Int `abi:"dailyInterest"`
 	}
 	if _, err = t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
 		SetBlockNumber(resp.BlockNumber).
@@ -120,10 +119,10 @@ func (t *PoolTracker) fetchExtra(
 	return Extra{
 		StartOfYear:   startOfYear.Uint64(),
 		CurrentPeriod: period.Uint64(),
-		Apr:           big256.FromBig(snapshot.Apr),
-		TokenPrice:    big256.FromBig(snapshot.TokenPrice),
-		MinDeposit:    big256.FromBig(minDeposit),
-		MaxSupply:     big256.FromBig(maxSupply),
-		TotalSupply:   big256.FromBig(totalSupply),
+		Apr:           snapshot.Apr,
+		TokenPrice:    snapshot.TokenPrice,
+		MinDeposit:    minDeposit,
+		MaxSupply:     maxSupply,
+		TotalSupply:   totalSupply,
 	}, resp.BlockNumber.Uint64(), nil
 }

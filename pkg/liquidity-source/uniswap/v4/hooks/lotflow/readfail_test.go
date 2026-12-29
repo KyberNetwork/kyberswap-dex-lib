@@ -41,7 +41,7 @@ func (l *failingLoader) Feed(ctx context.Context, stock string) (string, *FeedSt
 	return l.fixtureLoader.Feed(ctx, stock)
 }
 
-func (l *failingLoader) PoolManagerLotBalance(ctx context.Context, lot string) (*big.Int, error) {
+func (l *failingLoader) PoolManagerLotBalance(ctx context.Context, lot string) (*uint256.Int, error) {
 	if l.float != nil {
 		return nil, l.float
 	}
@@ -321,7 +321,7 @@ func TestTrackCancelledContextPublishesNothing(t *testing.T) {
 // ctxLoader fails every read with a plain (unclassified) error, as a loader would when its context ends.
 type ctxLoader struct{ Loader }
 
-func (ctxLoader) Constituents(context.Context, string) ([]string, []*big.Int, error) {
+func (ctxLoader) Constituents(context.Context, string) ([]string, []*uint256.Int, error) {
 	return nil, nil, errors.New("read aborted")
 }
 

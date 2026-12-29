@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/kutils"
 	"github.com/KyberNetwork/logger"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"golang.org/x/sync/errgroup"
@@ -173,20 +175,7 @@ func (t *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 	}
 
 	// params
-	feeParameters := feeParameters{
-		BinStep:                  feeParamsResp.State.BinStep,
-		BaseFactor:               feeParamsResp.State.BaseFactor,
-		FilterPeriod:             feeParamsResp.State.FilterPeriod,
-		DecayPeriod:              feeParamsResp.State.DecayPeriod,
-		ReductionFactor:          feeParamsResp.State.ReductionFactor,
-		VariableFeeControl:       uint32(feeParamsResp.State.VariableFeeControl.Uint64()),
-		ProtocolShare:            feeParamsResp.State.ProtocolShare,
-		MaxVolatilityAccumulated: uint32(feeParamsResp.State.MaxVolatilityAccumulated.Uint64()),
-		VolatilityAccumulated:    uint32(feeParamsResp.State.VolatilityAccumulated.Uint64()),
-		VolatilityReference:      uint32(feeParamsResp.State.VolatilityReference.Uint64()),
-		IndexRef:                 uint32(feeParamsResp.State.IndexRef.Uint64()),
-		Time:                     feeParamsResp.State.Time.Uint64(),
-	}
+	feeParameters := feeParameters(feeParamsResp.State)
 
 	return &QueryRpcPoolStateResult{
 		BlockTimestamp: blockTimestamp,
@@ -637,24 +626,24 @@ func (t *PoolTracker) validateBins(p *entity.Pool, bins []Bin) error {
 		"exchange": p.Exchange,
 	})
 
-	binsReserveX := lo.Reduce(bins, func(agg *big.Int, item Bin, _ int) *big.Int {
+	binsReserveX := lo.Reduce(bins, func(agg *uint256.Int, item Bin, _ int) *uint256.Int {
 		return agg.Add(agg, item.ReserveX)
-	}, big.NewInt(0))
+	}, new(uint256.Int))
 
-	binsReserveY := lo.Reduce(bins, func(agg *big.Int, item Bin, _ int) *big.Int {
+	binsReserveY := lo.Reduce(bins, func(agg *uint256.Int, item Bin, _ int) *uint256.Int {
 		return agg.Add(agg, item.ReserveY)
-	}, big.NewInt(0))
+	}, new(uint256.Int))
 
-	reserveX, ok := new(big.Int).SetString(p.Reserves[0], 10)
-	if !ok {
+	reserveX, err := uint256.FromDecimal(p.Reserves[0])
+	if err != nil {
 		l.WithFields(logger.Fields{
 			"msg": "can not parse reserve X",
 		}).Error(ErrInvalidReserve.Error())
 		return ErrInvalidReserve
 	}
 
-	reserveY, ok := new(big.Int).SetString(p.Reserves[1], 10)
-	if !ok {
+	reserveY, err := uint256.FromDecimal(p.Reserves[1])
+	if err != nil {
 		l.WithFields(logger.Fields{
 			"msg": "can not parse reserve Y",
 		}).Error(ErrInvalidReserve.Error())
@@ -711,7 +700,7 @@ func (t *PoolTracker) queryRPCBinsByChunk(ctx context.Context, poolAddress strin
 			ABI:    pairABI,
 			Target: poolAddress,
 			Method: pairMethodGetBin,
-			Params: []any{big.NewInt(int64(binID))},
+			Params: []any{binID},
 		}, []any{&bins[idx]})
 	}
 	if _, err := req.Aggregate(); err != nil {
@@ -782,7 +771,8 @@ func (t *PoolTracker) binIDsFromLogs(logs []ethtypes.Log) ([]uint32, error) {
 
 		switch event.Topics[0] {
 		case pairABI.Events["Swap"].ID:
-			swap, err := pairFilterer.ParseSwap(event)
+			var swap swapEvent
+			err := ethabi.UnpackLog(&pairABI, &swap, "Swap", &event)
 			if err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
@@ -792,7 +782,8 @@ func (t *PoolTracker) binIDsFromLogs(logs []ethtypes.Log) ([]uint32, error) {
 			binSet[swap.Id.Uint64()] = struct{}{}
 
 		case pairABI.Events["DepositedToBin"].ID:
-			depositedToBin, err := pairFilterer.ParseDepositedToBin(event)
+			var depositedToBin binEvent
+			err := ethabi.UnpackLog(&pairABI, &depositedToBin, "DepositedToBin", &event)
 			if err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
@@ -802,7 +793,8 @@ func (t *PoolTracker) binIDsFromLogs(logs []ethtypes.Log) ([]uint32, error) {
 			binSet[depositedToBin.Id.Uint64()] = struct{}{}
 
 		case pairABI.Events["WithdrawnFromBin"].ID:
-			withdrawnFromBin, err := pairFilterer.ParseWithdrawnFromBin(event)
+			var withdrawnFromBin binEvent
+			err := ethabi.UnpackLog(&pairABI, &withdrawnFromBin, "WithdrawnFromBin", &event)
 			if err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
@@ -812,7 +804,8 @@ func (t *PoolTracker) binIDsFromLogs(logs []ethtypes.Log) ([]uint32, error) {
 			binSet[withdrawnFromBin.Id.Uint64()] = struct{}{}
 
 		case pairABI.Events["TransferBatch"].ID:
-			transferBatch, err := pairFilterer.ParseTransferBatch(event)
+			var transferBatch transferBatchEvent
+			err := ethabi.UnpackLog(&pairABI, &transferBatch, "TransferBatch", &event)
 			if err != nil {
 				l.WithFields(logger.Fields{
 					"error": err,
@@ -835,8 +828,7 @@ func (t *PoolTracker) binIDsFromLogs(logs []ethtypes.Log) ([]uint32, error) {
 
 func filterEmptyAndSortBins(bins []Bin) []Bin {
 	b := lo.Filter(bins, func(item Bin, _ int) bool {
-		return item.ReserveX.Cmp(bignumber.ZeroBI) > 0 ||
-			item.ReserveY.Cmp(bignumber.ZeroBI) > 0
+		return !item.ReserveX.IsZero() || !item.ReserveY.IsZero()
 	})
 	sort.Slice(b, func(i, j int) bool {
 		return b[i].ID < b[j].ID
@@ -854,5 +846,5 @@ func withActiveBin(bins []Bin, activeID uint32) []Bin {
 	if found {
 		return bins
 	}
-	return slices.Insert(slices.Clip(bins), i, Bin{ID: activeID, ReserveX: new(big.Int), ReserveY: new(big.Int)})
+	return slices.Insert(slices.Clip(bins), i, Bin{ID: activeID, ReserveX: new(uint256.Int), ReserveY: new(uint256.Int)})
 }

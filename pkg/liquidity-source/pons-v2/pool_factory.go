@@ -5,6 +5,9 @@ import (
 	"strings"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -94,30 +97,24 @@ func (d *PoolFactoryDecoder) DecodePoolAddressesFromFactoryLog(_ context.Context
 	return nil, nil
 }
 
-// decodeTokenLaunched decodes topics positionally (token, curve, deployer
-// are indexed; pairToken/launchConfigId/graduationThreshold are the
-// non-indexed data payload, in that declaration order) rather than by
-// reflect-based field-name matching, to avoid ABI-unpack naming pitfalls.
+// decodeTokenLaunched reads the indexed token and curve from the topics and
+// pairToken from the data payload.
 func decodeTokenLaunched(l types.Log) (tokenLaunchedLog, error) {
 	if len(l.Topics) != 4 {
 		return tokenLaunchedLog{}, ErrInvalidToken
 	}
 
-	values, err := factoryABI.Events["TokenLaunched"].Inputs.NonIndexed().Unpack(l.Data)
-	if err != nil {
+	var data struct {
+		PairToken                           common.Address
+		LaunchConfigId, GraduationThreshold uint256.Int
+	}
+	if err := ethabi.UnpackArgs(factoryABI.Events["TokenLaunched"].Inputs, &data, l.Data); err != nil {
 		return tokenLaunchedLog{}, err
-	}
-	if len(values) == 0 {
-		return tokenLaunchedLog{}, ErrInvalidToken
-	}
-	pairToken, ok := values[0].(common.Address)
-	if !ok {
-		return tokenLaunchedLog{}, ErrInvalidToken
 	}
 
 	return tokenLaunchedLog{
 		Token:     common.BytesToAddress(l.Topics[1].Bytes()),
 		Curve:     common.BytesToAddress(l.Topics[2].Bytes()),
-		PairToken: pairToken,
+		PairToken: data.PairToken,
 	}, nil
 }

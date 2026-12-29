@@ -1,7 +1,6 @@
 package feltir
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -20,9 +19,9 @@ const (
 
 func newParitySim(t *testing.T) *PoolSimulator {
 	t.Helper()
-	extra, err := json.Marshal(Extra{Samples: [2][][2]*big.Int{
-		{{big.NewInt(1000), big.NewInt(990)}, {big.NewInt(10000), big.NewInt(9800)}, {big.NewInt(100000), big.NewInt(95000)}},
-		{{big.NewInt(1000), big.NewInt(1010)}, {big.NewInt(10000), big.NewInt(10100)}, {big.NewInt(100000), big.NewInt(102000)}},
+	extra, err := json.Marshal(Extra{Samples: [2][][2]*uint256.Int{
+		{{uint256.NewInt(1000), uint256.NewInt(990)}, {uint256.NewInt(10000), uint256.NewInt(9800)}, {uint256.NewInt(100000), uint256.NewInt(95000)}},
+		{{uint256.NewInt(1000), uint256.NewInt(1010)}, {uint256.NewInt(10000), uint256.NewInt(10100)}, {uint256.NewInt(100000), uint256.NewInt(102000)}},
 	}})
 	require.NoError(t, err)
 	sim, err := NewPoolSimulator(entity.Pool{
@@ -36,44 +35,6 @@ func newParitySim(t *testing.T) *PoolSimulator {
 	})
 	require.NoError(t, err)
 	return sim
-}
-
-// TestCalcAmtOutMatchesLegacy checks the native quote against the legacy one over several inputs and limits.
-func TestCalcAmtOutMatchesLegacy(t *testing.T) {
-	t.Parallel()
-
-	sim := newParitySim(t)
-	amounts := []int64{1, 999, 1000, 5000, 10000, 50000, 100000}
-	limits := map[string]*uint256.Int{
-		"none":      nil,
-		"loose":     uint256.NewInt(1_000_000_000),
-		"binds-out": uint256.NewInt(1),
-	}
-
-	for name, lim := range limits {
-		for _, amt := range amounts {
-			var swapLimit pool.SwapLimit
-			if lim != nil {
-				swapLimit = swaplimit.NewInventory(DexType, map[string]*uint256.Int{testToken1: lim})
-			}
-			legacy, legacyErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: testToken0, Amount: big.NewInt(amt)},
-				TokenOut:      testToken1,
-				Limit:         pool.AsSwapLimitBig(swapLimit),
-			})
-			native, nativeErr := sim.CalcAmtOut(pool.CalcAmtOutParams{
-				TokenAmountIn: pool.TokenAmt{Token: testToken0, Amount: *uint256.NewInt(uint64(amt))},
-				TokenOut:      testToken1,
-				Limit:         swapLimit,
-			})
-			require.Equal(t, legacyErr, nativeErr, "%s/%d error", name, amt)
-			if legacyErr != nil {
-				continue
-			}
-			require.Equal(t, 0, legacy.TokenAmountOut.Amount.Cmp(native.TokenAmountOut.Amount.ToBig()), "%s/%d amount out", name, amt)
-			require.Equal(t, legacy.Gas, native.Gas, "%s/%d gas", name, amt)
-		}
-	}
 }
 
 // TestCalcAmtOutGolden pins outputs to values worked out from the fixture, so a core math change fails.

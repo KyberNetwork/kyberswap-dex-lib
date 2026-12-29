@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KyberNetwork/int256"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
@@ -46,10 +45,10 @@ func registryOf(k *Constituent) RegistryEntry {
 	return e
 }
 
-func readWord(raw []byte) (*big.Int, bool) {
+func readWord(raw []byte) (*uint256.Int, bool) {
 	s := strings.Trim(string(raw), `"`)
 	v, ok := new(big.Int).SetString(s, 10)
-	return v, ok
+	return u256b(v), ok
 }
 
 func bookOf(k *Constituent) (bool, []BookVenueView) {
@@ -74,7 +73,7 @@ func bookOf(k *Constituent) (bool, []BookVenueView) {
 		bv.SqrtPriceX96, bv.SqrtOK = readWord(v.ReadSqrtPriceX96)
 		bv.Liquidity, bv.LiqOK = readWord(v.ReadLiquidity)
 		if ts, ok := readWord(v.ReadTickSpacing); ok {
-			bv.TickSpacing, bv.TickSpacingOK = int(ts.Int64()), true
+			bv.TickSpacing, bv.TickSpacingOK = int(ts.Uint64()), true
 		}
 		out = append(out, bv)
 	}
@@ -89,8 +88,8 @@ func legPoolOf(cand *Candidate) *LegPool {
 	}
 	for _, t := range cand.Ticks {
 		p.Ticks = append(p.Ticks, uniswapv3.TickU256{Index: t.Tick,
-			LiquidityGross: uint256.MustFromBig(t.LiquidityGross.Copy()),
-			LiquidityNet:   int256.MustFromBig(t.LiquidityNet.Copy())})
+			LiquidityGross: t.LiquidityGross.Copy(),
+			LiquidityNet:   t.LiquidityNet.Signed()})
 	}
 	return p
 }
@@ -149,23 +148,23 @@ func TestAdmissionMatchesFixtures(t *testing.T) {
 // Branches the fixtures never reach, and the parameterised finalisation rules (DESIGN D-B).
 func TestAdmissionRules(t *testing.T) {
 	usdg, fac := "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", "0x1f7d7550B1b028f7571E69A784071F0205FD2EfA"
-	one := big.NewInt(1)
-	price := new(big.Int).Lsh(big.NewInt(1), 96)
+	one := uint256.NewInt(1)
+	price := new(uint256.Int).Lsh(uint256.NewInt(1), 96)
 	stock := "0x0000000000000000000000000000000000000001"
 	reg := RegistryEntry{Stable: usdg, PriceIndex: 1, Pools: []RegistryPoolView{
 		{PoolID: "0xa1", Hooks: "0x00000000000000000000000000000000000000aa", TickSpacing: 60, SqrtPriceX96: price, Liquidity: one}, // hooked, not price pool
 		{PoolID: "0xa2", Hooks: "0x00000000000000000000000000000000000000bb", TickSpacing: 60, SqrtPriceX96: price, Liquidity: one}, // hooked price pool
-		{PoolID: "0xa3", Hooks: zeroAddr, TickSpacing: 60, SqrtPriceX96: new(big.Int), Liquidity: one},                              // no price
+		{PoolID: "0xa3", Hooks: zeroAddr, TickSpacing: 60, SqrtPriceX96: new(uint256.Int), Liquidity: one},                          // no price
 		{PoolID: "0xa4", Hooks: zeroAddr, TickSpacing: 1, SqrtPriceX96: price, Liquidity: one},                                      // narrow
 		{PoolID: "0xa5", Hooks: zeroAddr, TickSpacing: 10, SqrtPriceX96: price, Liquidity: one},
 	}}
-	venue := func(pool string, fam int, f string, sp *big.Int, ts int) BookVenueView {
+	venue := func(pool string, fam int, f string, sp *uint256.Int, ts int) BookVenueView {
 		return BookVenueView{Pool: pool, Family: fam, Factory: f, FactoryOK: true, SqrtPriceX96: sp, SqrtOK: true,
 			Liquidity: one, LiqOK: true, TickSpacing: ts, TickSpacingOK: true}
 	}
 	book := []BookVenueView{
 		venue("0x00000000000000000000000000000000000000b1", 0, fac, price, 10),
-		venue("0x00000000000000000000000000000000000000b2", 1, fac, new(big.Int).Set(MaxSqrtPrice), 10),
+		venue("0x00000000000000000000000000000000000000b2", 1, fac, MaxSqrtPrice.Clone(), 10),
 		venue("0x00000000000000000000000000000000000000b3", 1, fac, price, 10),
 		venue("0x00000000000000000000000000000000000000b4", 1, fac, price, 1),
 		venue("0x00000000000000000000000000000000000000b5", 1, fac, price, 60),
@@ -351,7 +350,7 @@ func TestNoExecutableSourceReverts(t *testing.T) {
 		}
 		cfg := fixtureConfig(c, FinalisedRules)
 		v := venueOf(c)
-		var amts []*big.Int
+		var amts []*uint256.Int
 		if c.Input.IsBuy() {
 			inv, err := v.BuyInventory(c.Input.AmountIn.Copy(), c.Pre.Nav.CheckedNavPerUnit18.Copy())
 			require.NoError(t, err, c.ID)

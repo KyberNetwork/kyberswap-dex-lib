@@ -70,7 +70,7 @@ func amountOutRaw(amountIn, reserveIn, reserveOut *uint256.Int, feeBps uint64) (
 //
 // Used only by buy()'s partial-fill clamp (pricing the input required to
 // exactly exhaust sellableTokens()); the protocol has no on-chain exact-out
-// entrypoint, so this is not exposed as IPoolExactOutSimulator.
+// entrypoint, so this is not exposed as ICalcAmtIn.
 func getAmountIn(amountOut, reserveIn, reserveOut *uint256.Int, feeBps uint64) (*uint256.Int, error) {
 	if amountOut.IsZero() {
 		return nil, ErrInsufficientOutputAmount

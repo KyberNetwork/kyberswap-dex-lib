@@ -1,28 +1,17 @@
 package ambient
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
-
-func mustU256Dec(s string) uint256.Int {
-	b, ok := new(big.Int).SetString(s, 10)
-	if !ok {
-		panic("mustU256Dec: " + s)
-	}
-	v, _ := uint256.FromBig(b)
-	return *v
-}
 
 var (
 	MinTick int32 = -665454
 	MaxTick int32 = 831818
 
 	uMinSqrtRatio       = *uint256.NewInt(65538)
-	uMaxSqrtRatio       = mustU256Dec("21267430153580247136652501917186561138")
+	uMaxSqrtRatio       = *uint256.MustFromDecimal("21267430153580247136652501917186561138")
 	uMaxSqrtRatioMinus1 = func() uint256.Int { v := uMaxSqrtRatio; v.Sub(&v, u256.U1); return v }()
 
 	// uQ64 = 2^64 (for remainder check in GetSqrtRatioAtTick)
@@ -31,9 +20,9 @@ var (
 	uMaxUint256 = func() uint256.Int { var v uint256.Int; v.Not(new(uint256.Int)); return v }()
 
 	// CrocTickMath constants (from Ambient Finance Solidity).
-	uTickLog2Mul   = mustU256Dec("255738958999603826347141")
-	uTickLowOffset = mustU256Dec("3402992956809132418596140100660247210")
-	uTickHiOffset  = mustU256Dec("291339464771989622907027621153398088495")
+	uTickLog2Mul   = *uint256.MustFromDecimal("255738958999603826347141")
+	uTickLowOffset = *uint256.MustFromDecimal("3402992956809132418596140100660247210")
+	uTickHiOffset  = *uint256.MustFromDecimal("291339464771989622907027621153398088495")
 
 	uTickMagicFactors = [20]uint256.Int{
 		*uint256.MustFromHex("0xfffcb933bd6fad37aa2d162d1a594001"),

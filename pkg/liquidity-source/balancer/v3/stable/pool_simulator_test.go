@@ -1,11 +1,11 @@
 package stable
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 
@@ -25,7 +25,7 @@ var (
 
 func TestCalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: poolSim}, map[int]map[int]map[string]string{
 		0: {
 			0: {
 				"1000000000": "invalid token",
@@ -110,7 +110,7 @@ func TestCalcAmountOut(t *testing.T) {
 }
 
 func TestCalcAmountIn(t *testing.T) {
-	testutil.TestCalcAmountIn(t, poolSim, 8)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim}, 8)
 }
 
 func TestCanSwapTo(t *testing.T) {
@@ -147,8 +147,8 @@ func TestUpdateBalance(t *testing.T) {
 
 	testPool := poolSim.CloneState().(*base.PoolSimulator)
 	// Update reserves for test examples
-	testPool.Info.Reserves[0] = big.NewInt(2e18)
-	testPool.Info.Reserves[1] = big.NewInt(4e18)
+	testPool.Info.Reserves[0] = *uint256.NewInt(2e18)
+	testPool.Info.Reserves[1] = *uint256.NewInt(4e18)
 
 	testcases := []struct {
 		name             string
@@ -166,8 +166,8 @@ func TestUpdateBalance(t *testing.T) {
 			tokenInAmount:    big.NewInt(1e18),
 			tokenOut:         "0x0fe906e030a44ef24ca8c7dc7b7c53a6c4f00ce9", // waEthLidoWETH
 			tokenOutAmount:   big.NewInt(2e18),
-			expectedReserves: testPool.GetReserves(), // Reserves remain unchanged
-			aggregateFee:     big.NewInt(1e15),       // 0.001 (Not relevant for this test)
+			expectedReserves: testutil.LegacySim{IPoolSim: testPool}.GetReserves(), // Reserves remain unchanged
+			aggregateFee:     big.NewInt(1e15),                                     // 0.001 (Not relevant for this test)
 		},
 		{
 			name:             "Buffer Swap - Unwrap",
@@ -175,8 +175,8 @@ func TestUpdateBalance(t *testing.T) {
 			tokenInAmount:    big.NewInt(1e18),
 			tokenOut:         "0x775f661b0bd1739349b9a2a3ef60be277c5d2d29", // waEthLidowstETH
 			tokenOutAmount:   big.NewInt(2e18),
-			expectedReserves: testPool.GetReserves(), // Reserves remain unchanged
-			aggregateFee:     big.NewInt(1e15),       // 0.001 (Not relevant for this test)
+			expectedReserves: testutil.LegacySim{IPoolSim: testPool}.GetReserves(), // Reserves remain unchanged
+			aggregateFee:     big.NewInt(1e15),                                     // 0.001 (Not relevant for this test)
 		},
 		// swap -> amounts directly
 		{
@@ -251,7 +251,7 @@ func TestUpdateBalance(t *testing.T) {
 			// Create swap info
 			swapInfo := shared.SwapInfo{
 				Buffers:      []*shared.ExtraBuffer{},
-				AggregateFee: tc.aggregateFee,
+				AggregateFee: uint256.MustFromBig(tc.aggregateFee),
 			}
 
 			// Create empty fee as it doesn't matter
@@ -261,17 +261,17 @@ func TestUpdateBalance(t *testing.T) {
 			}
 
 			// Create update balance params
-			params := pool.UpdateBalanceParams{
+			params := testutil.UpdateBalanceParams{
 				TokenAmountIn:  tokenAmountIn,
 				TokenAmountOut: tokenAmountOut,
 				Fee:            emptyFee,
 				SwapInfo:       swapInfo,
 			}
 			// Update balance
-			clonedPool.UpdateBalance(params)
+			testutil.LegacySim{IPoolSim: clonedPool}.UpdateBalance(params)
 
 			// Get updated reserves
-			updatedReserves := clonedPool.GetReserves()
+			updatedReserves := testutil.LegacySim{IPoolSim: clonedPool}.GetReserves()
 
 			// Verify that all reserves match expected values
 			assert.Equal(t, len(tc.expectedReserves), len(updatedReserves),
@@ -295,25 +295,25 @@ func TestUpdateBalanceSwapToUnderlyingConsumesWrappedReserve(t *testing.T) {
 		wstETH          = "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0"
 		waEthLidowstETH = "0x775f661b0bd1739349b9a2a3ef60be277c5d2d29"
 	)
-	quote := func(sim pool.IPoolSimulator, amountIn *big.Int, tokenOut string) (*pool.CalcAmountOutResult, error) {
-		return pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{Token: weth, Amount: amountIn}, tokenOut, nil)
+	quote := func(sim testutil.LegacyPoolSim, amountIn *big.Int, tokenOut string) (*testutil.CalcAmountOutResult, error) {
+		return testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: weth, Amount: amountIn}, tokenOut, nil)
 	}
 
-	sim := poolSim.CloneState()
+	sim := testutil.LegacySim{IPoolSim: poolSim.CloneState()}
 	reserveBefore := new(big.Int).Set(sim.GetReserves()[1])
 
 	// Takes nearly all wrapped wstETH; the underlying paid out exceeds the raw wrapped reserve
 	drainIn, _ := new(big.Int).SetString("3000000000000000000000", 10)
 	drain, err := quote(sim, drainIn, wstETH)
 	assert.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: weth, Amount: drainIn},
 		TokenAmountOut: *drain.TokenAmountOut,
 		Fee:            *drain.Fee,
 		SwapInfo:       drain.SwapInfo,
 	})
 
-	sharesPaid := drain.SwapInfo.(shared.SwapInfo).AmountOutBeforeConvert
+	sharesPaid := drain.SwapInfo.(shared.SwapInfo).AmountOutBeforeConvert.ToBig()
 	reserveLeft := new(big.Int).Sub(reserveBefore, sharesPaid)
 	assert.Equal(t, reserveLeft, sim.GetReserves()[1], "wrapped reserve must drop by the shares the vault paid")
 
@@ -336,12 +336,12 @@ func TestUpdateBalanceExactOutFromUnderlying(t *testing.T) {
 	)
 
 	sim := poolSim.CloneState().(*base.PoolSimulator)
-	reserveBefore := new(big.Int).Set(sim.GetReserves()[0])
+	reserveBefore := new(big.Int).Set(testutil.LegacySim{IPoolSim: sim}.GetReserves()[0])
 
 	amountOut := pool.TokenAmount{Token: wstETH, Amount: big.NewInt(1e18)}
-	res, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: amountOut, TokenIn: weth})
+	res, err := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{TokenAmountOut: amountOut, TokenIn: weth})
 	assert.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  *res.TokenAmountIn,
 		TokenAmountOut: amountOut,
 		Fee:            *res.Fee,
@@ -349,9 +349,9 @@ func TestUpdateBalanceExactOutFromUnderlying(t *testing.T) {
 	})
 
 	swapInfo := res.SwapInfo.(shared.SwapInfo)
-	expected := new(big.Int).Add(reserveBefore, swapInfo.AmountInBeforeConvert)
-	expected.Sub(expected, swapInfo.AggregateFee)
-	assert.Equal(t, expected, sim.GetReserves()[0], "wrapped reserve must grow by the vault's amount in, less fees")
+	expected := new(big.Int).Add(reserveBefore, swapInfo.AmountInBeforeConvert.ToBig())
+	expected.Sub(expected, swapInfo.AggregateFee.ToBig())
+	assert.Equal(t, expected, testutil.LegacySim{IPoolSim: sim}.GetReserves()[0], "wrapped reserve must grow by the vault's amount in, less fees")
 }
 
 func TestCalcAmountOutPanic(t *testing.T) {
@@ -377,7 +377,7 @@ func TestCalcAmountOutPanic(t *testing.T) {
 		assert.Nil(t, r, "The code did panic")
 	}()
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 			Amount: big.NewInt(10_000_000),

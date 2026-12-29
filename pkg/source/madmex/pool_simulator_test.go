@@ -11,7 +11,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
@@ -43,8 +42,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -83,8 +82,8 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			amountIn := pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)}
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: amountIn,
 					TokenOut:      tc.out,
 				})
@@ -92,21 +91,20 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 			require.Nil(t, err)
 
 			fmt.Println(out.TokenAmountOut)
-			p.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  amountIn,
 				TokenAmountOut: *out.TokenAmountOut,
-				Fee:            *out.Fee,
 				SwapInfo:       out.SwapInfo,
 			})
 
 			fmt.Println(p.Info.Reserves)
 			for i, expPoolAmount := range tc.expPoolAmounts {
 				tok := p.vault.WhitelistedTokens[i]
-				assert.Equal(t, bignumber.NewBig10(expPoolAmount), p.vault.PoolAmounts[tok])
+				assert.Equal(t, expPoolAmount, p.vault.PoolAmounts[tok].String())
 			}
 			for i, expUsdg := range tc.expUsdg {
 				tok := p.vault.WhitelistedTokens[i]
-				assert.Equal(t, bignumber.NewBig10(expUsdg), p.vault.USDGAmounts[tok])
+				assert.Equal(t, expUsdg, p.vault.USDGAmounts[tok].String())
 			}
 		})
 	}

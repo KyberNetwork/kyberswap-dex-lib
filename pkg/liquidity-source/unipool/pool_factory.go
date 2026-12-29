@@ -5,6 +5,9 @@ import (
 	"errors"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -72,20 +75,14 @@ func (f *PoolFactory) parsePairCreated(log types.Log) (token0, token1, pair comm
 	token0 = common.BytesToAddress(log.Topics[1].Bytes())
 	token1 = common.BytesToAddress(log.Topics[2].Bytes())
 
-	unpacked, err := uniPoolFactoryABI.Events[factoryEventPairCreated].Inputs.NonIndexed().Unpack(log.Data)
-	if err != nil {
-		return
+	var data struct {
+		Pair       common.Address
+		TotalPairs uint256.Int
 	}
-	if len(unpacked) < 1 {
-		err = errors.New("malformed PairCreated event data")
-		return
+	err = ethabi.UnpackArgs(uniPoolFactoryABI.Events[factoryEventPairCreated].Inputs, &data, log.Data)
+	if err == nil {
+		pair = data.Pair
 	}
-	addr, ok := unpacked[0].(common.Address)
-	if !ok {
-		err = errors.New("malformed PairCreated event pair field")
-		return
-	}
-	pair = addr
 	return
 }
 

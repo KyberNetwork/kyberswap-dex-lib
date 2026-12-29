@@ -50,7 +50,7 @@ func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwa
 }
 
 // CanBeforeSwap is true although the on-chain hook has no beforeSwap: only the simulator
-// calls it, to gross the output up in CalcAmountIn (see ponsv2.Extra.BeforeSwap).
+// calls it, to gross the output up in CalcAmtIn (see ponsv2.Extra.BeforeSwap).
 func (h *Hook) CanBeforeSwap(common.Address) bool { return true }
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {

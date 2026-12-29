@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -355,15 +358,15 @@ func TestPinTakesTheNextBlockOnlyOnEtherlink(t *testing.T) {
 }
 
 func TestCheckTicks(t *testing.T) {
-	tick := func(i int, net int64) Tick { return Tick{Index: i, LiquidityNet: big.NewInt(net)} }
+	tick := func(i int, net int64) Tick { return Tick{Index: i, LiquidityNet: int256.NewInt(net)} }
 	// Two positions: [-10, 10) with 5, [0, 20) with 3. At tick 5 both are in range.
 	ticks := []Tick{tick(-10, 5), tick(0, 3), tick(10, -5), tick(20, -3)}
-	assert.NoError(t, CheckTicks(ticks, 5, big.NewInt(8)))
+	assert.NoError(t, CheckTicks(ticks, 5, uint256.NewInt(8)))
 
 	// One end missing: the sum over all ticks is off.
-	assert.ErrorIs(t, CheckTicks(ticks[:3], 5, big.NewInt(8)), ErrTicksInconsistent)
+	assert.ErrorIs(t, CheckTicks(ticks[:3], 5, uint256.NewInt(8)), ErrTicksInconsistent)
 	// Both ends of the straddling [0, 20) missing: only the in-range sum notices.
-	assert.ErrorIs(t, CheckTicks([]Tick{tick(-10, 5), tick(10, -5)}, 5, big.NewInt(8)), ErrTicksInconsistent)
+	assert.ErrorIs(t, CheckTicks([]Tick{tick(-10, 5), tick(10, -5)}, 5, uint256.NewInt(8)), ErrTicksInconsistent)
 }
 
 func common32(v uint64) []byte {
@@ -500,11 +503,13 @@ func TestGuardBacksOffAFailingKey(t *testing.T) {
 }
 
 func TestCheckBins(t *testing.T) {
-	bin := func(id uint32, x, y int64) Bin { return Bin{ID: id, ReserveX: big.NewInt(x), ReserveY: big.NewInt(y)} }
+	bin := func(id uint32, x, y int64) Bin {
+		return Bin{ID: id, ReserveX: uint256.NewInt(uint64(x)), ReserveY: uint256.NewInt(uint64(y))}
+	}
 	bins := []Bin{bin(10, 0, 5), bin(11, 3, 2), bin(12, 4, 0)}
 
-	assert.NoError(t, CheckBins(bins, big.NewInt(7), big.NewInt(7)))
-	assert.NoError(t, CheckBins(nil, big.NewInt(0), big.NewInt(0)), "a pair without liquidity")
+	assert.NoError(t, CheckBins(bins, uint256.NewInt(7), uint256.NewInt(7)))
+	assert.NoError(t, CheckBins(nil, uint256.NewInt(0), uint256.NewInt(0)), "a pair without liquidity")
 	assert.NoError(t, CheckBins(bins, nil, nil), "a pool that keeps no reserves")
 	for name, c := range map[string]struct {
 		bins []Bin
@@ -517,7 +522,7 @@ func TestCheckBins(t *testing.T) {
 		"an empty bin":    {append([]Bin{bin(9, 0, 0)}, bins...), 7, 7},
 		"reserves absent": {bins, 0, 0},
 	} {
-		assert.ErrorIs(t, CheckBins(c.bins, big.NewInt(c.x), big.NewInt(c.y)), ErrBinsInconsistent, name)
+		assert.ErrorIs(t, CheckBins(c.bins, uint256.NewInt(uint64(c.x)), uint256.NewInt(uint64(c.y))), ErrBinsInconsistent, name)
 	}
 	for name, bins := range map[string][]Bin{
 		"out of order": {bin(5, 1, 0), bin(1, 0, 1)},

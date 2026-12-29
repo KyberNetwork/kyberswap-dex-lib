@@ -42,7 +42,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	return &PoolSimulator{PoolSimulator: base, staticExtra: staticExtra}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.PoolSimulator = s.PoolSimulator.CloneState().(*ladder.PoolSimulator)
 	return &cloned

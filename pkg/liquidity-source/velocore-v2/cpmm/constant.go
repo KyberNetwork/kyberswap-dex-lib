@@ -1,6 +1,10 @@
 package cpmm
 
-import "math/big"
+import (
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+)
 
 const (
 	DexType = "velocore-v2-cpmm"
@@ -27,11 +31,17 @@ const (
 	unknownInt = -1
 )
 
+const maxAmountBits = 190
+
 var (
 	// (1 << 127) - 1
-	unknownBI = new(big.Int).Sub(new(big.Int).Exp(big.NewInt(2), big.NewInt(127), nil), big.NewInt(1))
+	unknownR = new(uint256.Int).SubUint64(big256.U2Pow127, 1)
 
-	bigint1e9 = big.NewInt(1e9)
+	u1e9 = uint256.NewInt(1e9)
+
+	// bounds of a token's growth: 0.01e18 and 100e18
+	minGrowth = big256.TenPow(16)
+	maxGrowth = big256.TenPow(20)
 )
 
 var (

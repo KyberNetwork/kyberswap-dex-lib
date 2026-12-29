@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	eabi "github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rpc"
@@ -19,8 +21,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
-func strs(v []*big.Int) []string {
-	return lo.Map(v, func(a *big.Int, _ int) string { return a.String() })
+func strs(v []*uint256.Int) []string {
+	return lo.Map(v, func(a *uint256.Int, _ int) string { return a.Dec() })
 }
 
 func pt(x, y uint64) Point { return Point{uint256.NewInt(x), uint256.NewInt(y)} }
@@ -39,9 +41,9 @@ func TestFirstSeedsFollowTheInputDecimals(t *testing.T) {
 			require.Positive(t, s[k].Cmp(s[k-1]), "ascending and distinct")
 		}
 	}
-	require.Equal(t, []string{"500"}, strs(seedsOf(6, big.NewInt(500), nil, firstRefreshSeeds, defaultRungs)),
+	require.Equal(t, []string{"500"}, strs(seedsOf(6, uint256.NewInt(500), nil, firstRefreshSeeds, defaultRungs)),
 		"a notional cap under the floor: the cap alone")
-	s := seedsOf(8, big.NewInt(300_000_000), nil, firstRefreshSeeds, defaultRungs)
+	s := seedsOf(8, uint256.NewInt(300_000_000), nil, firstRefreshSeeds, defaultRungs)
 	require.Equal(t, "300000000", s[len(s)-1].String(), "the cap ends them")
 	require.Len(t, seedsOf(8, nil, nil, 21, 20), 21, "a direction's share of the pool's budget")
 }
@@ -61,7 +63,7 @@ func TestSteadySeedsRunFromUnderTheLastFirstPointToEightTimesTheLastTop(t *testi
 	last.Points[0] = pt(400_000, 400_000_000) // an eighth under the floor: the floor
 	require.Equal(t, "100000", seedsOf(8, nil, last, firstRefreshSeeds, defaultRungs)[0].String())
 
-	s = seedsOf(8, big.NewInt(200_000_000), last, firstRefreshSeeds, defaultRungs)
+	s = seedsOf(8, uint256.NewInt(200_000_000), last, firstRefreshSeeds, defaultRungs)
 	require.Equal(t, "200000000", s[len(s)-1].String(), "the cap bounds the steady range too")
 
 	dusty := &Ladder{Points: []Point{pt(1_000, 9_999)}} // its top paid under dustOut: no last ladder
@@ -169,7 +171,7 @@ func TestTrackerSplitsThePoolsProbeBudget(t *testing.T) {
 			require.Len(t, asked, 1)
 			require.Len(t, asked[0].asks, tc.routed)
 			for k, a := range asked[0].asks {
-				require.Equal(t, int64(tc.budget), a.MaxProbes.Int64())
+				require.Equal(t, int64(tc.budget), int64(a.MaxProbes.Uint64()))
 				require.Len(t, a.Seeds, tc.budget, "a first refresh's seeds, thinned to the budget")
 				in, out := fp.index(a.TokenIn), fp.index(a.TokenOut)
 				require.Equal(t, k < 2, in < 2 && out < 2, "the hook pair first")
@@ -184,8 +186,8 @@ func TestBuildEndsAtRefusalsFallsAndCeilings(t *testing.T) {
 	ladderAt := func(probes [][4]int64) Ladder {
 		var w walk
 		for _, p := range probes {
-			ask, used, out := big.NewInt(p[0]), big.NewInt(p[1]), big.NewInt(p[2])
-			w.probes = append(w.probes, sampled{ask: ask, used: used, out: out, fee: new(big.Int),
+			ask, used, out := uint256.NewInt(uint64(p[0])), uint256.NewInt(uint64(p[1])), uint256.NewInt(uint64(p[2]))
+			w.probes = append(w.probes, sampled{ask: ask, used: used, out: out, fee: new(uint256.Int),
 				status: lo.Ternary(p[3] == 1, fillStatus(ask, used, out), statusRefused)})
 		}
 		l, _ := build(direction{in: 0, out: 1, cells: []Cell{{Gas: 7}}}, st, w, w.words)
@@ -218,16 +220,16 @@ func TestBuildEndsAtRefusalsFallsAndCeilings(t *testing.T) {
 	require.True(t, l.Capped)
 
 	// nothing priced: nothing stands
-	_, ok := build(direction{in: 0, out: 1}, st, walk{probes: []sampled{{ask: big.NewInt(1), used: new(big.Int),
-		out: new(big.Int), fee: new(big.Int), status: statusRefused}}}, pairWords{})
+	_, ok := build(direction{in: 0, out: 1}, st, walk{probes: []sampled{{ask: uint256.NewInt(1), used: new(uint256.Int),
+		out: new(uint256.Int), fee: new(uint256.Int), status: statusRefused}}}, pairWords{})
 	require.False(t, ok)
 }
 
 // A sampler probe is read as the sampler reads it, and a status it does not give is malformed.
 func TestSamplerProbeStatuses(t *testing.T) {
-	p := func(ask, used, out, status int64) sampleProbe {
-		return sampleProbe{Ask: big.NewInt(ask), Used: big.NewInt(used), Out: big.NewInt(out), FeeWad: new(big.Int),
-			GasUsed: new(big.Int), Status: big.NewInt(status)}
+	p := func(ask, used, out, status uint64) sampleProbe {
+		return sampleProbe{Ask: uint256.NewInt(ask), Used: uint256.NewInt(used), Out: uint256.NewInt(out), FeeWad: new(uint256.Int),
+			GasUsed: new(uint256.Int), Status: uint256.NewInt(status)}
 	}
 	for name, tc := range map[string]struct {
 		p    sampleProbe
@@ -242,7 +244,7 @@ func TestSamplerProbeStatuses(t *testing.T) {
 		"a status it does not give":  {p(100, 100, 99, 6), statusMalformed},
 		"priced, more used than ask": {p(100, 101, 99, 1), statusMalformed},
 		"priced, nothing paid":       {p(100, 100, 0, 1), statusMalformed},
-		"a status past a byte":       {sampleProbe{Ask: big.NewInt(1), Used: big.NewInt(1), Out: big.NewInt(1), FeeWad: new(big.Int), GasUsed: new(big.Int), Status: big.NewInt(257)}, statusMalformed},
+		"a status past a byte":       {sampleProbe{Ask: uint256.NewInt(1), Used: uint256.NewInt(1), Out: uint256.NewInt(1), FeeWad: new(uint256.Int), GasUsed: new(uint256.Int), Status: uint256.NewInt(257)}, statusMalformed},
 	} {
 		require.Equal(t, tc.want, statusOf(tc.p), name)
 	}
@@ -303,9 +305,9 @@ func TestClassifyTakesTheFirstListThatMatches(t *testing.T) {
 }
 
 func TestGeometricSizes(t *testing.T) {
-	require.Equal(t, []string{"1", "10", "100", "1000"}, strs(geometric(big.NewInt(1), big.NewInt(1000), 4)))
-	require.Equal(t, []string{"5"}, strs(geometric(big.NewInt(5), big.NewInt(5), 4)))
-	require.Equal(t, []string{"1", "2"}, strs(geometric(big.NewInt(1), big.NewInt(2), 6)), "distinct sizes only")
+	require.Equal(t, []string{"1", "10", "100", "1000"}, strs(geometric(uint256.NewInt(1), uint256.NewInt(1000), 4)))
+	require.Equal(t, []string{"5"}, strs(geometric(uint256.NewInt(5), uint256.NewInt(5), 4)))
+	require.Equal(t, []string{"1", "2"}, strs(geometric(uint256.NewInt(1), uint256.NewInt(2), 6)), "distinct sizes only")
 }
 
 func TestFamilyHashesTheCodeWithItsImmutablesZeroed(t *testing.T) {
@@ -328,20 +330,20 @@ func TestPairBitAndLaneVersion(t *testing.T) {
 	require.Equal(t, 161, pairBit(2, 0))
 	require.Equal(t, 162, pairBit(1, 2))
 	require.Equal(t, 250, pairBit(13, 12))
-	require.Equal(t, uint64(0), laneVersion(new(big.Int).Lsh(big.NewInt(1), 96)))
-	require.Equal(t, uint64(1), laneVersion(new(big.Int).Lsh(big.NewInt(1), 97)))
-	require.Equal(t, uint64(1), laneVersion(new(big.Int).Or(new(big.Int).Lsh(big.NewInt(1), 97),
-		new(big.Int).Lsh(big.NewInt(1), 104))), "the pause bits above it are not the version")
+	require.Equal(t, uint64(0), laneVersion(toU(new(big.Int).Lsh(big.NewInt(1), 96))))
+	require.Equal(t, uint64(1), laneVersion(toU(new(big.Int).Lsh(big.NewInt(1), 97))))
+	require.Equal(t, uint64(1), laneVersion(toU(new(big.Int).Or(new(big.Int).Lsh(big.NewInt(1), 97),
+		new(big.Int).Lsh(big.NewInt(1), 104)))), "the pause bits above it are not the version")
 }
 
 func TestSingleTupleOutputsDecodeOnlyWrapped(t *testing.T) {
-	cfg := tokenConfig{Token: common.HexToAddress(usdc), Decimals: 6, MaxSwapNotional: big.NewInt(1),
-		ReserveTarget: big.NewInt(2), MinSupplyBatch: big.NewInt(3), Held: big.NewInt(4), DebtFree: true}
-	data, err := poolABI.Methods["tokenConfig"].Outputs.Pack(cfg)
+	cfg := tokenConfig{Token: common.HexToAddress(usdc), Decimals: 6, MaxSwapNotional: uint256.NewInt(1),
+		ReserveTarget: uint256.NewInt(2), MinSupplyBatch: uint256.NewInt(3), Held: uint256.NewInt(4), DebtFree: true}
+	data, err := eabi.PackArgs(poolABI.Methods["tokenConfig"].Outputs, cfg)
 	require.NoError(t, err)
 
 	var wrapped tokenConfigResult
-	require.NoError(t, poolABI.UnpackIntoInterface(&wrapped, "tokenConfig", data))
+	require.NoError(t, eabi.UnpackIntoInterface(&poolABI, &wrapped, "tokenConfig", data))
 	require.Equal(t, cfg, wrapped.Config)
 
 	var bare tokenConfig

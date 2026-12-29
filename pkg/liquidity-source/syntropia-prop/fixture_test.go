@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -23,23 +24,23 @@ const (
 // The lens's WETH/USDC book on a Base fork at block 62,603,623.
 var (
 	fixtureBids = []Level{ // spend WETH, receive USDC
-		{bi("1114009185377069829"), bi("1874174999")},
-		{bi("2228018370754139658"), bi("3747828749")},
-		{bi("4456036741508279316"), bi("7493564999")},
-		{bi("8912073483016558632"), bi("14978774999")},
-		{bi("17824146966033117265"), bi("29924129999")},
-		{bi("35648293932066234530"), bi("59766119999")},
+		{uint256.MustFromDecimal("1114009185377069829"), uint256.MustFromDecimal("1874174999")},
+		{uint256.MustFromDecimal("2228018370754139658"), uint256.MustFromDecimal("3747828749")},
+		{uint256.MustFromDecimal("4456036741508279316"), uint256.MustFromDecimal("7493564999")},
+		{uint256.MustFromDecimal("8912073483016558632"), uint256.MustFromDecimal("14978774999")},
+		{uint256.MustFromDecimal("17824146966033117265"), uint256.MustFromDecimal("29924129999")},
+		{uint256.MustFromDecimal("35648293932066234530"), uint256.MustFromDecimal("59766119999")},
 	}
 	fixtureAsks = []Level{ // spend USDC, receive WETH
-		{bi("1051967761"), bi("624778010460600910")},
-		{bi("2103935522"), bi("1249457268667197033")},
-		{bi("4207871044"), bi("2498524528432501737")},
-		{bi("8415742089"), bi("4995489021851022808")},
-		{bi("16831484178"), bi("9984727901042772010")},
-		{bi("33662968357"), bi("19944455232040924240")},
+		{uint256.MustFromDecimal("1051967761"), uint256.MustFromDecimal("624778010460600910")},
+		{uint256.MustFromDecimal("2103935522"), uint256.MustFromDecimal("1249457268667197033")},
+		{uint256.MustFromDecimal("4207871044"), uint256.MustFromDecimal("2498524528432501737")},
+		{uint256.MustFromDecimal("8415742089"), uint256.MustFromDecimal("4995489021851022808")},
+		{uint256.MustFromDecimal("16831484178"), uint256.MustFromDecimal("9984727901042772010")},
+		{uint256.MustFromDecimal("33662968357"), uint256.MustFromDecimal("19944455232040924240")},
 	}
-	fixtureBalanceWETH = bi("20000456510518448683")
-	fixtureBalanceUSDC = bi("60000000000")
+	fixtureBalanceWETH = uint256.MustFromDecimal("20000456510518448683")
+	fixtureBalanceUSDC = uint256.MustFromDecimal("60000000000")
 )
 
 func bi(value string) *big.Int {

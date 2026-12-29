@@ -1,6 +1,6 @@
 package overnightusdp
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type PoolMeta struct {
 	Asset       string `json:"asset"`
@@ -9,9 +9,9 @@ type PoolMeta struct {
 }
 
 type Extra struct {
-	IsPaused  bool     `json:"isPaused"`
-	BuyFee    *big.Int `json:"buyFee"`
-	RedeemFee *big.Int `json:"redeemFee"`
+	IsPaused  bool         `json:"isPaused"`
+	BuyFee    *uint256.Int `json:"buyFee"`
+	RedeemFee *uint256.Int `json:"redeemFee"`
 }
 
 type StaticExtra struct {

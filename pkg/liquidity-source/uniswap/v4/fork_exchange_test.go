@@ -2,16 +2,15 @@ package uniswapv4
 
 import (
 	"context"
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	abis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -24,9 +23,9 @@ func TestForkExchange_UnhookedPoolKeepsDexID(t *testing.T) {
 
 	// factory stamping
 	p := func() *entity.Pool {
-		p, err := NewPoolFactory(cfg).newPool(&abis.UniswapV4PoolManagerInitialize{
-			Id: [32]byte{1}, Fee: big.NewInt(3000), TickSpacing: big.NewInt(60),
-			SqrtPriceX96: big.NewInt(1 << 62), Tick: big.NewInt(0),
+		p, err := NewPoolFactory(cfg).newPool(&initializeEvent{
+			Id: [32]byte{1}, Fee: 3000, TickSpacing: 60,
+			SqrtPriceX96: uint256.NewInt(1 << 62),
 		}, 1)
 		require.NoError(t, err)
 		return p
@@ -51,7 +50,7 @@ func TestForkExchange_UnhookedPoolKeepsDexID(t *testing.T) {
 		tr := &PoolTracker{}
 		hp := &HookParam{Cfg: &Config{ChainID: 1, DexID: dexID}, Pool: &tp}
 		require.NoError(t, tr.resolveHookState(context.Background(), &BaseHook{Exchange: DexType}, hp,
-			&FetchRPCResult{Slot0: Slot0Data{SqrtPriceX96: big.NewInt(1 << 62), Tick: big.NewInt(0)}}, nil))
+			&FetchRPCResult{Slot0: Slot0Data{SqrtPriceX96: uint256.NewInt(1 << 62), Tick: new(int32)}}, nil))
 		assert.Equal(t, "elyspump-v4", tp.Exchange)
 	}
 }

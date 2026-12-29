@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -53,7 +54,7 @@ func TestLiveSnapshot(t *testing.T) {
 		if i == 1 {
 			amount = 10000000
 		}
-		q, e := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[i].Address, Amount: big.NewInt(amount)}, TokenOut: p.Tokens[1-i].Address})
+		q, e := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[i].Address, Amount: big.NewInt(amount)}, TokenOut: p.Tokens[1-i].Address})
 		if e != nil {
 			t.Log("quote", i, e)
 		} else {
@@ -91,7 +92,7 @@ func TestLegacyPolygonSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1000000)}, TokenOut: p.Tokens[1].Address})
+	q, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1000000)}, TokenOut: p.Tokens[1].Address})
 	if err != nil {
 		t.Fatal(err)
 	}

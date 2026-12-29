@@ -1,8 +1,8 @@
 // Package tokentax measures, schedules and prices a pool's token transfer tax, the same way for
 // every AMM family: a deployless probe measures the tax against the venue a swap transfers with
 // (Track), the answer is kept in the pool's Extra as TaxInfo with when to measure it again (plan,
-// update, missed), and a simulator prices it around its own untaxed quote (CalcAmountOut,
-// CalcAmountIn).
+// update, missed), and a simulator prices it around its own untaxed quote (CalcAmtOut,
+// CalcAmtIn).
 package tokentax
 
 import (

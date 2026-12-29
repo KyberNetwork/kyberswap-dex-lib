@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -43,8 +44,8 @@ func TestPoolSimulator_Flips(t *testing.T) {
 		"3000000000000000000": {"4232523366", 9},
 	} {
 		amount, _ := new(big.Int).SetString(in, 10)
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: amount}, TokenOut: tokens[1]})
+		res, err := testutil.CalcAmountOutNative(sim,
+			pool.TokenAmount{Token: tokens[0], Amount: amount}, tokens[1], nil)
 		require.NoError(t, err, in)
 		assert.Equal(t, want.out, res.TokenAmountOut.Amount.String(), in)
 		info := res.SwapInfo.(SwapInfo)
@@ -70,7 +71,7 @@ func orderAt(sim *PoolSimulator, pos uint32) Order {
 
 func TestPoolSimulator_FlipsCalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, newFlipSim(t))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: newFlipSim(t)})
 }
 
 // A flip a previous swap ran is not run again for what is left of its order.
@@ -80,13 +81,13 @@ func TestPoolSimulator_FlipsUpdateBalance(t *testing.T) {
 	clone := sim.CloneState()
 	tokens := sim.GetTokens()
 	quote := func() SwapInfo {
-		res, err := clone.(*PoolSimulator).CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(5e17)}, TokenOut: tokens[1]})
+		res, err := testutil.CalcAmountOutNative(clone,
+			pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(5e17)}, tokens[1], nil)
 		require.NoError(t, err)
 		return res.SwapInfo.(SwapInfo)
 	}
 	first := quote()
-	clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: first})
+	clone.UpdateState(pool.UpdateStateParams{SwapInfo: first})
 	for _, f := range quote().Flips {
 		assert.NotEqual(t, first.Flips[0].Pair, f.Pair)
 	}
@@ -94,19 +95,21 @@ func TestPoolSimulator_FlipsUpdateBalance(t *testing.T) {
 
 func TestGrown(t *testing.T) {
 	t.Parallel()
-	word := func(units uint64, side int, owner byte) *big.Int {
-		w := new(big.Int).Lsh(big.NewInt(int64(units)), wordOpen)
-		w.SetBit(w, wordBid, uint(1-side))
-		return w.Or(w, new(big.Int).Lsh(big.NewInt(int64(owner)), wordOwner))
+	word := func(units uint64, side int, owner byte) *uint256.Int {
+		w := new(uint256.Int).Lsh(uint256.NewInt(units), wordOpen)
+		if side == 0 {
+			w.Or(w, new(uint256.Int).Lsh(uint256.NewInt(1), wordBid))
+		}
+		return w.Or(w, new(uint256.Int).Lsh(uint256.NewInt(uint64(owner)), wordOwner))
 	}
 	for name, tc := range map[string]struct {
-		before, after *big.Int
+		before, after *uint256.Int
 		want          bool
 	}{
-		"rested in an empty position": {big.NewInt(0), word(5, 0, 1), true},
+		"rested in an empty position": {new(uint256.Int), word(5, 0, 1), true},
 		"added to the resting order":  {word(3, 0, 1), word(5, 0, 1), true},
 		"nothing flipped":             {word(5, 0, 1), word(5, 0, 1), false},
-		"the other side":              {big.NewInt(0), word(5, 1, 1), false},
+		"the other side":              {new(uint256.Int), word(5, 1, 1), false},
 		"someone else's was here":     {word(9, 0, 2), word(5, 0, 1), true},
 		"failed read":                 {nil, word(5, 0, 1), false},
 	} {

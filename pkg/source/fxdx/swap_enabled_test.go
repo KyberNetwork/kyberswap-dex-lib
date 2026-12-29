@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // A vault with swaps disabled fails every swap with ErrVaultSwapsNotEnabled, so it lists no tokens to swap; with swaps
@@ -31,7 +32,7 @@ func TestCanSwapToIsEmptyWhileSwapsAreDisabled(t *testing.T) {
 			require.Empty(t, sim.CanSwapTo(token))
 			require.Empty(t, sim.CanSwapFrom(token))
 			for _, out := range others {
-				_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				_, err := testutil.LegacySim{IPoolSim: &sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: token, Amount: big.NewInt(1e18)}, TokenOut: out})
 				require.ErrorIs(t, err, ErrVaultSwapsNotEnabled)
 			}

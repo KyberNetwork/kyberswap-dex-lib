@@ -2,7 +2,7 @@ package uscoreprop
 
 import (
 	"math"
-	"math/big"
+	"slices"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -12,11 +12,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	ladders  [2][]Point
 	slopes   [2][][2]uint256.Int
 	reserves [2]uint256.Int
@@ -37,14 +36,11 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 	if len(ep.Tokens) != 2 || len(ep.Reserves) != 2 {
 		return nil, ErrInvalidState
 	}
-	s := &PoolSimulator{Info: pool.PoolInfo{
-		Address:     ep.Address,
-		Exchange:    ep.Exchange,
-		Type:        ep.Type,
-		Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-		Reserves:    make([]*big.Int, 2),
-		BlockNumber: ep.BlockNumber,
-	}}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	s := &PoolSimulator{Sim: sim}
 	var extra Extra
 	if err := json.Unmarshal([]byte(ep.Extra), &extra); err != nil {
 		return nil, err
@@ -54,7 +50,6 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 		if err := s.reserves[i].SetFromDecimal(r); err != nil {
 			return nil, err
 		}
-		s.Info.Reserves[i] = s.reserves[i].ToBig()
 	}
 	for dir, points := range s.ladders {
 		for i := range points {
@@ -68,25 +63,22 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 	return s, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
-	cloned.Info.Reserves = []*big.Int{new(big.Int).Set(s.Info.Reserves[0]), new(big.Int).Set(s.Info.Reserves[1])}
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
 	if in < 0 || out < 0 || in == out {
 		return nil, ladder.ErrInvalidToken
 	}
-	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() <= 0 {
+	if params.TokenAmountIn.Amount.IsZero() {
 		return nil, ladder.ErrZeroAmountIn
 	}
 	var total, amountOut uint256.Int
-	if total.SetFromBig(params.TokenAmountIn.Amount) {
-		return nil, ladder.ErrAmountInTooLarge
-	}
-	if _, overflow := total.AddOverflow(&total, &s.consumedIn[in]); overflow {
+	if _, overflow := total.AddOverflow(&params.TokenAmountIn.Amount, &s.consumedIn[in]); overflow {
 		return nil, ladder.ErrAmountInTooLarge
 	}
 	if err := interpolate(s.ladders[in], s.slopes[in], &total, &amountOut); err != nil {
@@ -95,27 +87,23 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if !amountOut.Gt(&s.consumedOut[in]) {
 		return nil, ladder.ErrNoQuote
 	}
+	// no wrap: amountOut > consumedOut, checked above
 	if amountOut.Sub(&amountOut, &s.consumedOut[in]).Gt(&s.reserves[out]) {
 		return nil, ladder.ErrInsufficientLiquidity
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: bignum.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: amountOut},
 		Gas:            defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
-	if in < 0 || out < 0 || in == out || params.TokenAmountIn.Amount == nil || params.TokenAmountOut.Amount == nil ||
-		params.TokenAmountIn.Amount.Sign() <= 0 || params.TokenAmountOut.Amount.Sign() <= 0 {
+	amountIn, amountOut := params.TokenAmountIn.Amount, params.TokenAmountOut.Amount
+	if in < 0 || out < 0 || in == out || amountIn.IsZero() || amountOut.IsZero() || amountOut.Gt(&s.reserves[out]) {
 		return
 	}
-	var amountIn, amountOut, reserveIn, consumedIn uint256.Int
-	if amountIn.SetFromBig(params.TokenAmountIn.Amount) || amountOut.SetFromBig(params.TokenAmountOut.Amount) ||
-		amountOut.Gt(&s.reserves[out]) {
-		return
-	}
+	var reserveIn, consumedIn uint256.Int
 	if _, overflow := reserveIn.AddOverflow(&s.reserves[in], &amountIn); overflow {
 		return
 	}
@@ -125,8 +113,8 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.consumedIn[in] = consumedIn
 	s.consumedOut[in].Add(&s.consumedOut[in], &amountOut)
 	s.reserves[in] = reserveIn
-	s.reserves[out].Sub(&s.reserves[out], &amountOut)
-	s.Info.Reserves[in], s.Info.Reserves[out] = s.reserves[in].ToBig(), s.reserves[out].ToBig()
+	s.reserves[out].Sub(&s.reserves[out], &amountOut) // no wrap: amountOut <= reserve, checked above
+	s.Info.Reserves[in], s.Info.Reserves[out] = s.reserves[in], s.reserves[out]
 }
 
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {

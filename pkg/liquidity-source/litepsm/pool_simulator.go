@@ -1,7 +1,6 @@
 package litepsm
 
 import (
-	"math/big"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -12,11 +11,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	*Extra
 	*StaticExtra
 	DaiBal, GemBal       *uint256.Int
@@ -40,17 +38,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	tokenDecimalDiff := int8(entityPool.Tokens[0].Decimals) - int8(entityPool.Tokens[1].Decimals)
 	to18ConversionFactor := big256.TenPow(uint64(tokenDecimalDiff))
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                  sim,
 		Extra:                &extra,
 		StaticExtra:          &staticExtra,
 		DaiBal:               big256.New(entityPool.Reserves[0]),
@@ -60,18 +55,15 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountIn := tokenAmountIn.Amount
 
-	gem, calcFunc, gas := tokenAmountIn.Token, p.sellGem, int64(gasSell)
+	calcFunc, gas := p.sellGem, int64(gasSell)
 	if p.IsGem(tokenOut) {
-		gem, calcFunc, gas = tokenOut, p.buyGem, gasBuy
+		calcFunc, gas = p.buyGem, gasBuy
 	}
-	daiAmt, fee, err := calcFunc(amountIn)
+	daiAmt, _, err := calcFunc(&amountIn)
 	if err != nil {
 		return nil, err
 	}
@@ -85,14 +77,13 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		gas += gasMint
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: daiAmt.ToBig()},
-		Fee:            &pool.TokenAmount{Token: gem, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *daiAmt},
 		Gas:            gas,
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	cloned.DaiBal = new(uint256.Int).Set(p.DaiBal)
@@ -106,14 +97,16 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (p *PoolSimulator) CloneBalance() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneBalance() pool.IPoolSim {
 	cloned := *p
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	input, output := params.TokenAmountIn, params.TokenAmountOut
-	inputAmount, outputAmount := big256.FromBig(input.Amount), big256.FromBig(output.Amount)
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	output := params.TokenAmountOut
+	// copies: the helpers below reuse them as the new balances
+	inputAmount := new(uint256.Int).Set(&params.TokenAmountIn.Amount)
+	outputAmount := new(uint256.Int).Set(&output.Amount)
 
 	if p.IsGem(output.Token) {
 		p.updateBalanceBuyingGem(inputAmount, outputAmount)

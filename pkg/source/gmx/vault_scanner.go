@@ -148,7 +148,7 @@ func (vs *VaultScanner) getPriceFeeds(
 
 	var roundCount int
 	if priceSampleSpace := vaultPriceFeed.PriceSampleSpace; priceSampleSpace != nil {
-		roundCount = int(priceSampleSpace.Int64())
+		roundCount = int(priceSampleSpace.Uint64())
 	}
 	priceFeeds := make(map[string]*PriceFeed, len(vaultPriceFeed.PriceFeedsAddresses))
 

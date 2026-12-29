@@ -1,8 +1,6 @@
 package swap
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 )
 
@@ -15,17 +13,8 @@ type SwapResult struct {
 	CrossedPoints int64
 }
 
-type PoolInfo struct {
-	CurrentPoint int
-	PointDelta   int
-	LeftMostPt   int
-	RightMostPt  int
-	Fee          int
-	Liquidity    *big.Int
-	LiquidityX   *big.Int
-	Liquidities  []LiquidityPoint
-	LimitOrders  []LimitOrderPoint
-}
+// PoolInfo is the persisted form of the pool.
+type PoolInfo = PoolInfoU256
 
 type PoolInfoU256 struct {
 	CurrentPoint int

@@ -2,19 +2,19 @@ package fraxswap
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -40,15 +40,15 @@ func (d *PoolTracker) GetNewPoolState(
 	log.Infof("[Fraxswap] Start updating state ...")
 
 	var reserveAfterTwammOutput = ReserveAfterTwammOutput{
-		Reserve0: big.NewInt(0),
-		Reserve1: big.NewInt(0),
+		Reserve0: new(uint256.Int),
+		Reserve1: new(uint256.Int),
 	}
 
 	var feeOutput = FeeOutput{
-		Fee: big.NewInt(0),
+		Fee: new(uint256.Int),
 	}
 
-	var balances [2]*big.Int
+	var balances [2]*uint256.Int
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
 
@@ -56,7 +56,7 @@ func (d *PoolTracker) GetNewPoolState(
 		ABI:    pairABI,
 		Target: p.Address,
 		Method: poolMethodGetReserveAfterTwamm,
-		Params: []any{big.NewInt(time.Now().Unix())},
+		Params: []any{uint256.NewInt(uint64(time.Now().Unix()))},
 	}, []any{&reserveAfterTwammOutput})
 
 	calls.AddCall(&ethrpc.Call{
@@ -87,8 +87,8 @@ func (d *PoolTracker) GetNewPoolState(
 	// A healthy pair holds its reserves plus TWAMM funds. A short one (or an unreadable balance) cannot swap:
 	// fraxtal 0x70a28825… reports reserve0 = 2^112-2 and holds none of it.
 	if balances[0] == nil || balances[1] == nil ||
-		balances[0].Cmp(reserveAfterTwammOutput.Reserve0) < 0 || balances[1].Cmp(reserveAfterTwammOutput.Reserve1) < 0 {
-		reserveAfterTwammOutput.Reserve0, reserveAfterTwammOutput.Reserve1 = bignumber.ZeroBI, bignumber.ZeroBI
+		balances[0].Lt(reserveAfterTwammOutput.Reserve0) || balances[1].Lt(reserveAfterTwammOutput.Reserve1) {
+		reserveAfterTwammOutput.Reserve0, reserveAfterTwammOutput.Reserve1 = big256.U0, big256.U0
 	}
 
 	extra := Extra{
@@ -105,7 +105,7 @@ func (d *PoolTracker) GetNewPoolState(
 		return entity.Pool{}, err
 	}
 
-	p.Reserves = entity.PoolReserves{extra.Reserve0.String(), extra.Reserve1.String()}
+	p.Reserves = entity.PoolReserves{extra.Reserve0.Dec(), extra.Reserve1.Dec()}
 	p.Timestamp = time.Now().Unix()
 	p.Extra = string(extraBytes)
 	p.BlockNumber = resp.BlockNumber.Uint64()

@@ -121,7 +121,11 @@ func decodeGetStateAssets(t *testing.T, data []byte) []common.Address {
 func tryAggregateResult(t *testing.T, token0, token1 common.Address) []byte {
 	state, err := poolStateABI.Methods["getState"].Outputs.Pack(
 		token0, big.NewInt(1), common.Address{}, []byte{}, uint8(1),
-		uniswapv4.PoolKey{Currency0: token0, Currency1: token1, Fee: big.NewInt(0), TickSpacing: big.NewInt(60)},
+		struct {
+			Currency0, Currency1 common.Address
+			Fee, TickSpacing     *big.Int
+			Hooks                common.Address
+		}{Currency0: token0, Currency1: token1, Fee: big.NewInt(0), TickSpacing: big.NewInt(60)},
 		int32(0))
 	require.NoError(t, err)
 	resT, err := abi.NewType("tuple[]", "", []abi.ArgumentMarshaling{

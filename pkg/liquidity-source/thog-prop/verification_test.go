@@ -26,6 +26,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -241,7 +242,7 @@ func TestVerificationMultiHop(t *testing.T) {
 				r.exec, r.execErr = clone.quoteExecution(r.in, r.out, r.amountIn, execCtx)
 				if r.simErr = err; err == nil {
 					r.sim = res.TokenAmountOut.Amount
-					clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: res.SwapInfo})
+					clone.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 				}
 				prev = r.sim
 				rc.rows = append(rc.rows, r)
@@ -339,8 +340,8 @@ func trackedSimulator(ctx context.Context, t *testing.T, url string) verifySim {
 }
 
 // quoteResult is CalcAmountOut at zero elapsed time (quote block N+1).
-func (s verifySim) quoteResult(in, out verifyToken, amt *big.Int) (*pool.CalcAmountOutResult, error) {
-	return s.calcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in.hex(), Amount: amt},
+func (s verifySim) quoteResult(in, out verifyToken, amt *big.Int) (*testutil.CalcAmountOutResult, error) {
+	return s.calcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in.hex(), Amount: amt},
 		TokenOut: out.hex()}, s.capturedAtMs)
 }
 

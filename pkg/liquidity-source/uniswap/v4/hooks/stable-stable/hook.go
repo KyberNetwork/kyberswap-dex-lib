@@ -2,7 +2,6 @@ package stablestable
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -55,20 +54,20 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 // feeConfigV2RPC mirrors newer hooks' feeConfig() output order; logK was
 // dropped on-chain and is now derived off-chain from k (see deriveLogK).
 type feeConfigV2RPC struct {
-	K                     *big.Int
-	OptimalFeeE6          *big.Int
+	K                     *uint256.Int
+	OptimalFeeE6          *uint256.Int
 	TargetMultiplier      uint8
-	ReferenceSqrtPriceX96 *big.Int
+	ReferenceSqrtPriceX96 *uint256.Int
 }
 
 // feeConfigRPC mirrors the legacy hook's feeConfig() output order, which
 // interleaves LogK between K and OptimalFeeE6.
 type feeConfigRPC struct {
-	K                     *big.Int
-	LogK                  *big.Int
-	OptimalFeeE6          *big.Int
+	K                     *uint256.Int
+	LogK                  *uint256.Int
+	OptimalFeeE6          *uint256.Int
 	TargetMultiplier      uint8
-	ReferenceSqrtPriceX96 *big.Int
+	ReferenceSqrtPriceX96 *uint256.Int
 }
 
 // common strips LogK so both feeConfig shapes can be applied to Hook through
@@ -78,9 +77,9 @@ func (c feeConfigRPC) common() feeConfigV2RPC {
 }
 
 type feeStateRPC struct {
-	DecayingFeeE12  *big.Int
-	SqrtAmmPriceX96 *big.Int
-	BlockNumber     *big.Int
+	DecayingFeeE12  *uint256.Int
+	SqrtAmmPriceX96 *uint256.Int
+	BlockNumber     *uint256.Int
 }
 
 func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawMessage, error) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
@@ -32,7 +33,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("ETH to USDT", func(t *testing.T) {
-		result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  token0,
 				Amount: big.NewInt(1000000000000000000), // 1 ETH
@@ -44,7 +45,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	})
 
 	t.Run("USDT to ETH", func(t *testing.T) {
-		result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  token1,
 				Amount: big.NewInt(1000000000), // 1000 USDT
@@ -56,7 +57,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	})
 
 	t.Run("invalid token", func(t *testing.T) {
-		_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  "0x1234567890123456789012345678901234567890",
 				Amount: big.NewInt(1000),
@@ -67,7 +68,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	})
 
 	t.Run("zero amount", func(t *testing.T) {
-		_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  token0,
 				Amount: big.NewInt(0),
@@ -99,19 +100,19 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	require.NoError(t, err)
 
 	// Do a swap and update
-	result1, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result1, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: token0, Amount: big.NewInt(1e18)},
 		TokenOut:      token1,
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: token0, Amount: big.NewInt(1e18)},
 		TokenAmountOut: *result1.TokenAmountOut,
 	})
 
 	// Second swap should give less output (price impact)
-	result2, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result2, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: token0, Amount: big.NewInt(1e18)},
 		TokenOut:      token1,
 	})
@@ -144,13 +145,13 @@ func TestPoolSimulator_CloneState(t *testing.T) {
 	cloned := sim.CloneState().(*PoolSimulator)
 
 	// Mutate original
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: token0, Amount: big.NewInt(1e18)},
 		TokenAmountOut: pool.TokenAmount{Token: token1, Amount: big.NewInt(1000000)},
 	})
 
 	// Clone should be unaffected
-	result, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: cloned}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: token0, Amount: big.NewInt(1e18)},
 		TokenOut:      token1,
 	})

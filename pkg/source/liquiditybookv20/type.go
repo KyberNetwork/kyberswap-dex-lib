@@ -1,6 +1,9 @@
 package liquiditybookv20
 
-import "math/big"
+import (
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
+)
 
 type Metadata struct {
 	Offset int `json:"offset"`
@@ -21,14 +24,14 @@ type QueryRpcPoolStateResult struct {
 }
 
 type BinResp struct {
-	ReserveX *big.Int
-	ReserveY *big.Int
+	ReserveX *uint256.Int
+	ReserveY *uint256.Int
 }
 
 type reservesAndID struct {
-	ReserveX *big.Int `json:"reserveX"`
-	ReserveY *big.Int `json:"reserveY"`
-	ActiveId *big.Int `json:"activeId"`
+	ReserveX *uint256.Int `json:"reserveX"`
+	ReserveY *uint256.Int `json:"reserveY"`
+	ActiveId *uint256.Int `json:"activeId"`
 }
 
 type querySubgraphPoolStateResult struct {
@@ -36,8 +39,8 @@ type querySubgraphPoolStateResult struct {
 }
 
 type getSwapOutResult struct {
-	AmountOut          *big.Int
-	Fee                *big.Int
+	AmountOut          *uint256.Int
+	Fee                *uint256.Int
 	BinsReserveChanges []binReserveChanges
 	FeeParameters      feeParameters
 	NewActiveID        uint32
@@ -61,13 +64,13 @@ type feeParametersRpc struct {
 	FilterPeriod             uint16
 	DecayPeriod              uint16
 	ReductionFactor          uint16
-	VariableFeeControl       *big.Int
+	VariableFeeControl       uint32
 	ProtocolShare            uint16
-	MaxVolatilityAccumulated *big.Int
-	VolatilityAccumulated    *big.Int
-	VolatilityReference      *big.Int
-	IndexRef                 *big.Int
-	Time                     *big.Int
+	MaxVolatilityAccumulated uint32
+	VolatilityAccumulated    uint32
+	VolatilityReference      uint32
+	IndexRef                 uint32
+	Time                     uint64
 }
 
 // subgraph
@@ -89,4 +92,33 @@ type binSubgraphResp struct {
 
 type tokenSubgraphResp struct {
 	Decimals string `json:"decimals"`
+}
+
+// events
+
+type lbPairCreated struct {
+	TokenX, TokenY common.Address
+	BinStep        uint256.Int
+	LBPair         common.Address
+	Pid            uint256.Int
+}
+
+type swapEvent struct {
+	Sender, Recipient           common.Address
+	Id                          uint256.Int
+	SwapForY                    bool
+	AmountIn, AmountOut         uint256.Int
+	VolatilityAccumulated, Fees uint256.Int
+}
+
+// binEvent is DepositedToBin or WithdrawnFromBin.
+type binEvent struct {
+	Sender, Recipient common.Address
+	Id                uint256.Int
+	AmountX, AmountY  uint256.Int
+}
+
+type transferBatchEvent struct {
+	Sender, From, To common.Address
+	Ids, Amounts     []uint256.Int
 }

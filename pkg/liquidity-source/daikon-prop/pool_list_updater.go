@@ -2,12 +2,12 @@ package daikonprop
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -34,19 +34,19 @@ type marketState struct {
 	Pair          common.Address
 	BaseToken     common.Address
 	QuoteToken    common.Address
-	BaseDecimals  *big.Int
-	QuoteDecimals *big.Int
-	Price         *big.Int
-	ObservedAtMs  *big.Int
-	C1            *big.Int
-	C2            *big.Int
-	Spread1Bps    *big.Int
-	Spread2Bps    *big.Int
-	BuyC1Rem      *big.Int `abi:"buyC1Remaining"`
-	BuyC2Rem      *big.Int `abi:"buyC2Remaining"`
-	SellC1Rem     *big.Int `abi:"sellC1Remaining"`
-	SellC2Rem     *big.Int `abi:"sellC2Remaining"`
-	TTL           *big.Int `abi:"ttl"`
+	BaseDecimals  *uint256.Int
+	QuoteDecimals *uint256.Int
+	Price         *uint256.Int
+	ObservedAtMs  *uint256.Int
+	C1            *uint256.Int
+	C2            *uint256.Int
+	Spread1Bps    *uint256.Int
+	Spread2Bps    *uint256.Int
+	BuyC1Rem      *uint256.Int `abi:"buyC1Remaining"`
+	BuyC2Rem      *uint256.Int `abi:"buyC2Remaining"`
+	SellC1Rem     *uint256.Int `abi:"sellC1Remaining"`
+	SellC2Rem     *uint256.Int `abi:"sellC2Remaining"`
+	TTL           *uint256.Int `abi:"ttl"`
 	Paused        bool
 	ManagerActive bool
 }
@@ -60,7 +60,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	}
 
 	var manager common.Address
-	var count *big.Int
+	var count *uint256.Int
 	resp, err := u.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{ABI: daikonABI, Target: u.config.Router, Method: methodManager}, []any{&manager}).Aggregate()
 	if err != nil {
@@ -71,7 +71,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		Aggregate(); err != nil {
 		return nil, metadataBytes, err
 	}
-	total := int(count.Int64())
+	total := int(count.Uint64())
 	if total <= metadata.Listed {
 		return nil, metadataBytes, nil
 	}
@@ -80,7 +80,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	req := u.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(resp.BlockNumber)
 	for i := range pairs {
 		req.AddCall(&ethrpc.Call{ABI: daikonABI, Target: manager.Hex(), Method: methodAllPairs,
-			Params: []any{big.NewInt(int64(metadata.Listed + i))}}, []any{&pairs[i]})
+			Params: []any{uint256.NewInt(uint64(metadata.Listed + i))}}, []any{&pairs[i]})
 	}
 	if _, err = req.Aggregate(); err != nil {
 		return nil, metadataBytes, err

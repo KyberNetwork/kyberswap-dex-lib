@@ -126,7 +126,7 @@ func TestA5MultiThreaded(t *testing.T) {
 			lot := strings.ToLower(m.Lot)
 			if fs, ok := firstSpot[lot]; ok {
 				for i := range m.Constituents {
-					m.Constituents[i].Nav.SpotUsd18 = bigS(fs[i])
+					m.Constituents[i].Nav.SpotUsd18 = u256b(bigS(fs[i]))
 				}
 			} else {
 				for _, c := range m.Constituents {

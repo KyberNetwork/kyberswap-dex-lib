@@ -2,14 +2,12 @@ package ambient
 
 import (
 	"sync"
-
 	"testing"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -39,7 +37,7 @@ func TestCalcAmountOut_WETH_PEPE(t *testing.T) {
 	// tokens[0]=WETH tokens[1]=PEPE
 	// idx 0→1: buy PEPE with WETH (inBaseQty=true, isBuy=true)
 	// idx 1→0: sell PEPE for WETH (inBaseQty=false, isBuy=false)
-	testutil.TestCalcAmountOut(t, sim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: sim}, map[int]map[int]map[string]string{
 		0: {1: {
 			// dust
 			"1000000000000": "576442870012802354608",
@@ -79,7 +77,7 @@ func TestCalcAmountOutWithUpdateBalance_WETH_PEPE(t *testing.T) {
 	sim, err := NewPoolSimulator(ep)
 	require.NoError(t, err)
 
-	testutil.TestCalcAmountOutWithUpdateBalance(t, sim, map[int]map[int][][][2]string{
+	testutil.TestCalcAmountOutWithUpdateBalance(t, testutil.LegacySim{IPoolSim: sim}, map[int]map[int][][][2]string{
 		0: {1: {
 			// three successive 1 ETH buys move price up; 10 wei then rounds to zero output
 			{
@@ -109,7 +107,7 @@ func TestCloneState_WETH_PEPE(t *testing.T) {
 	require.NoError(t, err)
 
 	tokens := sim.GetTokens()
-	testutil.TestCloneState(t, sim, calcParams(tokens[0], tokens[1], bignum.NewBig10("10000000000000000")), nil)
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: sim}, calcParams(tokens[0], tokens[1], bignum.NewBig10("10000000000000000")), nil)
 }
 
 func TestCalcAmountOut_WETH_PEPE_ConcurrentSafe(t *testing.T) {
@@ -170,7 +168,7 @@ func TestSharedLevelsMatchRebuild_WETH_PEPE(t *testing.T) {
 	res, err := cloned.CalcAmountOut(p)
 	require.NoError(t, err)
 	require.Greater(t, res.Gas, sim.gas.BaseGas+sim.gas.CrossInitTickGas)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
+	cloned.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
 		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 	check(cloned)
 }
@@ -195,7 +193,7 @@ func TestSharedLevelsNoRace_WETH_PEPE(t *testing.T) {
 				if err != nil {
 					continue
 				}
-				c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
+				c.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
 					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
 				_, _ = sim.CalcAmountOut(p)
 			}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -28,33 +29,33 @@ func newTestSimulator(t *testing.T) *PoolSimulator {
 	extra, reserves, err := convertPoolState(state, &Config{MaxAge: 60, IsV2: true})
 	require.NoError(t, err)
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  "0xa07938ea73e9d8eb23535816d073c2731ea24946",
 			Exchange: DexType,
 			Type:     DexType,
 			Tokens:   []string{testWETH, testUSDC},
-			Reserves: []*big.Int{bignumber.NewBig(reserves[0]), bignumber.NewBig(reserves[1])},
-		},
+			Reserves: []uint256.Int{*uint256.MustFromDecimal(reserves[0]), *uint256.MustFromDecimal(reserves[1])},
+		}},
 		poolTimestamp: time.Now().Unix(),
 		extra:         extra,
 		decimalsDiff:  12,
 	}
 }
 
-func quoteResult(t *testing.T, s pool.IPoolSimulator, tokenIn, tokenOut, amount string) (*pool.CalcAmountOutResult, error) {
+func quoteResult(t *testing.T, s pool.IPoolSim, tokenIn, tokenOut, amount string) (*testutil.CalcAmountOutResult, error) {
 	t.Helper()
-	return testutil.QuoteOut(s, pool.CalcAmountOutParams{
+	return testutil.QuoteOut(testutil.LegacySim{IPoolSim: s}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig(amount)},
 		TokenOut:      tokenOut,
 	})
 }
 
 // swap quotes amount on s and applies it, as a route's second use of the pool does.
-func swap(t *testing.T, s pool.IPoolSimulator, tokenIn, tokenOut, amount string) *big.Int {
+func swap(t *testing.T, s pool.IPoolSim, tokenIn, tokenOut, amount string) *big.Int {
 	t.Helper()
 	res, err := quoteResult(t, s, tokenIn, tokenOut, amount)
 	require.NoError(t, err)
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig(amount)},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -133,9 +134,9 @@ func TestUpdateBalanceLegacySplitEqualsWhole(t *testing.T) {
 func TestUpdateBalanceThroughEveryBin(t *testing.T) {
 	s := newTestSimulator(t)
 	last := s.extra.Bids[len(s.extra.Bids)-1].CumulativeVolume
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWETH, Amount: big.NewInt(1)},
-		TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: new(big.Int).Set(last)},
+		TokenAmountOut: pool.TokenAmount{Token: testUSDC, Amount: last.ToBig()},
 	})
 	require.Empty(t, s.extra.Bids)
 	_, err := quoteResult(t, s, testWETH, testUSDC, "1000000000000000")

@@ -1,16 +1,12 @@
 package ponsv2
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -23,7 +19,7 @@ import (
 // memecoin. A swap with indexIn==0 is a buy (quote -> token); indexIn==1 is
 // a sell (token -> quote).
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	feeBps         uint64
 	creatorTaxBps  uint64
@@ -51,15 +47,13 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(item string, _ int) *big.Int { return bignum.NewBig(item) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim: sim,
 
 		feeBps:         uint64(staticExtra.FeeBps),
 		creatorTaxBps:  uint64(staticExtra.CreatorTaxBps),
@@ -80,7 +74,7 @@ func (s *PoolSimulator) sellableTokens() *uint256.Int {
 	return new(uint256.Int).Sub(s.tokenReserve, s.reservedTokens)
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
@@ -88,16 +82,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	// Reject non-positive amounts against the original big.Int, not the
-	// converted uint256: uint256.FromBig reads big.Int.Bits(), which is
-	// sign-agnostic, so a negative amount would otherwise silently convert to
-	// its positive magnitude instead of being caught here.
-	if tokenAmountIn.Amount.Sign() <= 0 {
+	amountIn := &tokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrZeroAmount
-	}
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
 	}
 
 	isBuy := indexIn == 0
@@ -109,40 +96,31 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	var (
 		amountOut       *uint256.Int
 		remainingAmount *uint256.Int
-		totalFee        *uint256.Int
 		swapInfo        *SwapInfo
 		gas             int64
 		err             error
 	)
 	if isBuy {
-		amountOut, remainingAmount, totalFee, swapInfo, gas, err = s.buy(amountIn)
+		amountOut, remainingAmount, swapInfo, gas, err = s.buy(amountIn)
 	} else {
 		// sell() reverts when graduated OR readyToGraduate() (sellableTokens()==0
 		// even before the flag flips); graduated is already handled above.
 		if s.sellableTokens().IsZero() {
 			return nil, ErrPoolGraduated
 		}
-		amountOut, totalFee, swapInfo, gas, err = s.sell(amountIn)
+		amountOut, swapInfo, gas, err = s.sell(amountIn)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	result := &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		// feeBps + creatorTaxBps are always charged on the quote leg
-		// (Tokens[0]) on both buy and sell; totalFee is the exact amount
-		// deducted for the swap actually executed (post partial-fill clamp
-		// on a buy).
-		Fee:      &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: totalFee.ToBig()},
-		Gas:      gas,
-		SwapInfo: swapInfo,
+	result := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		Gas:            gas,
+		SwapInfo:       swapInfo,
 	}
 	if remainingAmount != nil && !remainingAmount.IsZero() {
-		result.RemainingTokenAmountIn = &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: remainingAmount.ToBig(),
-		}
+		result.RemainingTokenAmountIn = &pool.TokenAmt{Token: tokenAmountIn.Token, Amount: *remainingAmount}
 	}
 	return result, nil
 }
@@ -153,9 +131,9 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 // rate; the unspent remainder is a refund, never a revert).
 func (s *PoolSimulator) buy(
 	received *uint256.Int,
-) (tokensOut, refund, totalFee *uint256.Int, info *SwapInfo, gas int64, err error) {
+) (tokensOut, refund *uint256.Int, info *SwapInfo, gas int64, err error) {
 	if s.feeBps+s.creatorTaxBps > maxTotalTradeFeeBps {
-		return nil, nil, nil, nil, 0, ErrInvalidFeeConfig
+		return nil, nil, nil, 0, ErrInvalidFeeConfig
 	}
 
 	quoteReserveBefore := s.quoteReserve
@@ -164,11 +142,11 @@ func (s *PoolSimulator) buy(
 	spent := new(uint256.Int).Set(received)
 	fee, err := bpsOf(spent, s.feeBps)
 	if err != nil {
-		return nil, nil, nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 	tax, err := bpsOf(spent, s.creatorTaxBps)
 	if err != nil {
-		return nil, nil, nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 
 	netIn := new(uint256.Int).Sub(spent, fee)
@@ -176,12 +154,12 @@ func (s *PoolSimulator) buy(
 
 	tokensOut, err = getAmountOut(netIn, quoteReserveBefore, tokenReserveBefore, 0)
 	if err != nil {
-		return nil, nil, nil, nil, 0, err
+		return nil, nil, nil, 0, err
 	}
 
 	sellable := s.sellableTokens()
 	if sellable.IsZero() {
-		return nil, nil, nil, nil, 0, ErrPoolGraduated
+		return nil, nil, nil, 0, ErrPoolGraduated
 	}
 
 	if tokensOut.Cmp(sellable) > 0 {
@@ -189,17 +167,17 @@ func (s *PoolSimulator) buy(
 
 		net, err := getAmountIn(sellable, quoteReserveBefore, tokenReserveBefore, 0)
 		if err != nil {
-			return nil, nil, nil, nil, 0, err
+			return nil, nil, nil, 0, err
 		}
 
 		// spent = min(ceil(net * BASIS_POINTS / (BASIS_POINTS - feeBps - creatorTaxBps)), received)
 		denom := basisPoints - s.feeBps - s.creatorTaxBps
 		if denom == 0 {
-			return nil, nil, nil, nil, 0, ErrInsufficientLiquidity
+			return nil, nil, nil, 0, ErrInsufficientLiquidity
 		}
 		grossed, err := grossUpCeil(net, denom)
 		if err != nil {
-			return nil, nil, nil, nil, 0, err
+			return nil, nil, nil, 0, err
 		}
 		if grossed.Cmp(received) < 0 {
 			spent = grossed
@@ -209,17 +187,17 @@ func (s *PoolSimulator) buy(
 
 		fee, err = bpsOf(spent, s.feeBps)
 		if err != nil {
-			return nil, nil, nil, nil, 0, err
+			return nil, nil, nil, 0, err
 		}
 		tax, err = bpsOf(spent, s.creatorTaxBps)
 		if err != nil {
-			return nil, nil, nil, nil, 0, err
+			return nil, nil, nil, 0, err
 		}
 	}
 
 	newQuoteReserve, overflow := new(uint256.Int).AddOverflow(quoteReserveBefore, spent)
 	if overflow {
-		return nil, nil, nil, nil, 0, ErrOverflow
+		return nil, nil, nil, 0, ErrOverflow
 	}
 	newQuoteReserve.Sub(newQuoteReserve, fee)
 	newQuoteReserve.Sub(newQuoteReserve, tax)
@@ -231,14 +209,12 @@ func (s *PoolSimulator) buy(
 	if s.trackedQuote != nil {
 		newTrackedQuote, overflow = new(uint256.Int).AddOverflow(s.trackedQuote, spent)
 		if overflow {
-			return nil, nil, nil, nil, 0, ErrOverflow
+			return nil, nil, nil, 0, ErrOverflow
 		}
 	}
 
 	refund = new(uint256.Int).Sub(received, spent)
-	totalFee = new(uint256.Int).Add(fee, tax)
-
-	return tokensOut, refund, totalFee, &SwapInfo{
+	return tokensOut, refund, &SwapInfo{
 		IsBuy:           true,
 		IsNativeQuote:   s.isNativeQuote,
 		NewQuoteReserve: newQuoteReserve,
@@ -251,28 +227,28 @@ func (s *PoolSimulator) buy(
 // quote output after curve pricing on the full input, no partial fill).
 func (s *PoolSimulator) sell(
 	tokensIn *uint256.Int,
-) (quoteOut, totalFee *uint256.Int, info *SwapInfo, gas int64, err error) {
+) (quoteOut *uint256.Int, info *SwapInfo, gas int64, err error) {
 	quoteReserveBefore := s.quoteReserve
 	tokenReserveBefore := s.tokenReserve
 
 	grossQuoteOut, err := getAmountOut(tokensIn, tokenReserveBefore, quoteReserveBefore, 0)
 	if err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
 	fee, err := bpsOf(grossQuoteOut, s.feeBps)
 	if err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 	tax, err := bpsOf(grossQuoteOut, s.creatorTaxBps)
 	if err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
 	quoteOut = new(uint256.Int).Sub(grossQuoteOut, fee)
 	quoteOut.Sub(quoteOut, tax)
 	if quoteOut.IsZero() {
-		return nil, nil, nil, 0, ErrInsufficientOutputAmount
+		return nil, nil, 0, ErrInsufficientOutputAmount
 	}
 
 	// The curve pays quoteOut from the real quote it holds (trackedQuote), not
@@ -280,17 +256,17 @@ func (s *PoolSimulator) sell(
 	// underflow when quoteOut > trackedQuote (verified on chain: grossQuoteOut
 	// above trackedQuote still succeeds while quoteOut <= trackedQuote).
 	if s.trackedQuote != nil && quoteOut.Cmp(s.trackedQuote) > 0 {
-		return nil, nil, nil, 0, ErrInsufficientLiquidity
+		return nil, nil, 0, ErrInsufficientLiquidity
 	}
 
 	if quoteReserveBefore.Cmp(grossQuoteOut) < 0 {
-		return nil, nil, nil, 0, ErrInvalidReserve
+		return nil, nil, 0, ErrInvalidReserve
 	}
 	newQuoteReserve := new(uint256.Int).Sub(quoteReserveBefore, grossQuoteOut)
 
 	newTokenReserve, overflow := new(uint256.Int).AddOverflow(tokenReserveBefore, tokensIn)
 	if overflow {
-		return nil, nil, nil, 0, ErrOverflow
+		return nil, nil, 0, ErrOverflow
 	}
 
 	// Only quoteOut leaves trackedQuote; the fee and tax stay in it as
@@ -300,9 +276,7 @@ func (s *PoolSimulator) sell(
 		newTrackedQuote = new(uint256.Int).Sub(s.trackedQuote, quoteOut)
 	}
 
-	totalFee = new(uint256.Int).Add(fee, tax)
-
-	return quoteOut, totalFee, &SwapInfo{
+	return quoteOut, &SwapInfo{
 		IsBuy:           false,
 		IsNativeQuote:   s.isNativeQuote,
 		NewQuoteReserve: newQuoteReserve,
@@ -341,14 +315,14 @@ func (s *PoolSimulator) GetApprovalAddress(tokenIn, _ string) string {
 	return s.Info.Address
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.quoteReserve = new(uint256.Int).Set(s.quoteReserve)
 	cloned.tokenReserve = new(uint256.Int).Set(s.tokenReserve)
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(*SwapInfo)
 	if !ok || swapInfo == nil {
 		return

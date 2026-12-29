@@ -2,7 +2,6 @@ package someswapv2
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -13,13 +12,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
-	reserves       []*uint256.Int
+	pool.Sim
+	reserves       []uint256.Int
 	baseFee        *uint256.Int
 	dynBps         *uint256.Int
 	wToken0        *uint256.Int
@@ -49,16 +47,14 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		_ = json.Unmarshal([]byte(ep.Extra), &extra)
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(pt *entity.PoolToken, _ int) string { return pt.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
-		reserves:   lo.Map(ep.Reserves, func(r string, _ int) *uint256.Int { return uint256.MustFromDecimal(r) }),
+		Sim:        sim,
+		reserves:   slices.Clone(sim.Info.Reserves),
 		baseFee:    uint256.NewInt(uint64(staticExtra.BaseFee)),
 		dynBps:     uint256.NewInt(uint64(extra.DynBps)),
 		wToken0:    uint256.NewInt(uint64(staticExtra.WToken0)),
@@ -71,7 +67,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	tokenInIndex := s.GetTokenIndex(tokenAmountIn.Token)
@@ -80,8 +76,8 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, fmt.Errorf("invalid token index")
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := &tokenAmountIn.Amount
+	if amountIn.Sign() <= 0 {
 		return nil, fmt.Errorf("invalid amount in")
 	}
 
@@ -90,39 +86,36 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: netOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: inFee.ToBig(),
+			Amount: *netOut,
 		},
 		Gas:      defaultGas,
 		SwapInfo: lo.T2(outTotal, inFee),
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.reserves = slices.Clone(s.reserves)
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenInIndex := s.GetTokenIndex(params.TokenAmountIn.Token)
 	tokenOutIndex := s.GetTokenIndex(params.TokenAmountOut.Token)
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
 		return
 	}
 
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
 	outTotal, inFee := params.SwapInfo.(lo.Tuple2[*uint256.Int, *uint256.Int]).Unpack()
 
-	inDelta := new(uint256.Int).Sub(amountIn, inFee)
-	s.reserves[tokenInIndex] = new(uint256.Int).Add(s.reserves[tokenInIndex], inDelta)
-	s.reserves[tokenOutIndex] = new(uint256.Int).Sub(s.reserves[tokenOutIndex], outTotal)
+	var inDelta uint256.Int
+	// cannot wrap: inFee is at most the input, and outTotal = effIn*reserveOut/(reserveIn+effIn) < reserveOut
+	inDelta.Sub(&params.TokenAmountIn.Amount, inFee)
+	s.reserves[tokenInIndex].Add(&s.reserves[tokenInIndex], &inDelta)
+	s.reserves[tokenOutIndex].Sub(&s.reserves[tokenOutIndex], outTotal)
 }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, _ string) any {
@@ -155,9 +148,8 @@ func (s *PoolSimulator) calcAmountOutDetailed(amountIn *uint256.Int, tokenInInde
 		return nil, nil, nil, fmt.Errorf("invalid amount in")
 	}
 
-	reserveIn := s.reserves[tokenInIndex]
-	reserveOut := s.reserves[tokenOutIndex]
-	if reserveIn == nil || reserveOut == nil || reserveIn.Sign() <= 0 || reserveOut.Sign() <= 0 {
+	reserveIn, reserveOut := &s.reserves[tokenInIndex], &s.reserves[tokenOutIndex]
+	if reserveIn.Sign() <= 0 || reserveOut.Sign() <= 0 {
 		return nil, nil, nil, fmt.Errorf("invalid reserves")
 	}
 

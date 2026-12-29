@@ -2,7 +2,6 @@ package crystalob
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -37,7 +36,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		}
 	}
 
-	var length *big.Int
+	var length *uint256.Int
 	var weth common.Address
 	if _, err := u.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{ABI: crystalABI, Target: u.config.RouterAddress, Method: "allMarketsLength"},
@@ -46,11 +45,11 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		Aggregate(); err != nil {
 		return nil, metadataBytes, err
 	}
-	end := min(int(length.Int64()), metadata.Offset+listBatchSize)
+	end := min(int(length.Uint64()), metadata.Offset+listBatchSize)
 	newMarkets := make([]common.Address, max(end-metadata.Offset, 0))
 	if err := u.aggregate(ctx, len(newMarkets), func(req *ethrpc.Request, i int) {
 		req.AddCall(&ethrpc.Call{ABI: crystalABI, Target: u.config.RouterAddress, Method: "allMarkets",
-			Params: []any{big.NewInt(int64(metadata.Offset + i))}}, []any{&newMarkets[i]})
+			Params: []any{uint256.NewInt(uint64(metadata.Offset + i))}}, []any{&newMarkets[i]})
 	}); err != nil {
 		return nil, metadataBytes, err
 	}
@@ -82,9 +81,9 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		m := &infos[i].Info
 		staticExtra, _ := json.Marshal(StaticExtra{
 			MarketType:  m.MarketType.Uint64(),
-			ScaleFactor: uint256.MustFromBig(m.ScaleFactor),
-			TickSize:    uint256.MustFromBig(m.TickSize),
-			MaxPrice:    uint256.MustFromBig(m.MaxPrice),
+			ScaleFactor: m.ScaleFactor,
+			TickSize:    m.TickSize,
+			MaxPrice:    m.MaxPrice,
 			Router:      router,
 			HasNative:   m.QuoteAsset == weth || m.BaseAsset == weth,
 		})

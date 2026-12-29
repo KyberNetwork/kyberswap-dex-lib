@@ -77,7 +77,7 @@ func TestSimulatorPassesTicks(t *testing.T) {
 		return res.Gas
 	}
 
-	out := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: wbnb, Amount: amount}, TokenOut: usdt}
+	out := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: wbnb, Amount: amount}, TokenOut: usdt}
 	want, err := testutil.QuoteOut(plain, out)
 	require.NoError(t, err)
 	got, err := testutil.QuoteOut(withHook.CloneState(), out)
@@ -85,7 +85,7 @@ func TestSimulatorPassesTicks(t *testing.T) {
 	require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 	require.Equal(t, want.Gas+hookGas(got.SwapInfo), got.Gas)
 
-	in := pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: usdt, Amount: want.TokenAmountOut.Amount}, TokenIn: wbnb}
+	in := testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: usdt, Amount: want.TokenAmountOut.Amount}, TokenIn: wbnb}
 	wantIn, err := testutil.CalcAmountInNative(plain, in)
 	require.NoError(t, err)
 	gotIn, err := testutil.CalcAmountInNative(withHook, in)

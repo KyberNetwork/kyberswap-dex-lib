@@ -2,11 +2,11 @@ package woofiv2
 
 import (
 	"context"
-	"errors"
-	"math/big"
 	"time"
 
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -52,10 +52,10 @@ func (d *PoolTracker) GetNewPoolState(
 	}()
 
 	type WoStateContractType struct {
-		Price      *big.Int `json:"price"`
-		Spread     uint64   `json:"spread"`
-		Coeff      uint64   `json:"coeff"`
-		WoFeasible bool     `json:"woFeasible"`
+		Price      *uint256.Int `json:"price"`
+		Spread     uint64       `json:"spread"`
+		Coeff      uint64       `json:"coeff"`
+		WoFeasible bool         `json:"woFeasible"`
 	}
 
 	type clOracleResp struct {
@@ -67,12 +67,12 @@ func (d *PoolTracker) GetNewPoolState(
 	var (
 		isPaused                 bool
 		quoteToken, wooracle     common.Address
-		timestamp, staleDuration *big.Int
+		timestamp, staleDuration *uint256.Int
 		bound                    uint64
 		priceTokenDecimals       = make([]uint8, len(p.Tokens))
 		tokenInfos               = make([]struct {
-			Reserve *big.Int `json:"reserve"`
-			FeeRate uint16   `json:"feeRate"`
+			Reserve *uint256.Int `json:"reserve"`
+			FeeRate uint16       `json:"feeRate"`
 		}, len(p.Tokens))
 		woState   = make([]struct{ WoStateContractType }, len(p.Tokens))
 		clOracles = make([]clOracleResp, len(p.Tokens))
@@ -182,11 +182,11 @@ func (d *PoolTracker) GetNewPoolState(
 
 	// Call ChainLink Oracle to get lastestRoundData
 	latestRoundData := make([]struct {
-		RoundId         *big.Int `json:"roundId" abi:"roundId"`
-		Answer          *big.Int `json:"answer" abi:"answer"`
-		StartedAt       *big.Int `json:"startedAt" abi:"startedAt"`
-		UpdatedAt       *big.Int `json:"updatedAt" abi:"updatedAt"`
-		AnsweredInRound *big.Int `json:"answeredInRound" abi:"answeredInRound"`
+		RoundId         *uint256.Int `json:"roundId" abi:"roundId"`
+		Answer          *int256.Int  `json:"answer" abi:"answer"`
+		StartedAt       *uint256.Int `json:"startedAt" abi:"startedAt"`
+		UpdatedAt       *uint256.Int `json:"updatedAt" abi:"updatedAt"`
+		AnsweredInRound *uint256.Int `json:"answeredInRound" abi:"answeredInRound"`
 	}, len(p.Tokens))
 
 	if _, ok := lo.Find(clOracles, func(clOracle clOracleResp) bool {
@@ -212,13 +212,15 @@ func (d *PoolTracker) GetNewPoolState(
 
 	poolCloracle := make(map[string]Cloracle, len(p.Tokens))
 	for i, token := range p.Tokens {
-		answer, _ := uint256.FromBig(latestRoundData[i].Answer)
-		updatedAt, _ := uint256.FromBig(latestRoundData[i].UpdatedAt)
+		var answer *uint256.Int // two's complement; nil when the oracle was not read
+		if latestRoundData[i].Answer != nil {
+			answer = i256.UnsafeToUInt256(latestRoundData[i].Answer)
+		}
 
 		poolCloracle[token.Address] = Cloracle{
 			OracleAddress: clOracles[i].Oracle,
 			Answer:        answer,
-			UpdatedAt:     updatedAt,
+			UpdatedAt:     latestRoundData[i].UpdatedAt,
 			CloPreferred:  clOracles[i].CloPreferred,
 		}
 	}
@@ -229,28 +231,22 @@ func (d *PoolTracker) GetNewPoolState(
 	reserves := make(entity.PoolReserves, len(p.Tokens))
 
 	for i, token := range p.Tokens {
-		tokenInfoReserve, overflow := uint256.FromBig(tokenInfos[i].Reserve)
-		if overflow {
-			return entity.Pool{}, errors.New("reserve overflow")
-		}
-
-		price, overflow := uint256.FromBig(woState[i].Price)
-		if overflow {
-			return entity.Pool{}, errors.New("price overflow")
-		}
 
 		extraTokenInfos[token.Address] = TokenInfo{
-			Reserve: tokenInfoReserve,
+			Reserve: tokenInfos[i].Reserve,
 			FeeRate: tokenInfos[i].FeeRate,
 		}
 		extraStates[token.Address] = State{
-			Price:      price,
+			Price:      woState[i].Price,
 			Spread:     woState[i].Spread,
 			Coeff:      woState[i].Coeff,
 			WoFeasible: woState[i].WoFeasible,
 		}
 		extraDecimals[token.Address] = priceTokenDecimals[i]
-		reserves[i] = lo.Ternary(tokenInfos[i].Reserve != nil, tokenInfos[i].Reserve.String(), "0")
+		reserves[i] = "0"
+		if tokenInfos[i].Reserve != nil {
+			reserves[i] = tokenInfos[i].Reserve.String()
+		}
 	}
 
 	extraBytes, err := json.Marshal(&Extra{
@@ -260,8 +256,8 @@ func (d *PoolTracker) GetNewPoolState(
 			Address:       wooracle.Hex(),
 			States:        extraStates,
 			Decimals:      extraDecimals,
-			Timestamp:     timestamp.Int64(),
-			StaleDuration: staleDuration.Int64(),
+			Timestamp:     int64(timestamp.Uint64()),
+			StaleDuration: int64(staleDuration.Uint64()),
 			Bound:         bound,
 		},
 		Cloracle: poolCloracle,

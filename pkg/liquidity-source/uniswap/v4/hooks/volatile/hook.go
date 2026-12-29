@@ -2,7 +2,6 @@ package volatile
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -40,25 +39,25 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawMessage, error) {
 	poolID := common.HexToHash(param.Pool.Address)
 	target := hexutil.Encode(param.HookAddress[:])
-	// ethrpc needs one struct target (abi tags) for a multi-output call; uintN decodes to *big.Int.
+	// ethrpc needs one struct target (abi tags) for a multi-output call; uintN decodes into uint256.Int.
 	var state struct {
-		BlockNumber  *big.Int `abi:"blockNumber"` // unused: a sim swap always runs in a later block
-		SqrtPriceTop *big.Int `abi:"sqrtPriceTopX96"`
-		AskPermFee   *big.Int `abi:"askPermFeeE6"`
-		TempFee      *big.Int `abi:"tempFeeE6"`
-		TempOnBid    bool     `abi:"tempOnBid"`
+		BlockNumber  *uint256.Int `abi:"blockNumber"` // unused: a sim swap always runs in a later block
+		SqrtPriceTop *uint256.Int `abi:"sqrtPriceTopX96"`
+		AskPermFee   *uint256.Int `abi:"askPermFeeE6"`
+		TempFee      *uint256.Int `abi:"tempFeeE6"`
+		TempOnBid    bool         `abi:"tempOnBid"`
 	}
 	var cfg struct {
-		RestingSpread          *big.Int `abi:"restingSpreadE6"`
-		BackrunCaptureFraction *big.Int `abi:"backrunCaptureFractionE6"`
-		MidFadeRate            *big.Int `abi:"midFadeRateE6"`
-		MaxMidFade             *big.Int `abi:"maxMidFadeE6"`
-		SkewRate               *big.Int `abi:"skewRateE6"`
-		MaxSkewStep            *big.Int `abi:"maxSkewStepE6"`
-		MaxSkew                *big.Int `abi:"maxSkewE6"`
-		BackrunThreshold       *big.Int `abi:"backrunThresholdE6"`
-		RestoreFraction        *big.Int `abi:"restoreFractionE6"`
-		RestoreThreshold       *big.Int `abi:"restoreThresholdE6"`
+		RestingSpread          *uint256.Int `abi:"restingSpreadE6"`
+		BackrunCaptureFraction *uint256.Int `abi:"backrunCaptureFractionE6"`
+		MidFadeRate            *uint256.Int `abi:"midFadeRateE6"`
+		MaxMidFade             *uint256.Int `abi:"maxMidFadeE6"`
+		SkewRate               *uint256.Int `abi:"skewRateE6"`
+		MaxSkewStep            *uint256.Int `abi:"maxSkewStepE6"`
+		MaxSkew                *uint256.Int `abi:"maxSkewE6"`
+		BackrunThreshold       *uint256.Int `abi:"backrunThresholdE6"`
+		RestoreFraction        *uint256.Int `abi:"restoreFractionE6"`
+		RestoreThreshold       *uint256.Int `abi:"restoreThresholdE6"`
 	}
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).
 		SetOverrides(param.Overrides).
@@ -78,7 +77,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		RestoreFraction: uint32(cfg.RestoreFraction.Uint64()), RestoreThreshold: uint32(cfg.RestoreThreshold.Uint64()),
 	}
 	s := FeeState{AskPermFee: uint32(state.AskPermFee.Uint64()), TempFee: uint32(state.TempFee.Uint64()), TempOnBid: state.TempOnBid}
-	s.SqrtPriceTop.SetFromBig(state.SqrtPriceTop)
+	s.SqrtPriceTop = *state.SqrtPriceTop
 	// The contract reverts getFee on an unset config; askPermFee <= restingSpread guards the unsigned subtractions.
 	if c.RestingSpread == 0 || s.AskPermFee > c.RestingSpread {
 		return nil, ErrInvalidFeeState

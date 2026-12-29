@@ -15,11 +15,13 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // optimismVault is the fxDX vault whose FeeUtilsV2 whitelist has mixed relativePnlLists lengths [6,6,0,0,6,6].
@@ -86,7 +88,7 @@ func TestFeeUtilsV2ReaderLive(t *testing.T) {
 		{"0x68f180fcce6836688e9084f035309e29bf0a2095", "0x7f5c764cbc14f9669b88837ca1490cca17c31607"}, // WBTC -> USDC
 	} {
 		want := read(feeUtilsAddr, "getSwapFeeBasisPoints", common.HexToAddress(pair[0]), common.HexToAddress(pair[1]), usdfAmount)[0].(*big.Int)
-		gotFee, err := feeUtils.GetSwapFeeBasisPoints(pair[0], pair[1], usdfAmount)
+		gotFee, err := feeUtils.GetSwapFeeBasisPoints(pair[0], pair[1], uint256.MustFromBig(usdfAmount))
 		require.NoError(t, err)
 		assert.Equal(t, want.String(), gotFee.String(), "getSwapFeeBasisPoints %s->%s", pair[0], pair[1])
 	}
@@ -98,7 +100,7 @@ func TestFeeUtilsV2ReaderLive(t *testing.T) {
 	usdt := common.HexToAddress("0x94b008aa00579c1307b0ef2c499ad98a8ce58e58")
 	weth := common.HexToAddress("0xd158b0f013230659098e58b66b602dff8f7ff120")
 	amountIn := big.NewInt(100_000_000) // 100 USDT (6 dec)
-	res, err := p.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: strings.ToLower(usdt.String()), Amount: amountIn},
 		TokenOut:      strings.ToLower(weth.String()),
 	})
@@ -110,7 +112,7 @@ func TestFeeUtilsV2ReaderLive(t *testing.T) {
 	data, err := swaps.Pack("swap", usdt, weth, common.HexToAddress("0x000000000000000000000000000000000000dEaD"))
 	require.NoError(t, err)
 	vaultAddr := common.HexToAddress(optimismVault)
-	nextBalance := new(big.Int).Add(extra.Vault.Balances[strings.ToLower(usdt.String())], amountIn)
+	nextBalance := new(big.Int).Add(extra.Vault.Balances[strings.ToLower(usdt.String())].ToBig(), amountIn)
 	// optimism USDT is an OZ ERC20: _balances at slot 0
 	balanceSlot := storageSlotOpt(vaultAddr, 0)
 	state := map[common.Address]gethclient.OverrideAccount{

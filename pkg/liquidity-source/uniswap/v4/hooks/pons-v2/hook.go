@@ -15,7 +15,6 @@ package ponsv2
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -88,14 +87,14 @@ func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwa
 }
 
 // CanBeforeSwap is true although the on-chain hook has no beforeSwap: only the simulator
-// calls it, to gross the output up in CalcAmountIn (see Extra.BeforeSwap).
+// calls it, to gross the output up in CalcAmtIn (see Extra.BeforeSwap).
 func (h *Hook) CanBeforeSwap(common.Address) bool { return true }
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	return h.Extra.BeforeSwap(params)
 }
 
-// BeforeSwap serves CalcAmountIn only, which reverses an exact-in swap. The fee comes out of
+// BeforeSwap serves CalcAmtIn only, which reverses an exact-in swap. The fee comes out of
 // the realized output, so the pool must output the requested amount grossed up by the fee.
 func (e *Extra) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	delta := new(uint256.Int)
@@ -103,15 +102,15 @@ func (e *Extra) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Befor
 		if e.FeeBps >= basisPoints {
 			return nil, uniswapv4.ErrInvalidFee
 		}
-		specified := big256.ToBig(params.AmountSpecified)
-		gross := uniswapv4.GrossBeforeFee(specified, big.NewInt(e.FeeBps), big.NewInt(basisPoints))
-		delta = big256.FromBig(gross.Sub(gross, specified))
+		gross := uniswapv4.GrossBeforeFee(params.AmountSpecified, uint256.NewInt(uint64(e.FeeBps)),
+			uint256.NewInt(basisPoints))
+		delta = gross.Sub(gross, params.AmountSpecified)
 	}
 	return &uniswapv4.BeforeSwapResult{DeltaSpecified: delta, DeltaUnspecified: new(uint256.Int)}, nil
 }
 
 // AfterSwap mirrors PonsV2MemeHook._afterSwap for exact-in: the fee is a flat feeBps of the
-// realized output, taken directly from the pool manager. CalcAmountIn reverses an exact-in
+// realized output, taken directly from the pool manager. CalcAmtIn reverses an exact-in
 // swap (never the contract's exact-out branch, which charges the input), and BeforeSwap
 // already priced the output fee, so it charges nothing there.
 func (e *Extra) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {

@@ -1,22 +1,20 @@
 package overnightusdp
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
-	"github.com/samber/lo"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	isPaused  bool
-	buyFee    *big.Int
-	redeemFee *big.Int
+	buyFee    *uint256.Int
+	redeemFee *uint256.Int
 
 	usdPlusDecimals int64
 	assetDecimals   int64 // USDC
@@ -36,18 +34,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:             sim,
 		isPaused:        extra.IsPaused,
 		buyFee:          extra.BuyFee,
 		redeemFee:       extra.RedeemFee,
@@ -57,37 +50,50 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.isPaused {
 		return nil, ErrPoolIsPaused
 	}
 
-	if params.TokenAmountIn.Amount.Sign() <= 0 {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrorInvalidAmountIn
 	}
 
-	var amountOut, feeAmount *big.Int
+	var gross uint256.Int
+	var isBuy bool
 	switch params.TokenAmountIn.Token {
 	case s.Info.Tokens[0]:
-		amountOut, feeAmount = s.takeFee(s.mint(params.TokenAmountIn.Amount), true)
+		isBuy = true
+		if err := s.mint(&gross, amountIn); err != nil {
+			return nil, err
+		}
 	case s.Info.Tokens[1]:
-		amountOut, feeAmount = s.takeFee(s.redeem(params.TokenAmountIn.Amount), false)
+		if err := s.redeem(&gross, amountIn); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, ErrorInvalidTokenIn
 	}
 
-	if amountOut.Sign() <= 0 {
+	amountOut, err := s.takeFee(&gross, isBuy)
+	if err != nil {
+		return nil, err
+	}
+	if amountOut.IsZero() {
 		return nil, ErrorInvalidAmountOut
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: feeAmount},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: amountOut},
 		Gas:            s.gas,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(_ pool.UpdateBalanceParams) {}
+// CloneState returns nil: cloning is unsupported.
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
+func (s *PoolSimulator) UpdateState(_ pool.UpdateStateParams) {}
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return PoolMeta{
@@ -97,60 +103,37 @@ func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	}
 }
 
-func (s *PoolSimulator) takeFee(amount *big.Int, isBuy bool) (*big.Int, *big.Int) {
-	var feeAmount = new(big.Int)
-
+// takeFee returns amount minus the buy or redeem fee.
+func (s *PoolSimulator) takeFee(amount *uint256.Int, isBuy bool) (uint256.Int, error) {
+	rate, denominator := s.redeemFee, redeemFeeDenominator
 	if isBuy {
-		feeAmount.Mul(amount, s.buyFee)
-		feeAmount.Div(feeAmount, buyFeeDenominator)
-	} else {
-		feeAmount.Mul(amount, s.redeemFee)
-		feeAmount.Div(feeAmount, redeemFeeDenominator)
+		rate, denominator = s.buyFee, buyFeeDenominator
 	}
 
-	return new(big.Int).Sub(amount, feeAmount), feeAmount
+	var feeAmount, out uint256.Int
+	if _, overflow := feeAmount.MulDivOverflow(amount, rate, denominator); overflow {
+		return out, ErrorInvalidAmountIn
+	}
+	if _, underflow := out.SubOverflow(amount, &feeAmount); underflow {
+		return out, ErrorInvalidAmountOut
+	}
+	return out, nil
 }
 
-func (s *PoolSimulator) mint(amountIn *big.Int) *big.Int {
-	divisor := new(big.Int)
-
+func (s *PoolSimulator) mint(res, amountIn *uint256.Int) error {
 	if s.assetDecimals > s.usdPlusDecimals {
-		divisor = divisor.Exp(
-			bignumber.Ten,
-			big.NewInt(s.assetDecimals-s.usdPlusDecimals),
-			nil,
-		)
-
-		return new(big.Int).Div(amountIn, divisor)
+		res.Div(amountIn, big256.TenPow(s.assetDecimals-s.usdPlusDecimals))
+	} else if _, overflow := res.MulOverflow(amountIn, big256.TenPow(s.usdPlusDecimals-s.assetDecimals)); overflow {
+		return ErrorInvalidAmountIn
 	}
-
-	divisor = divisor.Exp(
-		bignumber.Ten,
-		big.NewInt(s.usdPlusDecimals-s.assetDecimals),
-		nil,
-	)
-
-	return new(big.Int).Mul(amountIn, divisor)
+	return nil
 }
 
-func (s *PoolSimulator) redeem(amountIn *big.Int) *big.Int {
-	amountOut := new(big.Int)
-	divisor := new(big.Int)
-
-	if s.assetDecimals > s.usdPlusDecimals {
-		divisor = divisor.Exp(
-			bignumber.Ten,
-			big.NewInt(s.assetDecimals-s.usdPlusDecimals),
-			nil,
-		)
-
-		return amountOut.Mul(amountIn, divisor)
+func (s *PoolSimulator) redeem(res, amountIn *uint256.Int) error {
+	if s.assetDecimals <= s.usdPlusDecimals {
+		res.Div(amountIn, big256.TenPow(s.usdPlusDecimals-s.assetDecimals))
+	} else if _, overflow := res.MulOverflow(amountIn, big256.TenPow(s.assetDecimals-s.usdPlusDecimals)); overflow {
+		return ErrorInvalidAmountIn
 	}
-	divisor = divisor.Exp(
-		bignumber.Ten,
-		big.NewInt(s.usdPlusDecimals-s.assetDecimals),
-		nil,
-	)
-
-	return amountOut.Div(amountIn, divisor)
+	return nil
 }

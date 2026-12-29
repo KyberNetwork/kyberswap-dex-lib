@@ -3,7 +3,6 @@ package poseidon
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -59,8 +58,8 @@ type configRPC struct {
 	BaseIs0      bool
 	Dec0         uint8
 	Dec1         uint8
-	BaseFee      *big.Int
-	MaxFee       *big.Int
+	BaseFee      *uint256.Int
+	MaxFee       *uint256.Int
 	CalmBps      uint16
 	Slope        uint16
 	DepthBps     uint16
@@ -71,9 +70,9 @@ type configRPC struct {
 
 type sampleRPC struct {
 	PrevMark uint64
-	PrevAt   *big.Int
+	PrevAt   *uint256.Int
 	CurMark  uint64
-	CurAt    *big.Int
+	CurAt    *uint256.Int
 }
 
 type tickRPC struct {
@@ -81,12 +80,12 @@ type tickRPC struct {
 	Oracle uint64
 	BidSz  uint64
 	AskSz  uint64
-	At     *big.Int
+	At     *uint256.Int
 }
 
 type depthRPC struct {
-	BidSz *big.Int
-	AskSz *big.Int
+	BidSz *uint256.Int
+	AskSz *uint256.Int
 }
 
 var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv4.Hook {
@@ -159,7 +158,7 @@ func (h *Hook) read(ctx context.Context, param *uniswapv4.HookParam) error {
 		sample   sampleRPC
 		cutBps   uint16
 		treasury common.Address
-		mark     *big.Int
+		mark     *uint256.Int
 		depth    depthRPC
 		tick     tickRPC
 	)
@@ -198,7 +197,7 @@ func (h *Hook) read(ctx context.Context, param *uniswapv4.HookParam) error {
 	// _mark: a failed read, a 0 or a value above uint64 is no mark. _read: a depth side above uint64
 	// fails the read.
 	h.Signals = Signals{}
-	if resp.Result[4] && mark != nil && mark.Sign() > 0 && mark.IsUint64() {
+	if resp.Result[4] && mark != nil && !mark.IsZero() && mark.IsUint64() {
 		h.Signals.Mark = mark.Uint64()
 	}
 	if resp.Result[5] && depth.BidSz != nil && depth.AskSz != nil && depth.BidSz.IsUint64() && depth.AskSz.IsUint64() {

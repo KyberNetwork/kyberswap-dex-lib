@@ -2,7 +2,6 @@ package monolith
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
@@ -51,8 +50,8 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 func (u *PoolsListUpdater) getNewPool(ctx context.Context, lender string) (*entity.Pool, error) {
 	var (
 		coin, psmAsset, psmVault common.Address
-		decimals, minSupply      *big.Int
-		deployTs                 *big.Int
+		decimals, minSupply      *uint256.Int
+		deployTs                 *uint256.Int
 	)
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 	for _, c := range []struct {
@@ -78,7 +77,7 @@ func (u *PoolsListUpdater) getNewPool(ctx context.Context, lender string) (*enti
 	static := StaticExtra{AssetDecimals: uint8(decimals.Uint64()), DeployTimestamp: deployTs.Uint64()}
 	if !eth.IsZeroAddress(psmVault) {
 		static.Vault = hexutil.Encode(psmVault[:])
-		static.VaultMinTotalSupply = uint256.MustFromBig(minSupply)
+		static.VaultMinTotalSupply = minSupply
 		if err := u.setVaultKind(ctx, &static, psmVault); err != nil {
 			return nil, err
 		}
@@ -110,7 +109,7 @@ func (u *PoolsListUpdater) setVaultKind(ctx context.Context, static *StaticExtra
 		AddCall(&ethrpc.Call{ABI: sparkABI, Target: vault.Hex(), Method: vaultMethodSUsds}, []any{&susds}).
 		Call(); err != nil {
 		// Not a Spark vault: it must be an sUSDS-style vault.
-		var chi *big.Int
+		var chi *uint256.Int
 		_, err = u.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 			ABI: sUsdsABI, Target: vault.Hex(), Method: vaultMethodChi}, []any{&chi}).Call()
 		return err

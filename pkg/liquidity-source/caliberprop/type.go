@@ -1,9 +1,8 @@
 package caliberprop
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type StaticExtra struct {
@@ -19,10 +18,10 @@ type quoteCallArg struct {
 	PairId   [32]byte
 	TokenIn  common.Address
 	TokenOut common.Address
-	AmountIn *big.Int
+	AmountIn *uint256.Int
 }
 
 type quoteCallResult struct {
-	AmountOut *big.Int
+	AmountOut *uint256.Int
 	Success   bool
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -43,20 +44,20 @@ func newTestSim(t *testing.T) *PoolSimulator {
 	return s
 }
 
-func quote(s *PoolSimulator, in string, amount *big.Int) (*pool.CalcAmountOutResult, error) {
+func quote(s *PoolSimulator, in string, amount *big.Int) (*testutil.CalcAmountOutResult, error) {
 	out := tokX
 	if in == tokX {
 		out = tokY
 	}
-	return s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
+	return newFeeSim(s).CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
 }
 
-func swap(t *testing.T, s *PoolSimulator, in string, amount *big.Int) *pool.CalcAmountOutResult {
+func swap(t *testing.T, s *PoolSimulator, in string, amount *big.Int) *testutil.CalcAmountOutResult {
 	t.Helper()
 	res, err := quote(s, in, amount)
 	require.NoError(t, err)
-	s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount},
-		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount},
+		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 	return res
 }
 
@@ -79,14 +80,14 @@ func TestNewPoolSimulator(t *testing.T) {
 
 // uint128 reserves exceed float64 precision; they must survive tracker -> extra -> simulator.
 func TestMaxUint128ReserveSurvivesTheWire(t *testing.T) {
-	maxU128, _ := new(big.Int).SetString("340282366920938463463374607431768211455", 10)
+	maxU128 := uint256.MustFromDecimal("340282366920938463463374607431768211455")
 	c := newFakeChain()
 	c.book[1].ReserveX = maxU128
 	p, _, err := refresh(t, c, entity.Pool{Address: "0xpool"})
 	require.NoError(t, err)
 	s, err := NewPoolSimulator(p)
 	require.NoError(t, err)
-	assert.Equal(t, maxU128.String(), s.bins[1].ReserveX.Dec())
+	assert.Equal(t, maxU128.Dec(), s.bins[1].ReserveX.Dec())
 }
 
 func TestCalcAmountOut(t *testing.T) {
@@ -160,10 +161,10 @@ func TestUpdateBalanceSpendsTheBook(t *testing.T) {
 	wantX := new(big.Int).Mul(big.NewInt(3), big256.TenPow(18).ToBig())
 	wantX.Sub(wantX.Add(wantX, in), res.Fee.Amount)
 	assert.Equal(t, wantX, sumX.ToBig())
-	assert.Equal(t, sumY.ToBig(), s.Info.Reserves[1])
-	assert.Equal(t, sumX.ToBig(), s.Info.Reserves[0])
+	assert.Equal(t, sumY, s.Info.Reserves[1])
+	assert.Equal(t, sumX, s.Info.Reserves[0])
 
-	s.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: "foreign"}) // must be a no-op, not a panic
+	s.UpdateState(pool.UpdateStateParams{SwapInfo: "foreign"}) // must be a no-op, not a panic
 }
 
 // A swap applied to a clone must leave the original untouched; a nil or shallow clone breaks
@@ -266,4 +267,19 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
 	assert.Equal(t, s.fee, decoded.fee)
 	assert.Equal(t, s.feeRate, decoded.feeRate)
+}
+
+// feeSim is LegacySim plus the fee, which native results do not carry: it is in SwapInfo.
+type feeSim struct{ testutil.LegacySim }
+
+func newFeeSim(sim *PoolSimulator) feeSim { return feeSim{testutil.LegacySim{IPoolSim: sim}} }
+
+func (s feeSim) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
+	res, err := s.LegacySim.CalcAmountOut(params)
+	if err != nil {
+		return nil, err
+	}
+	fee := res.SwapInfo.(SwapInfo).fee
+	res.Fee = &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: fee.ToBig()}
+	return res, nil
 }

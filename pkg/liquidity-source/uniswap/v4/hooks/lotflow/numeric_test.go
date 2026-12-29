@@ -23,8 +23,8 @@ func TestNumericExtremesRefuseNotPanic(t *testing.T) {
 			mul := new(big.Int).Exp(big.NewInt(10), big.NewInt(exp), nil)
 			for i := range h.Market.Constituents {
 				c := &h.Market.Constituents[i]
-				c.Unit = new(big.Int).Mul(c.Unit, mul)
-				c.Nav.Unit = new(big.Int).Set(c.Unit)
+				c.Unit = new(uint256.Int).Mul(c.Unit, u256b(mul))
+				c.Nav.Unit = c.Unit.Clone()
 			}
 			raw, err := json.Marshal(h.Extra)
 			require.NoError(t, err)
@@ -54,9 +54,9 @@ func TestNumericExtremesRefuseNotPanic(t *testing.T) {
 // PoolUsd18 at a sqrtPrice whose raw18 floors to zero is the chain's FullMath revert, not a panic.
 func TestPoolUsd18ZeroDenominator(t *testing.T) {
 	v := &Venue{UsdgIs0: true, UsdgDecimals: 6}
-	_, err := v.PoolUsd18(new(big.Int).Set(MinSqrtPrice))
+	_, err := v.PoolUsd18(MinSqrtPrice.Clone())
 	require.ErrorIs(t, err, ErrMulDivZero)
-	px, err := v.PoolUsd18(new(big.Int).Lsh(big.NewInt(1), 96))
+	px, err := v.PoolUsd18(new(uint256.Int).Lsh(uint256.NewInt(1), 96))
 	require.NoError(t, err)
 	require.Equal(t, "1000000000000000000000000000000", px.String()) // 1e30/1e18 * 1e18: price 1 raw = 1e12 USD18
 }
@@ -71,4 +71,16 @@ func TestRecoverNumericBoundary(t *testing.T) {
 	require.ErrorIs(t, err, ErrNumeric)
 	_, err = checkedNavOf(&Market{Constituents: []MarketConstituent{{}}}) // nil Nav fields: panics inside
 	require.ErrorIs(t, err, ErrNumeric)
+}
+
+// sqrtRatio's ratio can exceed 256 bits (a = 1e36, small d): the Newton path must still be the exact
+// floor(sqrt(floor(a*2^192/d))).
+func TestSqrtRatioMatchesBigSqrt(t *testing.T) {
+	for _, a := range []*uint256.Int{bigE36, pow10(30), bigE18, uint256.NewInt(1)} {
+		for _, d := range []uint64{1, 2, 3, 1000, 1 << 40, 1 << 55, 1<<63 + 1} {
+			want := new(big.Int).Lsh(a.ToBig(), 192)
+			want.Sqrt(want.Quo(want, new(big.Int).SetUint64(d)))
+			eq(t, want, sqrtRatio(a, uint256.NewInt(d)), "a=%s d=%d", a, d)
+		}
+	}
 }

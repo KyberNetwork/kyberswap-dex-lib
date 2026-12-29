@@ -14,7 +14,6 @@ import (
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/bunni-v2/hooklet"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/bunni-v2/ldf"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -55,11 +54,11 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		storageSlots [6]common.Hash
 		topBid       BidRPC
 
-		poolManagerBalance0, poolManagerBalance1 = big.NewInt(0), big.NewInt(0)
+		poolManagerBalance0, poolManagerBalance1 = new(uint256.Int), new(uint256.Int)
 	)
 
 	slotObservationState := crypto.Keccak256Hash(poolId[:], OBSERVATION_STATE_SLOT)
-	slotObservationBase := common.BigToHash(new(big.Int).Add(slotObservationState.Big(), bignumber.One))
+	slotObservationBase := addSlot(slotObservationState, 1)
 
 	slotVaultSharePrices := crypto.Keccak256Hash(poolId[:], VAULT_SHARE_PRICES_SLOT)
 	slotCuratorFees := crypto.Keccak256Hash(poolId[:], CURATOR_FEES_SLOT)
@@ -135,29 +134,29 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	}
 
 	hookExtra.Slot0 = Slot0{
-		SqrtPriceX96:       uint256.MustFromBig(slot0.SqrtPriceX96),
-		Tick:               int(slot0.Tick.Int64()),
+		SqrtPriceX96:       slot0.SqrtPriceX96,
+		Tick:               int(slot0.Tick),
 		LastSwapTimestamp:  slot0.LastSwapTimestamp,
 		LastSurgeTimestamp: slot0.LastSurgeTimestamp,
 	}
 
 	hookExtra.BunniState = PoolState{
-		TwapSecondsAgo:       uint32(poolState.Data.TwapSecondsAgo.Int64()),
+		TwapSecondsAgo:       poolState.Data.TwapSecondsAgo,
 		LdfParams:            poolState.Data.LdfParams,
 		HookParams:           poolState.Data.HookParams,
 		LdfType:              poolState.Data.LdfType,
-		MinRawTokenRatio0:    uint256.MustFromBig(poolState.Data.MinRawTokenRatio0),
-		TargetRawTokenRatio0: uint256.MustFromBig(poolState.Data.TargetRawTokenRatio0),
-		MaxRawTokenRatio0:    uint256.MustFromBig(poolState.Data.MaxRawTokenRatio0),
-		MinRawTokenRatio1:    uint256.MustFromBig(poolState.Data.MinRawTokenRatio1),
-		TargetRawTokenRatio1: uint256.MustFromBig(poolState.Data.TargetRawTokenRatio1),
-		MaxRawTokenRatio1:    uint256.MustFromBig(poolState.Data.MaxRawTokenRatio1),
+		MinRawTokenRatio0:    poolState.Data.MinRawTokenRatio0,
+		TargetRawTokenRatio0: poolState.Data.TargetRawTokenRatio0,
+		MaxRawTokenRatio0:    poolState.Data.MaxRawTokenRatio0,
+		MinRawTokenRatio1:    poolState.Data.MinRawTokenRatio1,
+		TargetRawTokenRatio1: poolState.Data.TargetRawTokenRatio1,
+		MaxRawTokenRatio1:    poolState.Data.MaxRawTokenRatio1,
 		Currency0Decimals:    poolState.Data.Currency0Decimals,
 		Currency1Decimals:    poolState.Data.Currency1Decimals,
-		RawBalance0:          uint256.MustFromBig(poolState.Data.RawBalance0),
-		RawBalance1:          uint256.MustFromBig(poolState.Data.RawBalance1),
-		Reserve0:             uint256.MustFromBig(poolState.Data.Reserve0),
-		Reserve1:             uint256.MustFromBig(poolState.Data.Reserve1),
+		RawBalance0:          poolState.Data.RawBalance0,
+		RawBalance1:          poolState.Data.RawBalance1,
+		Reserve0:             poolState.Data.Reserve0,
+		Reserve1:             poolState.Data.Reserve1,
 		IdleBalance:          poolState.Data.IdleBalance,
 	}
 
@@ -166,8 +165,8 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	hookExtra.LdfState = ldfState
 
 	hookExtra.PoolManagerReserves = [2]*uint256.Int{
-		uint256.MustFromBig(poolManagerBalance0),
-		uint256.MustFromBig(poolManagerBalance1),
+		poolManagerBalance0,
+		poolManagerBalance1,
 	}
 
 	hookExtra.HookParams = decodeHookParams(poolState.Data.HookParams)
@@ -181,13 +180,13 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	var (
 		oracleUniGeoParamsOverride ldf.LdfParamsOverride
 		bondLtStablecoin           bool
-		floorPrice                 = big.NewInt(0)
+		floorPrice                 = new(uint256.Int)
 
-		redeemRates   = [2]*big.Int{big.NewInt(0), big.NewInt(0)}
-		depositRates  = [2]*big.Int{big.NewInt(0), big.NewInt(0)}
-		maxDeposits   = [2]*big.Int{big.NewInt(0), big.NewInt(0)}
-		withdrawRates = [2]*big.Int{big.NewInt(0), big.NewInt(0)}
-		maxWithdraws  = [2]*big.Int{big.NewInt(0), big.NewInt(0)}
+		redeemRates   = [2]*uint256.Int{new(uint256.Int), new(uint256.Int)}
+		depositRates  = [2]*uint256.Int{new(uint256.Int), new(uint256.Int)}
+		maxDeposits   = [2]*uint256.Int{new(uint256.Int), new(uint256.Int)}
+		withdrawRates = [2]*uint256.Int{new(uint256.Int), new(uint256.Int)}
+		maxWithdraws  = [2]*uint256.Int{new(uint256.Int), new(uint256.Int)}
 	)
 
 	req2 := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(res.BlockNumber)
@@ -242,13 +241,13 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 			ABI:    erc4626ABI,
 			Target: vault.Hex(),
 			Method: "previewRedeem",
-			Params: []any{WAD.ToBig()},
+			Params: []any{WAD},
 		}, []any{&redeemRates[i]})
 		req2.AddCall(&ethrpc.Call{
 			ABI:    erc4626ABI,
 			Target: vault.Hex(),
 			Method: "previewDeposit",
-			Params: []any{WAD.ToBig()},
+			Params: []any{WAD},
 		}, []any{&depositRates[i]})
 		req2.AddCall(&ethrpc.Call{
 			ABI:    erc4626ABI,
@@ -260,7 +259,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 			ABI:    erc4626ABI,
 			Target: vault.Hex(),
 			Method: "previewWithdraw",
-			Params: []any{WAD.ToBig()},
+			Params: []any{WAD},
 		}, []any{&withdrawRates[i]})
 		req2.AddCall(&ethrpc.Call{
 			ABI:    erc4626ABI,
@@ -277,7 +276,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	if IsOracleUniGeoLDF(hookExtra.LDFAddress) {
 		hookExtra.OracleUniGeoParams = &ldf.OracleUniGeoParams{
 			BondLtStablecoin: bondLtStablecoin,
-			FloorPrice:       uint256.MustFromBig(floorPrice),
+			FloorPrice:       floorPrice,
 			LdfParamOverride: oracleUniGeoParamsOverride,
 		}
 	}
@@ -294,20 +293,20 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		{
 			Address:      poolState.Data.Vault0,
 			Decimals:     poolState.Data.Vault0Decimals,
-			RedeemRate:   uint256.MustFromBig(redeemRates[0]),
-			DepositRate:  uint256.MustFromBig(depositRates[0]),
-			MaxDeposit:   uint256.MustFromBig(maxDeposits[0]),
-			WithdrawRate: uint256.MustFromBig(withdrawRates[0]),
-			MaxWithdraw:  uint256.MustFromBig(maxWithdraws[0]),
+			RedeemRate:   redeemRates[0],
+			DepositRate:  depositRates[0],
+			MaxDeposit:   maxDeposits[0],
+			WithdrawRate: withdrawRates[0],
+			MaxWithdraw:  maxWithdraws[0],
 		},
 		{
 			Address:      poolState.Data.Vault1,
 			Decimals:     poolState.Data.Vault1Decimals,
-			RedeemRate:   uint256.MustFromBig(redeemRates[1]),
-			DepositRate:  uint256.MustFromBig(depositRates[1]),
-			MaxDeposit:   uint256.MustFromBig(maxDeposits[1]),
-			WithdrawRate: uint256.MustFromBig(withdrawRates[1]),
-			MaxWithdraw:  uint256.MustFromBig(maxWithdraws[1]),
+			RedeemRate:   redeemRates[1],
+			DepositRate:  depositRates[1],
+			MaxDeposit:   maxDeposits[1],
+			WithdrawRate: withdrawRates[1],
+			MaxWithdraw:  maxWithdraws[1],
 		},
 	}
 
@@ -340,9 +339,7 @@ func (h *Hook) fetchObservations(
 
 	var slotObservations = make([]common.Hash, 0, cardinalityNext)
 	for i := range cardinalityNext {
-		slotBig := big.NewInt(int64(i))
-		slotBig.Add(slotBig, observationsBaseSlot.Big())
-		slotObservations = append(slotObservations, common.BigToHash(slotBig))
+		slotObservations = append(slotObservations, addSlot(observationsBaseSlot, uint64(i)))
 	}
 
 	var observationHashes = make([]common.Hash, 0, len(slotObservations))
@@ -368,4 +365,9 @@ func (h *Hook) fetchObservations(
 	}
 
 	return observationHashes, nil
+}
+
+func addSlot(slot common.Hash, offset uint64) common.Hash {
+	v := new(uint256.Int).SetBytes32(slot[:])
+	return v.AddUint64(v, offset).Bytes32()
 }

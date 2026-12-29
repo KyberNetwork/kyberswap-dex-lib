@@ -104,7 +104,6 @@ import (
 	forteamm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/forte-amm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/frxusd"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth"
-	sfrxethconvertor "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/sfrxeth-convertor"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/fxsave"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/gblin"
 	genericarm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/generic-arm"
@@ -247,10 +246,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/camelot"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/dmm"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/elastic"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/equalizer"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/fraxswap"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/fulcrom"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/fxdx"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/gmx"
 	gmxglp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/gmx-glp"
@@ -265,23 +262,19 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/makerpsm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/mantisswap"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/metavault"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/muteswitch"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/nerve"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/oneswap"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/platypus"
 	polmatic "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pol-matic"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/polydex"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/quickperps"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/saddle"
 	swapbasedperp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/swapbased-perp"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/syncswap"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/synthetix"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/uniswap"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/usdfi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/velocimeter"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/vooi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/wombat"
-	zkerafinance "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/zkera-finance"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -299,7 +292,6 @@ type Types struct {
 	Biswap                     string
 	Polydex                    string
 	Dmm                        string
-	Elastic                    string
 	Saddle                     string
 	Nerve                      string
 	OneSwap                    string
@@ -322,7 +314,6 @@ type Types struct {
 	GMX                        string
 	GMXGLP                     string
 	MakerPSM                   string
-	Synthetix                  string
 	MadMex                     string
 	Metavault                  string
 	Lido                       string
@@ -330,7 +321,6 @@ type Types struct {
 	LimitOrder                 string
 	Fraxswap                   string
 	Camelot                    string
-	MuteSwitch                 string
 	SyncSwapClassic            string
 	SyncSwapStable             string
 	SyncSwapV2Classic          string
@@ -364,7 +354,6 @@ type Types struct {
 	UniPoolV3                  string
 	UniswapV1                  string
 	UniswapV2                  string
-	QuickPerps                 string
 	BalancerV1                 string
 	BalancerV2ComposableStable string
 	BalancerV2Stable           string
@@ -375,13 +364,11 @@ type Types struct {
 	BalancerV3Weighted         string
 	VelocoreV2CPMM             string
 	VelocoreV2WombatStable     string
-	Fulcrom                    string
 	SolidlyV2                  string
 	SolidlyV3                  string
 	Gyroscope2CLP              string
 	Gyroscope3CLP              string
 	GyroscopeECLP              string
-	ZkEraFinance               string
 	SwaapV2                    string
 	EtherfiEETH                string
 	EtherfiWEETH               string
@@ -445,7 +432,6 @@ type Types struct {
 	DeltaSwapV1                string
 	Ammalgam                   string
 	SfrxETH                    string
-	SfrxETHConvertor           string
 	EtherfiVampire             string
 	AlgebraIntegral            string
 	LO1inch                    string
@@ -588,7 +574,6 @@ var (
 		Biswap:                     biswap.DexTypeBiswap,
 		Polydex:                    polydex.DexTypePolydex,
 		Dmm:                        dmm.DexTypeDMM,
-		Elastic:                    elastic.DexTypeElastic,
 		Saddle:                     saddle.DexTypeSaddle,
 		Nerve:                      nerve.DexTypeNerve,
 		OneSwap:                    oneswap.DexTypeOneSwap,
@@ -611,7 +596,6 @@ var (
 		GMX:                        gmx.DexTypeGmx,
 		GMXGLP:                     gmxglp.DexTypeGmxGlp,
 		MakerPSM:                   makerpsm.DexTypeMakerPSM,
-		Synthetix:                  synthetix.DexTypeSynthetix,
 		MadMex:                     madmex.DexTypeMadmex,
 		Metavault:                  metavault.DexTypeMetavault,
 		Lido:                       lido.DexTypeLido,
@@ -619,7 +603,6 @@ var (
 		LimitOrder:                 limitorder.DexTypeLimitOrder,
 		Fraxswap:                   fraxswap.DexTypeFraxswap,
 		Camelot:                    camelot.DexTypeCamelot,
-		MuteSwitch:                 muteswitch.DexTypeMuteSwitch,
 		SyncSwapClassic:            syncswap.PoolTypeSyncSwapClassic,
 		SyncSwapStable:             syncswap.PoolTypeSyncSwapStable,
 		SyncSwapV2Classic:          syncswapv2classic.PoolTypeSyncSwapV2Classic,
@@ -653,7 +636,6 @@ var (
 		UniPoolV3:                  unipoolv3.DexType,
 		UniswapV1:                  uniswapv1.DexType,
 		UniswapV2:                  uniswapv2.DexType,
-		QuickPerps:                 quickperps.DexTypeQuickperps,
 		BalancerV1:                 balancerv1.DexType,
 		BalancerV2ComposableStable: balancerv2composablestable.DexType,
 		BalancerV2Stable:           balancerv2stable.DexType,
@@ -664,13 +646,11 @@ var (
 		BalancerV3Weighted:         balancerv3weighted.DexType,
 		VelocoreV2CPMM:             velocorev2cpmm.DexType,
 		VelocoreV2WombatStable:     velocorev2wombatstable.DexType,
-		Fulcrom:                    fulcrom.DexTypeFulcrom,
 		SolidlyV2:                  solidlyv2.DexType,
 		SolidlyV3:                  uniswapv3.DexTypeSolidlyV3,
 		Gyroscope2CLP:              gyro2clp.DexType,
 		Gyroscope3CLP:              gyro3clp.DexType,
 		GyroscopeECLP:              gyroeclp.DexType,
-		ZkEraFinance:               zkerafinance.DexType,
 		EtherfiEETH:                eeth.DexType,
 		EtherfiWEETH:               weeth.DexType,
 		BancorV21:                  bancorv21.DexType,
@@ -730,7 +710,6 @@ var (
 		DeltaSwapV1:                deltaswapv1.DexType,
 		Ammalgam:                   ammalgam.DexType,
 		SfrxETH:                    sfrxeth.DexType,
-		SfrxETHConvertor:           sfrxethconvertor.DexType,
 		EtherfiVampire:             etherfivampire.DexType,
 		AlgebraIntegral:            algebraintegral.DexType,
 		LO1inch:                    lo1inch.DexType,

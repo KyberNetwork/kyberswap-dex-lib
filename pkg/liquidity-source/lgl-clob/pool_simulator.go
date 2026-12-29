@@ -13,18 +13,18 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	swapFee *uint256.Int
 	*OrderBook
 	*StaticExtra
 	makerQuoteGas *MakerQuoteGas
 	maker         string
 	cumAmtOutF    float64
+	reserveF      [2]float64 // Info.Reserves rounded as big.Int.Float64 does
 }
 
 var (
@@ -43,16 +43,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	var reserveF [2]float64
+	for i := range reserveF {
+		reserveF[i], _ = sim.Info.Reserves[i].ToBig().Float64()
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens:   []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address},
-			Reserves: []*big.Int{bignumber.NewBig10(entityPool.Reserves[0]),
-				bignumber.NewBig10(entityPool.Reserves[1])},
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:           sim,
+		reserveF:      reserveF,
 		swapFee:       uint256.NewInt(uint64(entityPool.SwapFee * 1e18)),
 		OrderBook:     &extra.OrderBook,
 		StaticExtra:   &staticExtra,
@@ -61,7 +63,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts. It shares quote with the legacy method.
 func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var limit func(key string) *uint256.Int
 	if param.Limit != nil {
@@ -80,10 +81,10 @@ func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 }
 
 type quoteResult struct {
-	tokenIn, tokenOut, feeToken string
-	amountOut, fee, remainingIn uint256.Int
-	gas                         int64
-	swapInfo                    SwapInfo
+	tokenIn, tokenOut      string
+	amountOut, remainingIn uint256.Int
+	gas                    int64
+	swapInfo               SwapInfo
 }
 
 // quote runs the order book for amtIn. limit returns the remaining inventory for a key, or nil for no limit.
@@ -166,8 +167,7 @@ func (p *PoolSimulator) quote(tokenIn string, amtIn *uint256.Int, tokenOut strin
 
 	executedAmountIn := executedScaledAmountIn.Mul(&executedScaledAmountIn, scalingFactorIn)
 	executedAmountOut := executedScaledAmountOut.Mul(&executedScaledAmountOut, scalingFactorOut)
-	reserveOutF, _ := p.GetReserves()[indexOut].Float64()
-	if p.cumAmtOutF+executedAmountOut.Float64() > reserveOutF*safetyBuffer {
+	if p.cumAmtOutF+executedAmountOut.Float64() > p.reserveF[indexOut]*safetyBuffer {
 		return nil, ErrExceededSafetyBuffer
 	}
 	if !p.withinLimit(limit, tokenOut, executedAmountOut) {
@@ -191,9 +191,7 @@ func (p *PoolSimulator) quote(tokenIn string, amtIn *uint256.Int, tokenOut strin
 	return &quoteResult{
 		tokenIn:     tokenIn,
 		tokenOut:    tokenOut,
-		feeToken:    p.Info.Tokens[1],
 		amountOut:   *executedAmountOut,
-		fee:         *feesTokenY,
 		remainingIn: *remainingAmountIn,
 		gas:         gas,
 		swapInfo: SwapInfo{
@@ -205,10 +203,10 @@ func (p *PoolSimulator) quote(tokenIn string, amtIn *uint256.Int, tokenOut strin
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut, tokenIn := param.TokenAmountOut, param.TokenIn
-	amtOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow || amtOut.IsZero() {
+	amtOut := &tokenAmountOut.Amount
+	if amtOut.IsZero() {
 		return nil, ErrInvalidAmount
 	}
 	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenAmountOut.Token)
@@ -318,13 +316,12 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	executedAmountIn := executedScaledAmountIn.Mul(&executedScaledAmountIn, scalingFactorIn)
 	executedAmountOut := executedScaledAmountOut.Mul(&executedScaledAmountOut, scalingFactorOut)
 
-	reserveOutF, _ := p.GetReserves()[indexOut].Float64()
-	if p.cumAmtOutF+executedAmountOut.Float64() > reserveOutF*safetyBuffer {
+	if p.cumAmtOutF+executedAmountOut.Float64() > p.reserveF[indexOut]*safetyBuffer {
 		return nil, ErrExceededSafetyBuffer
 	}
 	var limit func(key string) *uint256.Int
 	if param.Limit != nil {
-		limit = func(key string) *uint256.Int { return toU256(param.Limit.GetLimit(key)) }
+		limit = param.Limit.GetLimit
 	}
 	if !p.withinLimit(limit, tokenAmountOut.Token, executedAmountOut) {
 		return nil, pool.ErrNotEnoughInventory
@@ -349,10 +346,9 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}
 	priceLimit = round(priceLimit, priceLimitPrecision, isBuy)
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn:           &pool.TokenAmount{Token: tokenIn, Amount: amtIn.ToBig()},
-		RemainingTokenAmountOut: &pool.TokenAmount{Token: tokenAmountOut.Token, Amount: big.NewInt(0)},
-		Fee:                     &pool.TokenAmount{Token: p.Info.Tokens[1], Amount: feesTokenY.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn:           &pool.TokenAmt{Token: tokenIn, Amount: *amtIn},
+		RemainingTokenAmountOut: &pool.TokenAmt{Token: tokenAmountOut.Token},
 		Gas:                     gas,
 		SwapInfo: SwapInfo{
 			executedLevels:     executedLevels,
@@ -363,16 +359,16 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.OrderBook = new(*p.OrderBook)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
-		logger.Warn("failed to UpdateBalance for OnchainClob pool, wrong swapInfo type")
+		logger.Warn("failed to UpdateState for OnchainClob pool, wrong swapInfo type")
 		return
 	}
 
@@ -383,28 +379,30 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	levels.ArrayShares = levels.ArrayShares[fullyExecutedLevels:]
 	if !si.lastExecutedShares.IsZero() {
 		levels.ArrayShares = slices.Clone(levels.ArrayShares)
+		// no underflow check: a partial fill takes less than the level holds (quote capped it).
 		levels.ArrayShares[0] = new(uint256.Int).Sub(levels.ArrayShares[0], si.lastExecutedShares)
 	}
-	amtOutF, _ := params.TokenAmountOut.Amount.Float64()
+	amtOutF, _ := params.TokenAmountOut.Amount.ToBig().Float64()
 	p.cumAmtOutF += amtOutF
-	if params.SwapLimitBig != nil && p.maker != "" {
-		_, _, _ = params.SwapLimitBig.UpdateLimit(p.limitKey(params.TokenAmountOut.Token),
-			p.limitKey(params.TokenAmountIn.Token), params.TokenAmountOut.Amount, params.TokenAmountIn.Amount)
+	if params.SwapLimit != nil && p.maker != "" {
+		_, _, _ = params.SwapLimit.UpdateLimit(p.limitKey(params.TokenAmountOut.Token),
+			p.limitKey(params.TokenAmountIn.Token), &params.TokenAmountOut.Amount, &params.TokenAmountIn.Amount)
 	}
 }
 
-// CalculateLimit is what the pool's market maker can pay of each token, the
+// CalcLimit is what the pool's market maker can pay of each token, the
 // safety buffer of its book. A market maker posts its whole balance on each of
 // its pools, so the most any of them shows is what it holds, and an order
 // through one pool takes from what the others can pay.
-func (p *PoolSimulator) CalculateLimit() map[string]*big.Int {
+func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	if p.maker == "" {
 		return nil
 	}
-	limits := make(map[string]*big.Int, len(p.Info.Tokens))
+	limits := make(map[string]*uint256.Int, len(p.Info.Tokens))
 	for i, token := range p.Info.Tokens {
-		limit, _ := new(big.Float).Mul(new(big.Float).SetInt(p.Info.Reserves[i]), big.NewFloat(safetyBuffer)).Int(nil)
-		limits[p.limitKey(token)] = limit
+		limit, _ := new(big.Float).Mul(new(big.Float).SetInt(p.Info.Reserves[i].ToBig()),
+			big.NewFloat(safetyBuffer)).Int(nil)
+		limits[p.limitKey(token)] = uint256.MustFromBig(limit) // below the uint256 reserve
 	}
 	return limits
 }
@@ -418,18 +416,6 @@ func (p *PoolSimulator) withinLimit(limit func(key string) *uint256.Int, tokenOu
 	}
 	remaining := limit(p.limitKey(tokenOut))
 	return remaining == nil || amountOut.Cmp(remaining) <= 0
-}
-
-// toU256 converts a legacy inventory. A limit over 256 bits never binds a uint256 amount, so it maps to nil.
-func toU256(v *big.Int) *uint256.Int {
-	if v == nil {
-		return nil
-	}
-	u, overflow := uint256.FromBig(v)
-	if overflow {
-		return nil
-	}
-	return u
 }
 
 func (p *PoolSimulator) limitKey(token string) string {

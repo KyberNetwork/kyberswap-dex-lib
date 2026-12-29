@@ -3,7 +3,6 @@ package aegisprop
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -27,8 +26,8 @@ type Level struct {
 }
 
 type LevelRPC struct {
-	Price     *big.Int
-	Amplitude *big.Int
+	Price     *uint256.Int
+	Amplitude *uint256.Int
 }
 
 type LadderRPC struct {
@@ -198,9 +197,7 @@ func toLevels(rpcLevels []LevelRPC, length uint8) []Level {
 	}
 	levels := make([]Level, 0, length)
 	for i := range int(length) {
-		price, _ := uint256.FromBig(rpcLevels[i].Price)
-		amplitude, _ := uint256.FromBig(rpcLevels[i].Amplitude)
-		levels = append(levels, Level{Price: price, Amplitude: amplitude})
+		levels = append(levels, Level{Price: rpcLevels[i].Price, Amplitude: rpcLevels[i].Amplitude})
 	}
 	return levels
 }

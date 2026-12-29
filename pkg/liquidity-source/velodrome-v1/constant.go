@@ -15,6 +15,9 @@ const (
 	pairMethodToken0          = "token0"
 	pairMethodToken1          = "token1"
 	pairMethodGetReserves     = "getReserves"
+	pairMethodFees            = "fees"
+	pairMethodPoolFees        = "poolFees"
+	pairMethodFeeSplit        = "feeSplit"
 
 	genericMethodAllPairs       = "allPairs"
 	genericMethodAllPairsLength = "allPairsLength"
@@ -28,11 +31,10 @@ const (
 
 	// exchangeVelodromeV1 is the DexID of Velodrome V1 on Optimism (the "velodrome" source of the router config)
 	exchangeVelodromeV1 = "velodrome"
+	exchangeNile        = "nile"
+	exchangePharaoh     = "pharaoh"
 
 	defaultGas = 227000
-
-	// maxAmountInRoundingUnits bounds the units added to the amount in of a stable pair (see getAmountIn)
-	maxAmountInRoundingUnits = 8
 )
 
 var (
@@ -45,6 +47,14 @@ var (
 	solidlyCurveExchanges = map[string]struct{}{
 		exchangeVelodromeV1:          {},
 		valueobject.ExchangeDystopia: {},
+	}
+	// gaugeFlagByExchange locates the hasActiveGauge flag, which has no getter, of the pairs with a packed feeSplit.
+	// feeSplit is the lowest byte of the same slot.
+	gaugeFlagByExchange = map[string]gaugeFlag{
+		valueobject.ExchangeRamses:     {slot: 22, byteIdx: 1},
+		exchangeNile:                   {slot: 3, byteIdx: 2},
+		exchangePharaoh:                {slot: 3, byteIdx: 2},
+		valueobject.ExchangeRaExchange: {slot: 3, byteIdx: 2},
 	}
 	extraGasByExchange = map[string]int64{
 		valueobject.ExchangeHyperpieV2: 297667 - defaultGas,

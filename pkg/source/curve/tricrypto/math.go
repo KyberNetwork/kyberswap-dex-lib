@@ -432,14 +432,10 @@ func (t *PoolSimulator) feeCalc(xp [nCoins]uint256.Int) (uint256.Int, error) {
 	return ret, a.err
 }
 
-// balances returns the pool balances (Info.Reserves) as uint256.
-func (t *PoolSimulator) balances() (b [nCoins]uint256.Int, err error) {
-	for k := range nCoins {
-		if b[k], err = toU256(t.Info.Reserves[k]); err != nil {
-			return b, err
-		}
-	}
-	return b, nil
+// balances returns a copy of the pool balances (Info.Reserves).
+func (t *PoolSimulator) balances() (b [nCoins]uint256.Int) {
+	copy(b[:], t.Info.Reserves)
+	return b
 }
 
 // checkSwap holds the input asserts shared by exchange and get_dy.
@@ -461,10 +457,7 @@ func (t *PoolSimulator) getDy(i, j int, dx uint256.Int) (dy, fee uint256.Int, er
 	if err = checkSwap(i, j, dx); err != nil {
 		return zero, zero, err
 	}
-	xp, err := t.balances()
-	if err != nil {
-		return zero, zero, err
-	}
+	xp := t.balances()
 	var a arith
 	xp[i] = a.add(xp[i], dx)
 	xp[0] = a.mul(xp[0], t.Precisions[0])
@@ -519,10 +512,7 @@ func (t *PoolSimulator) applyExchange(i, j int, dx uint256.Int, now int64) (uint
 	if err != nil {
 		return zero, err
 	}
-	xp, err := t.balances()
-	if err != nil {
-		return zero, err
-	}
+	xp := t.balances()
 	var a arith
 	ix := j
 	var p uint256.Int
@@ -533,7 +523,7 @@ func (t *PoolSimulator) applyExchange(i, j int, dx uint256.Int, now int64) (uint
 	if a.err != nil {
 		return zero, a.err
 	}
-	t.Info.Reserves[i] = xp[i].ToBig()
+	t.Info.Reserves[i] = xp[i]
 	priceScale := t.PriceScale
 
 	xp[0] = a.mul(xp[0], t.Precisions[0])
@@ -589,7 +579,7 @@ func (t *PoolSimulator) applyExchange(i, j int, dx uint256.Int, now int64) (uint
 	if a.err != nil {
 		return zero, a.err
 	}
-	t.Info.Reserves[j] = y.ToBig()
+	t.Info.Reserves[j] = y
 	y = a.mul(y, t.Precisions[j])
 	if j > 0 {
 		y = a.div(a.mul(y, priceScale[j-1]), *Precision)

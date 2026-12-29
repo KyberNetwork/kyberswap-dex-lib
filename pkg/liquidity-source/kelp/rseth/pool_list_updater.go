@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	gethcommon "github.com/ethereum/go-ethereum/common"
@@ -110,8 +112,8 @@ func getExtra(
 
 	var (
 		assets             []gethcommon.Address
-		minAmountToDeposit *big.Int
-		rsETHPrice         *big.Int
+		minAmountToDeposit *uint256.Int
+		rsETHPrice         *uint256.Int
 	)
 
 	// Get supportedAssetList, minAmountToDeposit & rsETHPrice
@@ -147,9 +149,9 @@ func getExtra(
 	// Get depositLimitByAsset, getTotalAssetDeposits & getAssetPrice for each asset.
 	// Get token's decimals as well for building pool's tokens.
 	var (
-		depositLimitByAsset = make([]*big.Int, len(assets))
-		totalDepositByAsset = make([]*big.Int, len(assets))
-		priceByAsset        = make([]*big.Int, len(assets))
+		depositLimitByAsset = make([]*uint256.Int, len(assets))
+		totalDepositByAsset = make([]*uint256.Int, len(assets))
+		priceByAsset        = make([]*uint256.Int, len(assets))
 		tokenDecimals       = make([]uint8, len(assets))
 	)
 
@@ -203,9 +205,9 @@ func getExtra(
 	// Merge data and return poolExtra
 	poolExtra := PoolExtra{
 		MinAmountToDeposit:  minAmountToDeposit,
-		TotalDepositByAsset: map[string]*big.Int{},
-		DepositLimitByAsset: map[string]*big.Int{},
-		PriceByAsset:        map[string]*big.Int{},
+		TotalDepositByAsset: map[string]*uint256.Int{},
+		DepositLimitByAsset: map[string]*uint256.Int{},
+		PriceByAsset:        map[string]*uint256.Int{},
 		RSETHPrice:          rsETHPrice,
 
 		supportedTokens: make([]*entity.PoolToken, len(assets)),

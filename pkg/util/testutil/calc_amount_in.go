@@ -1,7 +1,6 @@
 package testutil
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"math/big"
@@ -19,8 +18,8 @@ func TestCalcAmountIn[TB interface {
 	testing.TB
 	Run(string, func(TB)) bool
 }](tb TB, poolSim interface {
-	pool.IPoolSimulator
-	pool.IPoolExactOutSimulator
+	LegacyPoolSim
+	CalcAmountIn(params CalcAmountInParams) (*CalcAmountInResult, error)
 }, runsOpt ...int) {
 	tb.Helper()
 	runs := 32
@@ -34,9 +33,7 @@ func TestCalcAmountIn[TB interface {
 			idxOut := poolSim.GetTokenIndex(tokenOut)
 			var base float64
 			for _, exp := range []int{3, 4, 6, 9, 13} {
-				baseOut, err := pool.CalcAmountOut(
-					ctx,
-					poolSim,
+				baseOut, err := CalcAmountOutNative(poolSim,
 					pool.TokenAmount{Token: tokenIn, Amount: bignumber.TenPowInt(exp)},
 					tokenOut,
 					nil,
@@ -49,9 +46,7 @@ func TestCalcAmountIn[TB interface {
 			base = max(1, base)
 			maxExp := 1.0
 			for _, exp := range []int{23, 17, 12, 8, 5} {
-				if baseOut, err := pool.CalcAmountOut(
-					ctx,
-					poolSim,
+				if baseOut, err := CalcAmountOutNative(poolSim,
 					pool.TokenAmount{Token: tokenIn, Amount: bignumber.TenPowInt(exp)},
 					tokenOut,
 					nil,
@@ -67,8 +62,8 @@ func TestCalcAmountIn[TB interface {
 					tb.Helper()
 					// asking again for only the filled part must eventually leave no remaining amount out
 					for range 3 {
-						resIn, err := MustConcurrentSafe(tb, func() (*pool.CalcAmountInResult, error) {
-							return poolSim.CalcAmountIn(pool.CalcAmountInParams{
+						resIn, err := MustConcurrentSafe(tb, func() (*CalcAmountInResult, error) {
+							return poolSim.CalcAmountIn(CalcAmountInParams{
 								TokenAmountOut: pool.TokenAmount{
 									Token:  tokenOut,
 									Amount: amountOut,
@@ -103,15 +98,15 @@ const roundTripRelTolerance, roundTripAbsTolerance = 2e-4, 3
 
 // assertRoundTrip checks CalcAmountOut(amountIn) is close to wantOut. A larger overshoot is fine when amountIn is
 // minimal (1 wei less falls short), e.g. an order book filling whole lots.
-func assertRoundTrip(tb testing.TB, poolSim pool.IPoolSimulator, tokenIn, tokenOut string, amountIn, wantOut *big.Int) {
+func assertRoundTrip(tb testing.TB, poolSim LegacyPoolSim, tokenIn, tokenOut string, amountIn, wantOut *big.Int) {
 	tb.Helper()
-	calcAmountOut := func(amountIn *big.Int) (*pool.CalcAmountOutResult, error) {
-		return pool.DefaultCalcAmtOut(context.Background(), poolSim, pool.TokenAmount{
+	calcAmountOut := func(amountIn *big.Int) (*CalcAmountOutResult, error) {
+		return CalcAmountOutNative(poolSim, pool.TokenAmount{
 			Token:  tokenIn,
 			Amount: amountIn,
 		}, tokenOut, nil)
 	}
-	resOut, err := MustConcurrentSafe(tb, func() (*pool.CalcAmountOutResult, error) { return calcAmountOut(amountIn) })
+	resOut, err := MustConcurrentSafe(tb, func() (*CalcAmountOutResult, error) { return calcAmountOut(amountIn) })
 	require.NoError(tb, err)
 
 	gotOut := resOut.TokenAmountOut.Amount

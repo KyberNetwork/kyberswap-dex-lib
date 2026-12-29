@@ -75,4 +75,5 @@ var (
 	ErrSwapTraversalLimit    = errors.New("swap exceeds the bin traversal limit")
 	ErrPriceNotRepresentable = errors.New("bin price not representable")
 	ErrMathOverflow          = errors.New("math overflow")
+	ErrFailedRead            = errors.New("failed to read pair state")
 )

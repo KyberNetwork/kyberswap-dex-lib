@@ -261,7 +261,7 @@ func (s *VatState) buy(daiAmt, gemAmt18 *uint256.Int) {
 	s.PsmBal.Sub(s.PsmBal, taken)
 }
 
-// Clone deep-copies the balances UpdateBalance moves; rate, spot, lines and flags are only read.
+// Clone deep-copies the balances UpdateState moves; rate, spot, lines and flags are only read.
 func (s *VatState) Clone() *VatState {
 	c := *s
 	c.JoinBal = new(uint256.Int).Set(s.JoinBal)

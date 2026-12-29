@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
@@ -50,7 +51,10 @@ func (t *PoolTracker) BootstrapPoolState(
 	})
 	l.Info("start getting new pool state")
 
-	bookId, _ := new(big.Int).SetString(p.Address, 10)
+	bookId, err := uint256.FromDecimal(p.Address)
+	if err != nil {
+		return p, err
+	}
 
 	liquidity, blockNumber, err := t.getAllLiquidity(ctx, bookId)
 	if err != nil {
@@ -113,7 +117,10 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, param 
 		return p, err
 	}
 
-	bookId, _ := new(big.Int).SetString(p.Address, 10)
+	bookId, err := uint256.FromDecimal(p.Address)
+	if err != nil {
+		return p, err
+	}
 	blockNumber := eth.GetLatestBlockNumberFromLogs(param.Logs)
 
 	refetchedTicks, err := t.getTicksFromRPC(ctx, bookId, ticks, big.NewInt(int64(blockNumber)))
@@ -186,7 +193,7 @@ func (t *PoolTracker) FetchPoolTicks(_ context.Context, p entity.Pool) (entity.P
 	return p, nil
 }
 
-func (t *PoolTracker) getAllLiquidity(ctx context.Context, bookId *big.Int) ([]Liquidity, uint64, error) {
+func (t *PoolTracker) getAllLiquidity(ctx context.Context, bookId *uint256.Int) ([]Liquidity, uint64, error) {
 	var highest cloberlib.Tick
 	resp, err := t.ethrpcClient.NewRequest().
 		SetContext(ctx).
@@ -212,7 +219,7 @@ func (t *PoolTracker) getAllLiquidity(ctx context.Context, bookId *big.Int) ([]L
 				ABI:    bookViewerABI,
 				Target: t.config.BookViewer.String(),
 				Method: bookViewerMethodGetLiquidity,
-				Params: []any{bookId, new(big.Int).SetInt64(int64(tick)), new(big.Int).SetUint64(uint64(maxTickLimit))},
+				Params: []any{bookId, tick, uint256.NewInt(uint64(maxTickLimit))},
 			}, []any{&liquidity}).
 			Aggregate()
 		if err != nil {
@@ -245,37 +252,41 @@ func (t *PoolTracker) getTicksFromLogs(logs []types.Log) ([]cloberlib.Tick, erro
 
 		switch event.Topics[0] {
 		case bookManagerABI.Events["Make"].ID:
-			makeEvent, err := bookManagerFilterer.ParseMake(event)
+			var made makeEvent
+			err := ethabi.UnpackLog(&bookManagerABI, &made, "Make", &event)
 			if err != nil {
 				return nil, err
 			}
 
-			ticks[cloberlib.Tick(makeEvent.Tick.Int64())] = struct{}{}
+			ticks[*made.Tick] = struct{}{}
 
 		case bookManagerABI.Events["Take"].ID:
-			takeEvent, err := bookManagerFilterer.ParseTake(event)
+			var taken takeEvent
+			err := ethabi.UnpackLog(&bookManagerABI, &taken, "Take", &event)
 			if err != nil {
 				return nil, err
 			}
 
-			ticks[cloberlib.Tick(takeEvent.Tick.Int64())] = struct{}{}
+			ticks[*taken.Tick] = struct{}{}
 
 		case bookManagerABI.Events["Cancel"].ID:
-			cancelEvent, err := bookManagerFilterer.ParseCancel(event)
+			var canceled orderEvent
+			err := ethabi.UnpackLog(&bookManagerABI, &canceled, "Cancel", &event)
 			if err != nil {
 				return nil, err
 			}
 
-			_, tick := cloberlib.DecodeOrderId(cancelEvent.OrderId)
+			_, tick := cloberlib.DecodeOrderId(&canceled.OrderId)
 			ticks[tick] = struct{}{}
 
 		case bookManagerABI.Events["Claim"].ID:
-			claimEvent, err := bookManagerFilterer.ParseClaim(event)
+			var claimed orderEvent
+			err := ethabi.UnpackLog(&bookManagerABI, &claimed, "Claim", &event)
 			if err != nil {
 				return nil, err
 			}
 
-			_, tick := cloberlib.DecodeOrderId(claimEvent.OrderId)
+			_, tick := cloberlib.DecodeOrderId(&claimed.OrderId)
 			ticks[tick] = struct{}{}
 
 		default:
@@ -286,7 +297,7 @@ func (t *PoolTracker) getTicksFromLogs(logs []types.Log) ([]cloberlib.Tick, erro
 	return lo.Keys(ticks), nil
 }
 
-func (t *PoolTracker) getTicksFromRPC(ctx context.Context, bookId *big.Int, ticks []cloberlib.Tick, blockNumber *big.Int) ([]Liquidity, error) {
+func (t *PoolTracker) getTicksFromRPC(ctx context.Context, bookId *uint256.Int, ticks []cloberlib.Tick, blockNumber *big.Int) ([]Liquidity, error) {
 	fetchedTicks := make([]uint64, len(ticks))
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
 	for i, tick := range ticks {
@@ -294,7 +305,7 @@ func (t *PoolTracker) getTicksFromRPC(ctx context.Context, bookId *big.Int, tick
 			ABI:    bookManagerABI,
 			Target: t.config.BookManager.String(),
 			Method: bookManagerMethodGetDepth,
-			Params: []any{bookId, new(big.Int).SetInt64(int64(tick))},
+			Params: []any{bookId, tick},
 		}, []any{&fetchedTicks[i]})
 	}
 	if _, err := req.Aggregate(); err != nil {

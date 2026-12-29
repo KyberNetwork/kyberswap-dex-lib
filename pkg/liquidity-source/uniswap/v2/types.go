@@ -1,7 +1,7 @@
 package uniswapv2
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
@@ -11,8 +11,8 @@ import (
 type SwapInfo = tokentax.Taxed
 
 type ReserveData struct {
-	Reserve0           *big.Int
-	Reserve1           *big.Int
+	Reserve0           *uint256.Int
+	Reserve1           *uint256.Int
 	BlockTimestampLast uint32
 }
 

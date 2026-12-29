@@ -2,8 +2,6 @@ package stabull
 
 import (
 	"errors"
-	"math/big"
-	"strings"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -11,12 +9,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
-	decs, reserves [2]*uint256.Int
+	pool.Sim
+	decs     [2]*uint256.Int
+	reserves [2]uint256.Int
 	Extra
 }
 
@@ -28,22 +26,20 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(ep.Address),
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      []string{ep.Tokens[0].Address, ep.Tokens[1].Address},
-			Reserves:    []*big.Int{bignumber.NewBig10(ep.Reserves[0]), bignumber.NewBig10(ep.Reserves[1])},
-			BlockNumber: ep.BlockNumber,
-		},
-		reserves: [2]*uint256.Int{big256.New(ep.Reserves[0]), big256.New(ep.Reserves[1])},
+		Sim:      sim,
+		reserves: [2]uint256.Int{sim.Info.Reserves[0], sim.Info.Reserves[1]},
 		decs:     [2]*uint256.Int{big256.TenPow(ep.Tokens[0].Decimals), big256.TenPow(ep.Tokens[1].Decimals)},
 		Extra:    extra,
 	}, nil
 }
 
-// CalcAmountOut calculates the expected output amount for a given input
+// CalcAmtOut calculates the expected output amount for a given input
 // Uses cached reserve and curve parameter state from pool tracker
 //
 // implements the Stabull curve swap calculation logic
@@ -55,22 +51,22 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 // 4. Dynamic fee based on epsilon and pool imbalance
 //
 // We implement the curve math using the greek parameters from pool state
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := tokenAmountIn.Amount // a copy: the numeraire conversion overwrites it
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmount
 	}
 
-	reserveIn, reserveOut := s.reserves[indexIn], s.reserves[indexOut]
-	if reserveIn == nil || reserveIn.Sign() <= 0 {
+	reserveIn, reserveOut := &s.reserves[indexIn], &s.reserves[indexOut]
+	if reserveIn.Sign() <= 0 {
 		return nil, errors.New("insufficient reserve in")
-	} else if reserveOut == nil || reserveOut.Sign() <= 0 {
+	} else if reserveOut.Sign() <= 0 {
 		return nil, errors.New("insufficient reserve out")
 	}
 
@@ -88,7 +84,7 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	// Convert input to numeraire: (amountIn * inputOracleRate) / 1e8
-	amtInNumeraire, _ := amountIn.MulDivOverflow(amountIn, inputOracleRate, OracleDecimals)
+	amtInNumeraire, _ := amountIn.MulDivOverflow(&amountIn, inputOracleRate, OracleDecimals)
 	amtInNumeraire = divu(amtInNumeraire, s.decs[indexIn])
 
 	var tmp1, tmp2 uint256.Int
@@ -113,27 +109,26 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	// Convert output from numeraire to token decimals: (amountOutNumeraire * 1e8) / outputOracleRate
 	amountOut.MulDivOverflow(amountOut, OracleDecimals, outputOracleRate)
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		Gas:            defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
 
-	amtIn, amtOut := uint256.MustFromBig(params.TokenAmountIn.Amount), uint256.MustFromBig(params.TokenAmountOut.Amount)
-	s.reserves[indexIn] = new(uint256.Int).Add(s.reserves[indexIn], amtIn)
-	s.reserves[indexOut] = new(uint256.Int).Sub(s.reserves[indexOut], amtOut)
+	s.reserves[indexIn].Add(&s.reserves[indexIn], &params.TokenAmountIn.Amount)
+	// cannot wrap for a quoted swap: calculateTrade rejects an output of reserveOut or more
+	s.reserves[indexOut].Sub(&s.reserves[indexOut], &params.TokenAmountOut.Amount)
 }
 
 // GetMetaInfo returns metadata about the pool

@@ -2,7 +2,6 @@ package alphix
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
@@ -38,8 +37,8 @@ type Hook struct {
 // reHypothecationConfigRPC wraps the on-chain tuple returned by getReHypothecationConfig().
 type reHypothecationConfigRPC struct {
 	Config struct {
-		TickLower *big.Int
-		TickUpper *big.Int
+		TickLower int32
+		TickUpper int32
 	}
 }
 
@@ -109,8 +108,8 @@ func (h *Hook) GetReserves(ctx context.Context, param *uniswapv4.HookParam) (ent
 	hook := hexutil.Encode(param.HookAddress[:])
 	poolManager := uniswapv4.PoolManagerOf(param.Pool, param.Cfg.ChainID)
 
-	var amountsAvailable [2]*big.Int
-	var poolManagerBalances [2]*big.Int
+	var amountsAvailable [2]*uint256.Int
+	var poolManagerBalances [2]*uint256.Int
 	var rhConfig reHypothecationConfigRPC
 	req := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber)
 	var tokens [2]common.Address
@@ -151,12 +150,10 @@ func (h *Hook) GetReserves(ctx context.Context, param *uniswapv4.HookParam) (ent
 		return nil, err
 	}
 
-	h.TickLower = int(rhConfig.Config.TickLower.Int64())
-	h.TickUpper = int(rhConfig.Config.TickUpper.Int64())
-	h.Amount0Available = uint256.MustFromBig(amountsAvailable[0])
-	h.Amount1Available = uint256.MustFromBig(amountsAvailable[1])
-	h.PoolManagerBalances[0] = uint256.MustFromBig(poolManagerBalances[0])
-	h.PoolManagerBalances[1] = uint256.MustFromBig(poolManagerBalances[1])
+	h.TickLower = int(rhConfig.Config.TickLower)
+	h.TickUpper = int(rhConfig.Config.TickUpper)
+	h.Amount0Available, h.Amount1Available = amountsAvailable[0], amountsAvailable[1]
+	h.PoolManagerBalances = poolManagerBalances
 
 	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicksU256(h.SqrtPriceX96, h.Ticks)
 	// The estimate may hand back shared values (big256.U0 for both tokens without ticks): sum into locals.

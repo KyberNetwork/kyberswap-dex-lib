@@ -15,6 +15,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/holiman/uint256"
+
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
@@ -245,7 +249,7 @@ func shownURL(url string) string {
 }
 
 // maxPointInput is the largest size sampled: the front takes no input above 2^128.
-var maxPointInput = new(big.Int).Lsh(big.NewInt(1), maxPointBits)
+var maxPointInput = new(uint256.Int).Lsh(big256.U1, maxPointBits) // read-only
 
 // GetNewPoolState samples the door's own quote at a ladder of sizes in both directions, every read pinned to one
 // block. The front prices a listing from its desk's word and quote and from the side's board, which this source does
@@ -317,7 +321,7 @@ func (t *PoolTracker) GetNewPoolState(
 	custody := common.HexToAddress(staticExtra.Custody)
 
 	// each side's top: the prefix of the most the front takes that the listing fills now
-	maxIn := new(big.Int).Sub(maxPointInput, big.NewInt(1))
+	maxIn := new(uint256.Int).SubUint64(maxPointInput, 1) // maxPointInput is 2^maxPointBits
 	// a front read through /state (a builder chain's): its head read runs in the answer's target block, on its
 	// state (o0), and the listing is quoted only where its desk's update is in that block (mapped)
 	var h headRead
@@ -382,7 +386,7 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 	multicall := *h.multicall
 
-	reserves := [2]*big.Int{orZero(balances[0], h.result[1]), orZero(balances[1], h.result[2])}
+	reserves := [2]*uint256.Int{orZero(balances[0], h.result[1]), orZero(balances[1], h.result[2])}
 	extra := Extra{TipCapWei: tipCapWei(v.TipCap), CreditMode: v.CreditMode, Allowance: t.cfg.inclusionAllowance(),
 		Gas: &[2]int64{gasCustody, gasCustody}}
 	if f != nil && f.FeeDoorFactory != "" {
@@ -438,7 +442,7 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 	// nothing fills under the listing's dark flags (the controls' verdict among them), and its view is read only where
 	// each side's "left" is the chain's own (ladderLefts); a side with nothing left is asked nothing
-	var lefts [2]*big.Int
+	var lefts [2]*uint256.Int
 	if quoted {
 		var ok bool
 		lefts, ok = ladderLefts(v, h.rungs, clock.sightMs())
@@ -471,7 +475,7 @@ func (t *PoolTracker) GetNewPoolState(
 	// with them in the head read: under any other the grid stays as it was, and the pinned read below then quotes
 	// nothing
 	layout := f != nil && h.rungs.ok && f.implements(h.rungs.implementation)
-	var points [2][]*big.Int
+	var points [2][]*uint256.Int
 	var ask *askInputs
 	if quoted {
 		ask = &askInputs{view: v, tops: tops, rungs: h.rungs, reserves: reserves, credit: plan != nil, layout: layout,
@@ -536,7 +540,7 @@ func (t *PoolTracker) GetNewPoolState(
 		// a fill pays no more than its side has left (its walk's bound): a ladder whose top passes it is not what
 		// the chain answered, and is not quoted (on plain and credit listings alike)
 		for dir, l := range extra.Ladders {
-			if len(l) > 0 && (lefts[dir] == nil || l[len(l)-1][1].ToBig().Cmp(lefts[dir]) > 0) {
+			if len(l) > 0 && (lefts[dir] == nil || l[len(l)-1][1].Gt(lefts[dir])) {
 				extra.Ladders[dir] = nil
 				from[dir] = 0
 			}
@@ -551,7 +555,7 @@ func (t *PoolTracker) GetNewPoolState(
 					// routed whole, as where the pool's cheap fill is off: its own swap still pays what its balance covers
 					// from it, and borrows for none of that
 					gas[dir][0] = gasOwnRoute
-					for from[dir] < len(l) && l[from[dir]][1].ToBig().Cmp(reserves[1-dir]) <= 0 {
+					for from[dir] < len(l) && !l[from[dir]][1].Gt(reserves[1-dir]) {
 						from[dir]++
 					}
 				}
@@ -596,7 +600,7 @@ func (t *PoolTracker) GetNewPoolState(
 	for dir, l := range extra.ladders() {
 		if len(l) == 0 {
 			p.Reserves[1-dir] = "0"
-		} else if top := l[len(l)-1][1].ToBig(); extra.Credit != nil && top.Cmp(reserves[1-dir]) > 0 {
+		} else if top := l[len(l)-1][1]; extra.Credit != nil && top.Gt(reserves[1-dir]) {
 			p.Reserves[1-dir] = top.String()
 		}
 	}
@@ -706,7 +710,7 @@ func (t *PoolTracker) deskApproved(ctx context.Context, f *Front, desk uint32) (
 // stands there, the words its level ends and each side's "left" are read from, and its pool's version, compliance hook
 // and lenders.
 func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtra, tokens [2]common.Address,
-	custody common.Address, maxIn *big.Int) (h headRead, err error) {
+	custody common.Address, maxIn *uint256.Int) (h headRead, err error) {
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(viewCall(se.Front, se.Listing, &h.view))
 	for i, token := range tokens {
 		req.AddCall(&ethrpc.Call{ABI: abi.Erc20ABI, Target: token.Hex(), Method: "balanceOf",
@@ -728,7 +732,7 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 			Hook           common.Address
 			Mask, HookType uint8
 		})})
-	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "venueCount"}, []any{new(*big.Int)})
+	req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "venueCount"}, []any{new(*uint256.Int)})
 	for id := range uint8(maxLenders) {
 		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "venueInfo", Params: []any{id}},
 			[]any{new([10]any)})
@@ -766,7 +770,7 @@ var _ pool.IPoolTrackerWithSchedule = (*PoolTracker)(nil)
 // probeSizes is one direction's sizes: the shared ladder grid (a sweep by the input token's decimals at first,
 // then a grid dense at the last ladder's knee), plus twice and four times the last ladder's top, so a listing whose
 // depth grew is followed up. The input side's balance is no cap: the input is paid in.
-func (t *PoolTracker) probeSizes(p entity.Pool, dir int, outputReserve *big.Int) []*big.Int {
+func (t *PoolTracker) probeSizes(p entity.Pool, dir int, outputReserve *uint256.Int) []*uint256.Int {
 	var prev Extra
 	if p.Extra != "" {
 		_ = json.Unmarshal([]byte(p.Extra), &prev)
@@ -783,22 +787,22 @@ func (t *PoolTracker) probeSizes(p entity.Pool, dir int, outputReserve *big.Int)
 	guideBytes, _ := json.Marshal(guide)
 	q := p
 	q.Extra = string(guideBytes)
-	sizes := ladder.SamplePoints(q, dir, nil, outputReserve)
+	sizes, _ := ladder.SamplePointsU256(q, dir, nil, outputReserve) // nil on overflow, as SamplePoints
 	if l := prev.ladders()[dir]; len(l) > 0 && l[len(l)-1][0] != nil {
-		top := l[len(l)-1][0].ToBig()
-		sizes = append(sizes, new(big.Int).Lsh(top, 1), new(big.Int).Lsh(top, 2))
+		top := l[len(l)-1][0] // a ladder size, under 2^maxPointBits
+		sizes = append(sizes, new(uint256.Int).Lsh(top, 1), new(uint256.Int).Lsh(top, 2))
 	}
 
 	out := sizes[:0:0]
 	for _, s := range sizes {
-		if s != nil && s.Sign() > 0 && s.Cmp(maxPointInput) < 0 {
+		if s != nil && !s.IsZero() && s.Lt(maxPointInput) {
 			out = append(out, s)
 		}
 	}
-	sort.Slice(out, func(a, b int) bool { return out[a].Cmp(out[b]) < 0 })
+	sort.Slice(out, func(a, b int) bool { return out[a].Lt(out[b]) })
 	deduped := out[:0]
 	for _, s := range out {
-		if len(deduped) == 0 || s.Cmp(deduped[len(deduped)-1]) != 0 {
+		if len(deduped) == 0 || !s.Eq(deduped[len(deduped)-1]) {
 			deduped = append(deduped, s)
 		}
 	}
@@ -813,32 +817,32 @@ type askInputs struct {
 	tops     [2]fillableOut
 	topsOK   [2]bool
 	rungs    rungRead
-	reserves [2]*big.Int
+	reserves [2]*uint256.Int
 	credit   bool
 	layout   bool
 	// lefts are each direction's "left" (ladderLefts)
-	lefts [2]*big.Int
+	lefts [2]*uint256.Int
 }
 
 // sizes are each direction's sizes to ask the door at on p's state: the shared ladder grid (probeSizes) and the
 // side's top, and on a front whose words are read by their layout, the listing's minimum fill and a point on every
 // level's end, or with a credit mode the sizes about the end of what its pool fills from its own tokens (endSizes).
-func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) {
+func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*uint256.Int) {
 	var last Extra
 	if a.layout && p.Extra != "" {
 		_ = json.Unmarshal([]byte(p.Extra), &last)
 	}
-	points = [2][]*big.Int{t.probeSizes(p, 0, gridReserve(p, 1, a.reserves[1], a.credit)),
+	points = [2][]*uint256.Int{t.probeSizes(p, 0, gridReserve(p, 1, a.reserves[1], a.credit)),
 		t.probeSizes(p, 1, gridReserve(p, 0, a.reserves[0], a.credit))}
 	for dir := range points {
 		// a side with nothing left (sold, or off by its quote) fills nothing: no size is asked of it
-		if a.lefts[dir] == nil || a.lefts[dir].Sign() == 0 {
+		if a.lefts[dir] == nil || a.lefts[dir].IsZero() {
 			points[dir] = nil
 			continue
 		}
-		var depth *big.Int
-		if top := a.tops[dir].FillableAmountIn; a.topsOK[dir] && top != nil && top.Sign() > 0 &&
-			top.Cmp(maxPointInput) < 0 {
+		var depth *uint256.Int
+		if top := a.tops[dir].FillableAmountIn; a.topsOK[dir] && top != nil && !top.IsZero() &&
+			top.Lt(maxPointInput) {
 			depth = top
 			points[dir] = withSize(points[dir], depth)
 		}
@@ -851,7 +855,7 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 		if len(l) > 0 {
 			first = l[0]
 		}
-		var sizes []*big.Int
+		var sizes []*uint256.Int
 		// a point on every level's end, read from the quote's high half (ladderEdges): between two neighbouring sizes
 		// the walk is then on one level. Not on a listing with a credit mode, where each size costs a plan beside its
 		// quote in the one pinned call: once it has a ladder it is asked about the end of what its pool fills from its
@@ -863,13 +867,13 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 			sizes = endSizes(l, last.Credit.From[dir], a.reserves[1-dir])
 		}
 		for _, size := range sizes {
-			if size.Sign() > 0 && size.Cmp(maxPointInput) < 0 {
+			if !size.IsZero() && size.Lt(maxPointInput) {
 				points[dir] = withSize(points[dir], size)
 			}
 		}
 		if a.credit && len(l) > 0 && len(edges) > 0 {
-			points[dir] = slices.DeleteFunc(points[dir], func(s *big.Int) bool {
-				return s.Cmp(edges[len(edges)-1]) > 0 && (depth == nil || s.Cmp(depth) > 0)
+			points[dir] = slices.DeleteFunc(points[dir], func(s *uint256.Int) bool {
+				return s.Gt(edges[len(edges)-1]) && (depth == nil || s.Gt(depth))
 			})
 		}
 		// and one a little over the listing's minimum fill, credit mode or none, as the least: where the minimum is near
@@ -905,12 +909,12 @@ type pinned struct {
 	time       uint64
 	number     uint64
 	ms         uint64
-	baseTimeMs *big.Int // BaseTime's answer, on a block-count clock
-	outputs    [2][]*big.Int
+	baseTimeMs *uint256.Int // BaseTime's answer, on a block-count clock
+	outputs    [2][]*uint256.Int
 	// routed is, where the sizes' classes were read (planRead), whether the front's plan routes each size (classify);
 	// nil where they were not
 	routed  [2][]bool
-	session *big.Int
+	session *uint256.Int
 	// implementation is the front proxy's ERC-1967 implementation
 	implementation common.Address
 	// guarded is whether the listing is bound to a guarded source, and holdMs the longest HOLD_MS of those sources'
@@ -926,7 +930,7 @@ type pinned struct {
 // listing with a credit mode), the front's plan of every size is asked beside its quote in the same multicall, and each
 // size classed by it (classify).
 func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.Address, listing uint32,
-	tokens [2]common.Address, points [2][]*big.Int, block *big.Int, quoted, session bool,
+	tokens [2]common.Address, points [2][]*uint256.Int, block *big.Int, quoted, session bool,
 	c frontClock, lanes []common.Address, o override, plan *planRead, ce *headEntry, r rungRead,
 	pf *prefetch) (s pinned, err error) {
 	calls := []call{{abi: &abi.Multicall3ABI, target: multicall, method: "getCurrentBlockTimestamp"},
@@ -999,7 +1003,7 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 	}
 	// a session word not read is nil: the listing is not quoted (phasesMeet)
 	if session && len(ses) == common.HashLength {
-		s.session = new(big.Int).SetBytes(ses)
+		s.session = new(uint256.Int).SetBytes(ses)
 	}
 	if fixed == nil && ce != nil {
 		ce.setFixed(&probeFixed{quoted: quoted, session: session, impl: impl, ses: ses})
@@ -1010,7 +1014,7 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		}
 	}
 	ts := unpackUint(&abi.Multicall3ABI, "getCurrentBlockTimestamp", rets[0])
-	if ts == nil || !ts.IsUint64() || ts.Sign() == 0 {
+	if ts == nil || !ts.IsUint64() || ts.IsZero() {
 		return s, ErrInvalidState
 	}
 	s.time, s.number = ts.Uint64(), block.Uint64()
@@ -1082,7 +1086,7 @@ func (t *PoolTracker) ends(v DoorView, s pinned, c frontClock) (ends [2]uint64) 
 // (nil: it is read here), and entries the entries of source ids it has read at block already, by id (an id not in it is
 // read here).
 func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address, listing uint32,
-	block *big.Int, ids *big.Int, entries map[uint32]*big.Int) (approved bool, lanes []common.Address, err error) {
+	block *big.Int, ids *uint256.Int, entries map[uint32]*uint256.Int) (approved bool, lanes []common.Address, err error) {
 	f := t.cfg.front(hexutil.Encode(front[:]))
 	if f == nil {
 		return false, nil, nil
@@ -1096,7 +1100,7 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 		if err := read(word); err != nil {
 			return false, nil, err
 		}
-		ids = word[0].Result.Big()
+		ids = topicInt(word[0].Result)
 	}
 	primary, backup := uint32(bits(ids, 0, 32)), uint32(bits(ids, 32, 32))
 	if primary == 0 {
@@ -1106,7 +1110,7 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	if backup != 0 {
 		bound = append(bound, backup)
 	}
-	got := make([]*big.Int, len(bound))
+	got := make([]*uint256.Int, len(bound))
 	var reads []eth.StorageRead
 	var at []int
 	for k, id := range bound {
@@ -1120,13 +1124,13 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 		return false, nil, err
 	}
 	for k, r := range reads {
-		got[at[k]] = r.Result.Big()
+		got[at[k]] = topicInt(r.Result)
 	}
 	for _, e := range got {
-		if !f.approves(common.BigToAddress(e)) {
+		if !f.approves(common.Address(e.Bytes20())) {
 			return false, nil, nil
 		}
-		if lane := common.BigToAddress(e); e.Bit(entryGuardBit) == 1 && !slices.Contains(lanes, lane) {
+		if lane := common.Address(e.Bytes20()); bits(e, entryGuardBit, 1) == 1 && !slices.Contains(lanes, lane) {
 			lanes = append(lanes, lane)
 		}
 	}
@@ -1144,7 +1148,7 @@ const fenceSession = 3
 // print that only widens. printLife asks once in every second, its asks under two seconds apart, so over a shorter gap
 // two could pass, one in each phase, with fills between them that are refused or, as the closed phase begins, paid
 // less. A SESSION listing with no closed phase is quoted as a PRINT listing is.
-func phasesMeet(session, settings *big.Int) bool {
+func phasesMeet(session, settings *uint256.Int) bool {
 	if session == nil {
 		return true
 	}
@@ -1176,9 +1180,9 @@ type printLife struct {
 // (sampleWindow), and one the node refuses fails the refresh. A SESSION listing with a closed phase fills again once its
 // print is old enough for it: a run that begins in the open phase ends in the refusals between the two (phasesMeet).
 func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Address, tokens [2]common.Address,
-	points [2][]*big.Int, block *big.Int, s pinned, c frontClock, ends [2]uint64) (life printLife, err error) {
+	points [2][]*uint256.Int, block *big.Int, s pinned, c frontClock, ends [2]uint64) (life printLife, err error) {
 	life.read = true
-	var least [2]*big.Int
+	var least [2]*uint256.Int
 	for dir := range 2 {
 		life.until[dir] = s.time
 		for i, out := range s.outputs[dir] {
@@ -1191,7 +1195,7 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 	type probe struct {
 		at    uint64
 		o     override
-		sized [2][]*big.Int
+		sized [2][]*uint256.Int
 	}
 	var probes []probe
 	for at := s.time + 1; at <= max(ends[0], ends[1]); at++ {
@@ -1204,7 +1208,7 @@ func (t *PoolTracker) printLife(ctx context.Context, multicall, door common.Addr
 		pr := probe{at: at, o: o}
 		for dir := range 2 {
 			if least[dir] != nil && at <= ends[dir] {
-				pr.sized[dir] = []*big.Int{least[dir]}
+				pr.sized[dir] = []*uint256.Int{least[dir]}
 			}
 		}
 		probes = append(probes, pr)
@@ -1335,7 +1339,7 @@ func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printL
 // sample asks the front's plan of every size beside its quote, and a size whose class there is none, or not the pinned
 // block's (s.routed), is no point.
 func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.Address, tokens [2]common.Address,
-	points [2][]*big.Int, block *big.Int, s pinned, w window, plan *planRead, pf *prefetch) (outputs [2][]*big.Int,
+	points [2][]*uint256.Int, block *big.Int, s pinned, w window, plan *planRead, pf *prefetch) (outputs [2][]*uint256.Int,
 	caps [2]uint64, err error) {
 	outputs = s.outputs
 	var drop [2]bool
@@ -1349,7 +1353,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 	defer func() {
 		for dir := range 2 {
 			if drop[dir] {
-				outputs[dir] = make([]*big.Int, len(points[dir]))
+				outputs[dir] = make([]*uint256.Int, len(points[dir]))
 			}
 		}
 	}()
@@ -1371,7 +1375,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 	var batch []rpc.BatchElem
 	var asked []int
 	for k, o := range blocks {
-		var sized [2][]*big.Int
+		var sized [2][]*uint256.Int
 		for dir := range 2 {
 			if slices.Contains(w.at[dir], o) {
 				masks[k][dir], sized[dir] = true, points[dir]
@@ -1406,7 +1410,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 		perSize = 2
 	}
 	for k := range blocks {
-		var sized [2][]*big.Int
+		var sized [2][]*uint256.Int
 		for dir := range 2 {
 			if masks[k][dir] {
 				sized[dir] = points[dir]
@@ -1444,7 +1448,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 		for dir := range 2 {
 			// a kept direction refused every size there: its pinned outputs stand, to its cap
 			if masks[k][dir] && slices.Contains(w.keep[dir], blocks[k]) &&
-				!slices.ContainsFunc(later[dir], func(o *big.Int) bool { return o != nil }) {
+				!slices.ContainsFunc(later[dir], func(o *uint256.Int) bool { return o != nil }) {
 				caps[dir] = w.cap[dir]
 				continue
 			}
@@ -1452,7 +1456,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 				if plan != nil && out != nil && routed[dir][i] != s.routed[dir][i] {
 					out = nil // a size the front routes in one block and fills inside custody in the other
 				}
-				if cur := outputs[dir][i]; cur != nil && (out == nil || out.Cmp(cur) < 0) {
+				if cur := outputs[dir][i]; cur != nil && (out == nil || out.Lt(cur)) {
 					outputs[dir][i] = out
 				}
 			}
@@ -1522,7 +1526,7 @@ func readsBlock(rets [][]byte, o override, number uint64) bool {
 }
 
 // quoteCalls asks the door's quote at every size of both directions.
-func quoteCalls(door common.Address, tokens [2]common.Address, points [2][]*big.Int) []call {
+func quoteCalls(door common.Address, tokens [2]common.Address, points [2][]*uint256.Int) []call {
 	var calls []call
 	for dir := range points {
 		for _, size := range points[dir] {
@@ -1534,10 +1538,10 @@ func quoteCalls(door common.Address, tokens [2]common.Address, points [2][]*big.
 }
 
 // readQuotes is quoteCalls' answers by direction and size: nil where the door refused.
-func readQuotes(rets [][]byte, points [2][]*big.Int) (outputs [2][]*big.Int) {
+func readQuotes(rets [][]byte, points [2][]*uint256.Int) (outputs [2][]*uint256.Int) {
 	k := 0
 	for dir := range points {
-		outputs[dir] = make([]*big.Int, len(points[dir]))
+		outputs[dir] = make([]*uint256.Int, len(points[dir]))
 		for i := range points[dir] {
 			outputs[dir][i] = unpackUint(&doorABI, "quote", rets[k])
 			k++
@@ -1547,9 +1551,9 @@ func readQuotes(rets [][]byte, points [2][]*big.Int) (outputs [2][]*big.Int) {
 }
 
 // withSize is sizes (ascending, distinct) with size in its place.
-func withSize(sizes []*big.Int, size *big.Int) []*big.Int {
-	i := sort.Search(len(sizes), func(i int) bool { return sizes[i].Cmp(size) >= 0 })
-	if i < len(sizes) && sizes[i].Cmp(size) == 0 {
+func withSize(sizes []*uint256.Int, size *uint256.Int) []*uint256.Int {
+	i := sort.Search(len(sizes), func(i int) bool { return !sizes[i].Lt(size) })
+	if i < len(sizes) && sizes[i].Eq(size) {
 		return sizes
 	}
 	return slices.Insert(sizes, i, size)
@@ -1559,14 +1563,14 @@ func withSize(sizes []*big.Int, size *big.Int) []*big.Int {
 // smallest, up to the first refusal or falling output after it, at most maxLadderPoints. A size under the listing's
 // minimum refuses below the run, a size past its depth above it; a refusal inside the run would leave a span the
 // door may not fill, so the run ends there. On sizes the front's plan classes, collectClassedRun.
-func collectRun(sizes, outputs []*big.Int, ok []bool) []Point {
+func collectRun(sizes, outputs []*uint256.Int, ok []bool) []Point {
 	run, _ := collectClassedRun(sizes, outputs, ok, nil)
 	return run
 }
 
-func orZero(v *big.Int, ok bool) *big.Int {
+func orZero(v *uint256.Int, ok bool) *uint256.Int {
 	if !ok || v == nil {
-		return new(big.Int)
+		return new(uint256.Int)
 	}
 	return v
 }

@@ -1,8 +1,6 @@
 package btrprop_test
 
 import (
-	"context"
-	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -33,21 +31,21 @@ func TestMsgpackRoundTrip(t *testing.T) {
 		Reserves: entity.PoolReserves{"5000", "5000"},
 	}})
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: a, Amount: big.NewInt(1000)},
-		TokenAmountOut: pool.TokenAmount{Token: b, Amount: big.NewInt(990)},
+	sim.UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: a, Amount: *uint256.NewInt(1000)},
+		TokenAmountOut: pool.TokenAmt{Token: b, Amount: *uint256.NewInt(990)},
 	})
 
-	enc, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"p": sim})
+	enc, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{"p": sim})
 	require.NoError(t, err)
-	dec, err := msgpack.DecodePoolSimulatorsMap(enc)
+	dec, err := msgpack.DecodePoolSimsMap(enc)
 	require.NoError(t, err)
 
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: a, Amount: big.NewInt(500)}, TokenOut: b}
-	want, err := sim.CalcAmountOut(params)
+	params := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: a, Amount: *uint256.NewInt(500)}, TokenOut: b}
+	want, err := sim.CalcAmtOut(params)
 	require.NoError(t, err)
-	got, err := pool.DefaultCalcAmtOut(context.Background(), dec["p"], params.TokenAmountIn, params.TokenOut, nil)
+	got, err := dec["p"].CalcAmtOut(params)
 	require.NoError(t, err)
 	require.Equal(t, want.TokenAmountOut, got.TokenAmountOut)
-	require.Equal(t, "455", got.TokenAmountOut.Amount.String(), "500 more after 1000 used: 1900-990 -> slope 0.91")
+	require.Equal(t, "455", got.TokenAmountOut.Amount.Dec(), "500 more after 1000 used: 1900-990 -> slope 0.91")
 }

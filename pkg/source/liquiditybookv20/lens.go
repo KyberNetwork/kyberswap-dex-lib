@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
@@ -25,7 +26,7 @@ var lens = ephemeral.MustLoad("LiquidityBookV20Lens", lensJSON)
 type lensSnapshot struct {
 	block              uint64
 	activeID           uint32
-	reserveX, reserveY *big.Int
+	reserveX, reserveY *uint256.Int
 	bins               []Bin
 }
 
@@ -45,7 +46,7 @@ func (t *PoolTracker) snapshot(ctx context.Context, address string, block *big.I
 	s := lensSnapshot{block: p.Block, activeID: p.ActiveID, reserveX: p.ReserveX, reserveY: p.ReserveY,
 		bins: make([]Bin, len(p.Bins))}
 	for i, b := range p.Bins {
-		s.bins[i] = Bin(b)
+		s.bins[i] = Bin{ID: b.ID, ReserveX: b.ReserveX, ReserveY: b.ReserveY}
 	}
 	return &s, nil
 }

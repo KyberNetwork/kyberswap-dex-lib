@@ -16,6 +16,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
 )
 
 const (
@@ -49,8 +52,16 @@ func (b *Big) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Copy returns a fresh *big.Int with b's value.
-func (b *Big) Copy() *big.Int { return new(big.Int).Set(&b.Int) }
+// Copy returns a fresh uint256 with b's value (two's complement when negative).
+func (b *Big) Copy() *uint256.Int { return u256b(&b.Int) }
+
+// Signed is Copy for the signed fields.
+func (b *Big) Signed() *int256.Int { return i256b(&b.Int) }
+
+// u256b / i256b convert the tests' big.Int oracle values to the simulator's types.
+func u256b(x *big.Int) *uint256.Int { return uint256.MustFromBig(x) }
+
+func i256b(x *big.Int) *int256.Int { return int256.MustFromBig(x) }
 
 // Int is a small integer the fixtures encode either as a JSON number or as a decimal string.
 type Int int64

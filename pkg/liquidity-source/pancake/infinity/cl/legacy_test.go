@@ -9,12 +9,13 @@ import (
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // Legacy big.Int CalcAmountOut and CalcAmountIn, kept for parity tests until the golden data is removed.
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResult *pool.CalcAmountOutResult,
+func (p *PoolSimulator) CalcAmountOut(param testutil.CalcAmountOutParams) (swapResult *testutil.CalcAmountOutResult,
 	err error) {
 	originalTokenIn, originalTokenOut := param.TokenAmountIn.Token, param.TokenOut
 	var wrapAdditionalGas int64
@@ -113,13 +114,13 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 		//
 		// PoolSwapInfo carries nil tick fields so UpdateBalance can detect
 		// "v3 was skipped" and avoid touching v3 tick state.
-		swapResult = &pool.CalcAmountOutResult{
+		swapResult = &testutil.CalcAmountOutResult{
 			TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: new(big.Int)},
 			Fee:            &pool.TokenAmount{Token: param.TokenOut, Amount: new(big.Int)},
 			Gas:            0,
 			SwapInfo:       PoolSwapInfo{}, // all-nil → UpdateBalance skips v3
 		}
-	} else if swapResult, err = v3CalcAmountOut(poolSim, pool.CalcAmountOutParams{
+	} else if swapResult, err = v3CalcAmountOut(poolSim, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  tokenIn,
 			Amount: amountIn,
@@ -149,7 +150,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (swapResul
 
 // v3CalcAmountOut quotes with the v3 pool's native CalcAmtOut and returns big.Int amounts, since the v3 legacy
 // CalcAmountOut is itself a test-only method. Amounts above 256 bits fail as v3 ErrOverflow, like its legacy body.
-func v3CalcAmountOut(sim *uniswapv3.PoolSimulator, param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func v3CalcAmountOut(sim *uniswapv3.PoolSimulator, param testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	var amountIn uint256.Int
 	if overflow := amountIn.SetFromBig(param.TokenAmountIn.Amount); overflow {
 		return nil, uniswapv3.ErrOverflow
@@ -161,7 +162,7 @@ func v3CalcAmountOut(sim *uniswapv3.PoolSimulator, param pool.CalcAmountOutParam
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountOutResult{
+	return &testutil.CalcAmountOutResult{
 		TokenAmountOut:         &pool.TokenAmount{Token: res.TokenAmountOut.Token, Amount: res.TokenAmountOut.Amount.ToBig()},
 		RemainingTokenAmountIn: &pool.TokenAmount{Token: res.RemainingTokenAmountIn.Token, Amount: res.RemainingTokenAmountIn.Amount.ToBig()},
 		Gas:                    res.Gas,
@@ -169,7 +170,7 @@ func v3CalcAmountOut(sim *uniswapv3.PoolSimulator, param pool.CalcAmountOutParam
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (swapResult *pool.CalcAmountInResult, err error) {
+func (p *PoolSimulator) CalcAmountIn(param testutil.CalcAmountInParams) (swapResult *testutil.CalcAmountInResult, err error) {
 	originalTokenOut, originalTokenIn := param.TokenAmountOut.Token, param.TokenIn
 	var wrapAdditionalGas int64
 	var beforeSwapResult *BeforeSwapResult
@@ -262,13 +263,13 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (swapResult 
 		// short-circuit in CalcAmountOut above for the rationale. The deferred
 		// handler adds DeltaUnspecified (positive for full overrides) to the
 		// zero input to produce the hook-provided amountIn.
-		swapResult = &pool.CalcAmountInResult{
+		swapResult = &testutil.CalcAmountInResult{
 			TokenAmountIn: &pool.TokenAmount{Token: param.TokenIn, Amount: new(big.Int)},
 			Fee:           &pool.TokenAmount{Token: param.TokenIn, Amount: new(big.Int)},
 			Gas:           0,
 			SwapInfo:      PoolSwapInfo{},
 		}
-	} else if swapResult, err = v3CalcAmountIn(poolSim, pool.CalcAmountInParams{
+	} else if swapResult, err = v3CalcAmountIn(poolSim, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{
 			Token:  tokenOut,
 			Amount: amountOut,
@@ -298,7 +299,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (swapResult 
 // v3CalcAmountIn quotes with the v3 pool's native CalcAmtIn and returns big.Int amounts, since the v3 legacy
 // CalcAmountIn is itself a test-only method. An amount above 256 bits is clamped to 2^256-1, which v3 rejects
 // as above the reserves, as the big.Int body did.
-func v3CalcAmountIn(sim *uniswapv3.PoolSimulator, param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func v3CalcAmountIn(sim *uniswapv3.PoolSimulator, param testutil.CalcAmountInParams) (*testutil.CalcAmountInResult, error) {
 	var amountOut uint256.Int
 	if overflow := amountOut.SetFromBig(param.TokenAmountOut.Amount); overflow {
 		amountOut.SetAllOne()
@@ -310,7 +311,7 @@ func v3CalcAmountIn(sim *uniswapv3.PoolSimulator, param pool.CalcAmountInParams)
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountInResult{
+	return &testutil.CalcAmountInResult{
 		TokenAmountIn:           &pool.TokenAmount{Token: res.TokenAmountIn.Token, Amount: res.TokenAmountIn.Amount.ToBig()},
 		RemainingTokenAmountOut: &pool.TokenAmount{Token: res.RemainingTokenAmountOut.Token, Amount: res.RemainingTokenAmountOut.Amount.ToBig()},
 		Fee:                     &pool.TokenAmount{Token: res.TokenAmountIn.Token, Amount: new(big.Int)},

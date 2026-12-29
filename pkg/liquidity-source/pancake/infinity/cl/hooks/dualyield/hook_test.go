@@ -136,10 +136,10 @@ func TestHook_Ticks(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"b":[{"l":-10,"u":10,"L":5},{"l":0,"u":20,"L":7},{"l":10,"u":30,"L":5}]}`),
 		&h.Extra))
 	liquidity, ticks := h.Ticks(0)
-	assert.EqualValues(t, 12, liquidity.Int64()) // overlapping buckets add up
+	assert.EqualValues(t, 12, liquidity.Uint64()) // overlapping buckets add up
 	var got [][3]int64
 	for _, tick := range ticks {
-		got = append(got, [3]int64{int64(tick.Index), tick.LiquidityGross.Int64(), tick.LiquidityNet.Int64()})
+		got = append(got, [3]int64{int64(tick.Index), int64(tick.LiquidityGross.Uint64()), tick.LiquidityNet.Int64()})
 	}
 	assert.Equal(t, [][3]int64{{-10, 5, 5}, {0, 7, 7}, {10, 10, 0}, {20, 7, -7}, {30, 5, -5}}, got)
 }

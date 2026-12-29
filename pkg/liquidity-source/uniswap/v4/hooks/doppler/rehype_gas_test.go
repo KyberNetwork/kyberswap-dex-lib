@@ -1,23 +1,25 @@
 package doppler
 
 import (
-	"math/big"
 	"testing"
 
-	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 )
 
-func wad(f float64) *big.Int { return new(big.Int).Mul(big.NewInt(int64(f*1e6)), big.NewInt(1e12)) }
+func wad(f float64) *uint256.Int {
+	return new(uint256.Int).Mul(uint256.NewInt(uint64(f*1e6)), uint256.NewInt(1e12))
+}
 
 // The fee distributions of the measured pools (getFeeDistributionInfo on chain) map to the afterSwap work per fee
 // currency.
 func TestRehypeFeeLegsByCurrency(t *testing.T) {
-	zero := big.NewInt(0)
+	zero := new(uint256.Int)
 	// robinhood 0x3623…11c2: asset fees 62.5% numeraire buyback + 37.5% LP, numeraire fees 62.5% direct buyback + 37.5% LP.
 	robinhood := feeDistributionRPC{zero, wad(.625), zero, wad(.375), zero, wad(.625), zero, wad(.375)}
 	// base 0x31af…4ce4: asset fees 100% beneficiary, numeraire fees 20% asset buyback + 80% beneficiary.

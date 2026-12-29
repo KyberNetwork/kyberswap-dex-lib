@@ -2,18 +2,17 @@ package parityprop
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -28,21 +27,21 @@ func NewPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, err
 }
 
 type poolReserves struct {
-	BaseReserve  *big.Int
-	QuoteReserve *big.Int
+	BaseReserve  *uint256.Int
+	QuoteReserve *uint256.Int
 }
 
 // poolParams mirrors PmmPool.Params exactly: feeBps/maxSpreadBps decode as
 // uint16, maxStaleness as uint32, and the uint128 notional/floor fields
-// decode as *big.Int since Go has no native 128-bit integer.
+// decode as *uint256.Int since Go has no native 128-bit integer.
 type poolParams struct {
 	FeeBps           uint16
 	MaxSpreadBps     uint16
 	MaxStaleness     uint32
-	MaxSwapNotional  *big.Int
-	MaxBlockNotional *big.Int
-	MinBaseReserve   *big.Int
-	MinQuoteReserve  *big.Int
+	MaxSwapNotional  *uint256.Int
+	MaxBlockNotional *uint256.Int
+	MinBaseReserve   *uint256.Int
+	MinQuoteReserve  *uint256.Int
 }
 
 type oraclePrice struct {
@@ -52,7 +51,7 @@ type oraclePrice struct {
 	UpdatedAt uint64
 }
 
-// GetNewPoolState refreshes every field PoolSimulator.CalcAmountOut needs to
+// GetNewPoolState refreshes every field PoolSimulator.CalcAmtOut needs to
 // replicate PmmPool._quote()'s guards -- reserves, params(), oracle(), the
 // oracle's own read() (oracle is never hardcoded: it can be rotated per pool
 // via setOracle()), paused(), lastSwapBlock(), blockNotional(). The oracle
@@ -71,7 +70,7 @@ func (t *PoolTracker) GetNewPoolState(
 		oracleHx      common.Address
 		paused        bool
 		lastSwapBlock uint64
-		blockNotional *big.Int
+		blockNotional *uint256.Int
 	)
 
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
@@ -99,17 +98,17 @@ func (t *PoolTracker) GetNewPoolState(
 		FeeBps:           params.FeeBps,
 		MaxSpreadBps:     params.MaxSpreadBps,
 		MaxStaleness:     params.MaxStaleness,
-		MaxSwapNotional:  big256.FromBig(params.MaxSwapNotional),
-		MaxBlockNotional: big256.FromBig(params.MaxBlockNotional),
-		MinBaseReserve:   big256.FromBig(params.MinBaseReserve),
-		MinQuoteReserve:  big256.FromBig(params.MinQuoteReserve),
+		MaxSwapNotional:  params.MaxSwapNotional,
+		MaxBlockNotional: params.MaxBlockNotional,
+		MinBaseReserve:   params.MinBaseReserve,
+		MinQuoteReserve:  params.MinQuoteReserve,
 		Oracle:           oracleAddr,
 		OracleBid:        price.Bid,
 		OracleMid:        price.Mid,
 		OracleAsk:        price.Ask,
 		OracleUpdatedAt:  price.UpdatedAt,
 		LastSwapBlock:    lastSwapBlock,
-		BlockNotional:    big256.FromBig(blockNotional),
+		BlockNotional:    blockNotional,
 	})
 	if err != nil {
 		return p, err

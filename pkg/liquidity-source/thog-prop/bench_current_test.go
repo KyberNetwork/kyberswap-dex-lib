@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // The current registry includes all nine stocks and a larger covariance matrix.
@@ -23,13 +24,13 @@ func BenchmarkCurrentRegistry(b *testing.B) {
 		b.Run(pair.name, func(b *testing.B) {
 			sim, err := NewPoolSimulator(entityFrom(b, state))
 			require.NoError(b, err)
-			var params pool.CalcAmountOutParams
+			var params testutil.CalcAmountOutParams
 			for _, c := range f.Snapshots[0].Cases {
 				if c.Method != "quote" || !c.Success || c.InputIndex != pair.input || c.OutputIndex != pair.output {
 					continue
 				}
 				amount := number(b, c.Amount)
-				candidate := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: state.Tokens[pair.input].Address, Amount: amount.ToBig()}, TokenOut: state.Tokens[pair.output].Address}
+				candidate := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: state.Tokens[pair.input].Address, Amount: amount.ToBig()}, TokenOut: state.Tokens[pair.output].Address}
 				if _, err := sim.quoteAtCapture(candidate); err == nil {
 					params = candidate
 					break

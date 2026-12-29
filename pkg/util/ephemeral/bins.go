@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+
+	"github.com/holiman/uint256"
 )
 
 // BinSnapshot is what a bin lens's getSnapshot returns, one field per output in the ABI's order.
@@ -13,24 +15,24 @@ import (
 // PancakeInfinityBinLens all but the reserves, which a bin pool does not keep: the Vault
 // counts tokens per manager.
 type BinSnapshot struct {
-	ActiveId    *big.Int
-	ReserveX    *big.Int
-	ReserveY    *big.Int
-	BlockNumber *big.Int
-	NextId      *big.Int
+	ActiveId    uint32
+	ReserveX    *uint256.Int
+	ReserveY    *uint256.Int
+	BlockNumber *uint256.Int
+	NextId      uint32
 	Done        bool
 	Bins        []struct {
-		Id       *big.Int
-		ReserveX *big.Int
-		ReserveY *big.Int
+		Id       uint32
+		ReserveX *uint256.Int
+		ReserveY *uint256.Int
 	}
 }
 
 // Bin is a non-empty bin as bin lenses return it.
 type Bin struct {
 	ID       uint32
-	ReserveX *big.Int
-	ReserveY *big.Int
+	ReserveX *uint256.Int
+	ReserveY *uint256.Int
 }
 
 // BinPool is a pool's active bin, its reserves when it keeps them, and every non-empty bin, read
@@ -38,8 +40,8 @@ type Bin struct {
 type BinPool struct {
 	Block    uint64
 	ActiveID uint32
-	ReserveX *big.Int // nil for a pool that keeps no reserves
-	ReserveY *big.Int
+	ReserveX *uint256.Int // nil for a pool that keeps no reserves
+	ReserveY *uint256.Int
 	Bins     []Bin
 }
 
@@ -49,21 +51,21 @@ var ErrBinsInconsistent = errors.New("ephemeral: bins are not the pool's")
 
 // CheckBins reports whether bins, a pool's whole set read at one block, can be its set: ascending
 // and none empty, and, for a pool that keeps reserves (reserveX not nil), summing to them exactly.
-func CheckBins(bins []Bin, reserveX, reserveY *big.Int) error {
-	sumX, sumY := new(big.Int), new(big.Int)
+func CheckBins(bins []Bin, reserveX, reserveY *uint256.Int) error {
+	var sumX, sumY uint256.Int // at most 2^24 uint128 bins: no overflow
 	for i, b := range bins {
 		if i > 0 && b.ID <= bins[i-1].ID {
 			return fmt.Errorf("%w: bin %d follows bin %d", ErrBinsInconsistent, b.ID, bins[i-1].ID)
 		}
-		if b.ReserveX.Sign() == 0 && b.ReserveY.Sign() == 0 {
+		if b.ReserveX.IsZero() && b.ReserveY.IsZero() {
 			return fmt.Errorf("%w: bin %d is empty", ErrBinsInconsistent, b.ID)
 		}
-		sumX.Add(sumX, b.ReserveX)
-		sumY.Add(sumY, b.ReserveY)
+		sumX.Add(&sumX, b.ReserveX)
+		sumY.Add(&sumY, b.ReserveY)
 	}
-	if reserveX != nil && (sumX.Cmp(reserveX) != 0 || sumY.Cmp(reserveY) != 0) {
+	if reserveX != nil && (!sumX.Eq(reserveX) || !sumY.Eq(reserveY)) {
 		return fmt.Errorf("%w: %d bins hold (%s, %s), the pool reports (%s, %s)", ErrBinsInconsistent, len(bins),
-			sumX, sumY, reserveX, reserveY)
+			&sumX, &sumY, reserveX, reserveY)
 	}
 	return nil
 }
@@ -89,17 +91,17 @@ func ReadBins(ctx context.Context, c Node, contract *Contract, gas uint64, block
 		func(ctx context.Context, start uint32, block *big.Int) (Page[uint32], error) {
 			var out BinSnapshot
 			if err := readGas.Call(ctx, c, contract, &out, block,
-				append(slices.Clip(args), new(big.Int).SetUint64(uint64(start)))...); err != nil {
+				append(slices.Clip(args), start)...); err != nil {
 				return Page[uint32]{}, err
 			}
 			if first {
-				p.ActiveID, p.ReserveX, p.ReserveY = uint32(out.ActiveId.Uint64()), out.ReserveX, out.ReserveY
+				p.ActiveID, p.ReserveX, p.ReserveY = out.ActiveId, out.ReserveX, out.ReserveY
 				first = false
 			}
 			for _, b := range out.Bins {
-				p.Bins = append(p.Bins, Bin{ID: uint32(b.Id.Uint64()), ReserveX: b.ReserveX, ReserveY: b.ReserveY})
+				p.Bins = append(p.Bins, Bin{ID: b.Id, ReserveX: b.ReserveX, ReserveY: b.ReserveY})
 			}
-			return Page[uint32]{Block: out.BlockNumber.Uint64(), Next: uint32(out.NextId.Uint64()), Done: out.Done},
+			return Page[uint32]{Block: out.BlockNumber.Uint64(), Next: out.NextId, Done: out.Done},
 				nil
 		})
 	if err != nil {

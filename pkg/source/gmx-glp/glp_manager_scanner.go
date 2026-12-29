@@ -2,12 +2,12 @@ package gmxglp
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
 )
 
 type GlpManagerScanner struct {
@@ -27,7 +27,7 @@ func NewGlpManagerScanner(
 
 func (g *GlpManagerScanner) getGlpManager(ctx context.Context, address string) (*GlpManager, error) {
 	var glp common.Address
-	var glpTotalSupply, maximiseAumInUsdg, notMaximiseAumInUsdg *big.Int
+	var glpTotalSupply, maximiseAumInUsdg, notMaximiseAumInUsdg *uint256.Int
 
 	calls := g.ethrpcClient.NewRequest().SetContext(ctx)
 	calls.AddCall(&ethrpc.Call{

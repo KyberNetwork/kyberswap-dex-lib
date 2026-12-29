@@ -49,7 +49,7 @@ func TestCalcAmountOut(t *testing.T) {
 		PairFee: PairFee{
 			FeesLP:   feesLP,
 			FeesPool: feesPool,
-			FeesBase: uint256.MustFromBig(FEES_BASE),
+			FeesBase: FEES_BASE,
 		},
 		FictiveReserve: FictiveReserve{
 			FictiveReserve0: resFicT0,
@@ -82,9 +82,9 @@ func TestCalcAmountOut(t *testing.T) {
 		Extra:    string(extraJson),
 	}
 	poolSimulator, _ := NewPoolSimulator(pool)
-	result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-		return poolSimulator.CalcAmountOut(
-			poolpkg.CalcAmountOutParams{
+	result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(
+			testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Token:  "token0",
 					Amount: amountInT0.ToBig(),
@@ -141,7 +141,7 @@ func TestGetAmountOut(t *testing.T) {
 				priceAverageOut:   priceAvT1,
 				feesLP:            feesLP,
 				feesPool:          feesPool,
-				feesBase:          uint256.MustFromBig(FEES_BASE)},
+				feesBase:          FEES_BASE},
 			expectedAmountOutT0: expectedAmountOutT0,
 			expectedReserve0:    expectedResT0,
 			expectedReserve1:    expectedResT1,
@@ -160,7 +160,7 @@ func TestGetAmountOut(t *testing.T) {
 				priceAverageOut:   parseString("6535835031490019911286921"),
 				feesLP:            uint256.NewInt(1500),
 				feesPool:          uint256.NewInt(900),
-				feesBase:          uint256.MustFromBig(FEES_BASE)},
+				feesBase:          FEES_BASE},
 			expectedAmountOutT0: parseString("3483282525323441"),
 			expectedReserve0:    parseString("161897635455"),
 			expectedReserve1:    parseString("15369827323665418778541216"),
@@ -177,9 +177,9 @@ func TestGetAmountOut(t *testing.T) {
 				fictiveReserveOut: parseString("3179127537"),
 				priceAverageIn:    parseString("1602466039436492633"),
 				priceAverageOut:   parseString("3179127537"),
-				feesLP:            uint256.MustFromBig(FEES_LP_DEFAULT_ETHEREUM),
-				feesPool:          uint256.MustFromBig(FEES_POOL_DEFAULT_ETHEREUM),
-				feesBase:          uint256.MustFromBig(FEES_BASE_ETHEREUM)},
+				feesLP:            FEES_LP_DEFAULT_ETHEREUM,
+				feesPool:          FEES_POOL_DEFAULT_ETHEREUM,
+				feesBase:          FEES_BASE_ETHEREUM},
 			expectedAmountOutT0: parseString("1719846589"),
 			expectedReserve0:    parseString("5278396445628485066"),
 			expectedReserve1:    parseString("4493786848"),
@@ -296,7 +296,7 @@ func TestUpdateBalance(t *testing.T) {
 		PairFee: PairFee{
 			FeesLP:   feesLP,
 			FeesPool: feesPool,
-			FeesBase: uint256.MustFromBig(FEES_BASE),
+			FeesBase: FEES_BASE,
 		},
 		FictiveReserve: FictiveReserve{
 			FictiveReserve0: resFicT0,
@@ -333,25 +333,24 @@ func TestUpdateBalance(t *testing.T) {
 		Token:  "token0",
 		Amount: amountInT0.ToBig(),
 	}
-	result, _ := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-		return poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
+	result, _ := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return testutil.LegacySim{IPoolSim: poolSimulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: tokenAmountIn,
 			TokenOut:      "token1",
 			Limit:         nil,
 		})
 	})
 
-	poolSimulator.UpdateBalance(poolpkg.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: poolSimulator}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  tokenAmountIn,
 		TokenAmountOut: *result.TokenAmountOut,
-		Fee:            *result.Fee,
 		SwapInfo:       result.SwapInfo,
 	})
 	assert.Equal(t, poolSimulator.FictiveReserve.FictiveReserve0.Cmp(expectedResFicT0), 0)
 	assert.Equal(t, poolSimulator.FictiveReserve.FictiveReserve1.Cmp(expectedResFicT1), 0)
 	// getReserves leaves feeToAmount out already: the input less one pool fee in, getAmountOut's output out
-	assert.Equal(t, poolSimulator.Info.Reserves[0].Cmp(expectedPairResT0.ToBig()), 0)
-	assert.Equal(t, poolSimulator.Info.Reserves[1].Cmp(expectedResT1.ToBig()), 0)
+	assert.Equal(t, poolSimulator.Info.Reserves[0].Cmp(expectedPairResT0), 0)
+	assert.Equal(t, poolSimulator.Info.Reserves[1].Cmp(expectedResT1), 0)
 	assert.Equal(t, poolSimulator.PriceAverage.PriceAverage0.Cmp(priceAvT0), 0)
 	assert.Equal(t, poolSimulator.PriceAverage.PriceAverage1.Cmp(priceAvT1), 0)
 	assert.Equal(t, poolSimulator.PriceAverage.PriceAverageLastTimestamp.Cmp(uint256.NewInt(uint64(TIMESTAMP_JAN_2020))), 0)
@@ -435,7 +434,7 @@ func TestReserveInPlusFeeTakesTheWholeInput(t *testing.T) {
 		for _, amount := range tc.amounts {
 			t.Run(tc.name+" "+amount, func(t *testing.T) {
 				s := backSimulator(t, "2982871624945216931", "6019342453", afterAExtra)
-				before := new(big.Int).Set(s.Info.Reserves[tc.i])
+				before := s.Info.Reserves[tc.i].ToBig()
 				fee := func() *big.Int {
 					if tc.i == 0 {
 						return s.FeeToAmount.Fees0.ToBig()
@@ -446,7 +445,7 @@ func TestReserveInPlusFeeTakesTheWholeInput(t *testing.T) {
 				liveSwap(t, s, tc.in, tc.out, amount)
 				in, ok := new(big.Int).SetString(amount, 10)
 				require.True(t, ok)
-				got := new(big.Int).Sub(s.Info.Reserves[tc.i], before)
+				got := new(big.Int).Sub(s.Info.Reserves[tc.i].ToBig(), before)
 				got.Add(got, new(big.Int).Sub(fee(), feeBefore))
 				require.Equal(t, in.String(), got.String())
 			})
@@ -544,10 +543,10 @@ func newLiveSimulator(t *testing.T) *PoolSimulator {
 func liveSwap(t *testing.T, s *PoolSimulator, in, out, amount string) string {
 	t.Helper()
 	a, _ := new(big.Int).SetString(amount, 10)
-	r, err := s.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: a}, TokenOut: out})
+	r, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: a}, TokenOut: out})
 	require.NoError(t, err)
-	s.UpdateBalance(poolpkg.UpdateBalanceParams{TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: a},
-		TokenAmountOut: *r.TokenAmountOut, Fee: *r.Fee, SwapInfo: r.SwapInfo})
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: poolpkg.TokenAmount{Token: in, Amount: a},
+		TokenAmountOut: *r.TokenAmountOut, SwapInfo: r.SwapInfo})
 	return r.TokenAmountOut.Amount.String()
 }
 

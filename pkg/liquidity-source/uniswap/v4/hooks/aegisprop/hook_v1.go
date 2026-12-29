@@ -3,10 +3,10 @@ package aegisprop
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
@@ -55,7 +55,7 @@ type poolConfigV1RPC struct {
 	Token0Decimals             uint8          `abi:"token0Decimals"`
 	Token1Decimals             uint8          `abi:"token1Decimals"`
 	SlackBps                   uint16         `abi:"slackBps"`
-	TakerFeePips               *big.Int       `abi:"takerFeePips"`
+	TakerFeePips               *uint256.Int   `abi:"takerFeePips"`
 	HaircutBpsAtStaleThreshold uint16         `abi:"haircutBpsAtStaleThreshold"`
 	FreshThresholdSec          uint32         `abi:"freshThresholdSec"`
 	StaleThresholdSec          uint32         `abi:"staleThresholdSec"`
@@ -79,23 +79,23 @@ type poolConfigV1RPC struct {
 }
 
 type roundDataRPC struct {
-	RoundId         *big.Int `abi:"roundId"`
-	Answer          *big.Int `abi:"answer"`
-	StartedAt       *big.Int `abi:"startedAt"`
-	UpdatedAt       *big.Int `abi:"updatedAt"`
-	AnsweredInRound *big.Int `abi:"answeredInRound"`
+	RoundId         *uint256.Int `abi:"roundId"`
+	Answer          *int256.Int  `abi:"answer"`
+	StartedAt       *uint256.Int `abi:"startedAt"`
+	UpdatedAt       *uint256.Int `abi:"updatedAt"`
+	AnsweredInRound *uint256.Int `abi:"answeredInRound"`
 }
 
 type ladderRPC struct {
-	Header *big.Int `abi:"header"`
-	Levels *big.Int `abi:"levels"`
+	Header *uint256.Int `abi:"header"`
+	Levels *uint256.Int `abi:"levels"`
 }
 
 type cursorRPC struct {
-	BidConsumed *big.Int `abi:"bidConsumed"`
-	AskConsumed *big.Int `abi:"askConsumed"`
-	BidEpoch    uint64   `abi:"bidEpoch"`
-	AskEpoch    uint64   `abi:"askEpoch"`
+	BidConsumed *uint256.Int `abi:"bidConsumed"`
+	AskConsumed *uint256.Int `abi:"askConsumed"`
+	BidEpoch    uint64       `abi:"bidEpoch"`
+	AskEpoch    uint64       `abi:"askEpoch"`
 }
 
 type lane struct{ price, amp uint256.Int }
@@ -643,7 +643,7 @@ func (h *HookV1) Track(ctx context.Context, param *uniswapv4.HookParam) (json.Ra
 		return common.HexToAddress(param.Pool.Tokens[i].Address)
 	}
 
-	var inv0, inv1 *big.Int
+	var inv0, inv1 *uint256.Int
 	var feedRound, seqRound roundDataRPC
 	req := newReq().
 		AddCall(call("mmPaused", cfg.MmId), []any{&mmPaused}).
@@ -683,26 +683,23 @@ func (h *HookV1) Track(ctx context.Context, param *uniswapv4.HookParam) (json.Ra
 		AskEpoch:       cursor.AskEpoch,
 		FeedUpdatedAt:  u64(feedRound.UpdatedAt),
 		SeqStartedAt:   u64(seqRound.StartedAt),
-		SeqDown:        seqRound.Answer != nil && seqRound.Answer.Sign() != 0,
+		SeqDown:        seqRound.Answer != nil && !seqRound.Answer.IsZero(),
 		// Only a single direct push feed (or none) is modelled; vaults, multiplier tokens, cross
 		// rates, leg B and other sources quote differently.
 		Unsupported: cfg.IsVault || cfg.MultiplierFlags != 0 || cfg.IsCrossRate || cfg.SourceB != 0 ||
 			cfg.SourceA > sourcePushFeed,
 	}
-	h.Header.SetFromBig(ladder.Header)
-	h.Levels.SetFromBig(ladder.Levels)
-	h.BidConsumed.SetFromBig(cursor.BidConsumed)
-	h.AskConsumed.SetFromBig(cursor.AskConsumed)
-	h.Inv0.SetFromBig(inv0)
-	h.Inv1.SetFromBig(inv1)
-	if a := feedRound.Answer; a != nil && a.Sign() > 0 && a.BitLen() <= 128 {
-		h.FeedAnswer.SetFromBig(a)
+	h.Header, h.Levels = *ladder.Header, *ladder.Levels
+	h.BidConsumed, h.AskConsumed = *cursor.BidConsumed, *cursor.AskConsumed
+	h.Inv0, h.Inv1 = *inv0, *inv1
+	if a := feedRound.Answer; a != nil && a.Sign() > 0 && (*uint256.Int)(a).BitLen() <= 128 {
+		h.FeedAnswer = *(*uint256.Int)(a)
 	}
 	h.decode()
 	return json.Marshal(h)
 }
 
-func u64(x *big.Int) uint64 {
+func u64(x *uint256.Int) uint64 {
 	if x == nil || !x.IsUint64() {
 		return 0
 	}

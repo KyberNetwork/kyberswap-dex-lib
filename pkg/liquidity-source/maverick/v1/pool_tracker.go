@@ -2,7 +2,6 @@ package maverickv1
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -62,7 +61,7 @@ func (d *PoolTracker) getNewPoolState(
 	}).Infof("[%s] Start getting new state of pool", p.Type)
 
 	var (
-		fee, binBalanceA, binBalanceB, tokenAScale, tokenBScale *big.Int
+		fee, binBalanceA, binBalanceB, tokenAScale, tokenBScale *uint256.Int
 		getStateResult                                          GetStateResult
 	)
 
@@ -130,7 +129,7 @@ func (d *PoolTracker) getNewPoolState(
 	activeTick := getStateResult.State.ActiveTick
 	protocolFeeRatio := uint256.NewInt(getStateResult.State.ProtocolFeeRatio)
 
-	binLength := int(binCounter.Int64())
+	binLength := int(binCounter.Uint64())
 	binRaws := make([]GetBinResult, binLength+1)
 
 	// NOTE:
@@ -155,7 +154,7 @@ func (d *PoolTracker) getNewPoolState(
 						ABI:    poolABI,
 						Target: p.Address,
 						Method: poolMethodGetBin,
-						Params: []any{big.NewInt(int64(j))},
+						Params: []any{uint256.NewInt(uint64(j))},
 					}, []any{&binRaws[j]})
 				}
 				if _, err := binCalls.Aggregate(); err != nil {
@@ -187,20 +186,20 @@ func (d *PoolTracker) getNewPoolState(
 	binMap := make(map[int16]*uint256.Int)
 	for i, binRaw := range binRaws {
 		i := uint32(i)
-		if binRaw.BinState.MergeID.Sign() != 0 ||
-			(binRaw.BinState.ReserveA.Sign() == 0 && binRaw.BinState.ReserveB.Sign() == 0) {
+		if !binRaw.BinState.MergeID.IsZero() ||
+			(binRaw.BinState.ReserveA.IsZero() && binRaw.BinState.ReserveB.IsZero()) {
 			continue
 		}
 
 		bin := Bin{
-			ReserveA:  uint256.MustFromBig(binRaw.BinState.ReserveA),
-			ReserveB:  uint256.MustFromBig(binRaw.BinState.ReserveB),
+			ReserveA:  binRaw.BinState.ReserveA,
+			ReserveB:  binRaw.BinState.ReserveB,
 			LowerTick: binRaw.BinState.LowerTick,
 			Kind:      binRaw.BinState.Kind,
 		}
 		bins[i] = bin
 
-		if binRaw.BinState.MergeID.Sign() == 0 {
+		if binRaw.BinState.MergeID.IsZero() {
 			_ = d.putTypeAtTick(binMap, bin.Kind, bin.LowerTick)
 			binPosition := binPositions[bin.LowerTick]
 			if binPosition == nil {
@@ -220,10 +219,9 @@ func (d *PoolTracker) getNewPoolState(
 
 		return entity.Pool{}, err
 	}
-	feeU := uint256.MustFromBig(fee)
 	_, _, sqrtPrice, liquidity, _, _ := currentTickLiquidity(activeTick, &MaverickPoolState{
 		TickSpacing:      staticExtra.TickSpacing,
-		Fee:              feeU,
+		Fee:              fee,
 		ProtocolFeeRatio: protocolFeeRatio,
 		ActiveTick:       activeTick,
 		Bins:             bins,
@@ -232,7 +230,7 @@ func (d *PoolTracker) getNewPoolState(
 	})
 
 	var extra = Extra{
-		Fee:              feeU,
+		Fee:              fee,
 		ProtocolFeeRatio: protocolFeeRatio,
 		ActiveTick:       activeTick,
 		Bins:             bins,
@@ -256,7 +254,7 @@ func (d *PoolTracker) getNewPoolState(
 	// token units: a 6-decimal token's reserve is 10^12 times its amount. Readers convert them with
 	// ScaleToAmount(reserve, decimals), as the TVL calculations that read them do. Storing token units here
 	// would need those readers changed in the same release.
-	p.Reserves = entity.PoolReserves{binBalanceA.String(), binBalanceB.String()}
+	p.Reserves = entity.PoolReserves{binBalanceA.Dec(), binBalanceB.Dec()}
 	p.Timestamp = time.Now().Unix()
 	p.Extra = string(extraBytes)
 

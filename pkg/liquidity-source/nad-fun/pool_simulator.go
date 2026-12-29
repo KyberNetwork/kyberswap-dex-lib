@@ -1,21 +1,17 @@
 package nadfun
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	isLocked    bool
 	isGraduated bool
@@ -47,17 +43,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, _ int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim: sim,
 
 		isLocked:    extra.IsLocked,
 		isGraduated: extra.IsGraduated,
@@ -77,7 +69,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
@@ -93,14 +85,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrPoolGraduated
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountIn := &tokenAmountIn.Amount
 
 	var (
 		amountOut *uint256.Int
-		fee       *uint256.Int
 		gas       int64
 		si        *SwapInfo
 		err       error
@@ -108,23 +96,22 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	isBuy := indexIn == 0
 	if isBuy {
-		amountOut, fee, si, gas, err = s.buy(amountIn)
+		amountOut, si, gas, err = s.buy(amountIn)
 	} else {
-		amountOut, fee, si, gas, err = s.sell(amountIn)
+		amountOut, si, gas, err = s.sell(amountIn)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		Gas:            gas,
 		SwapInfo:       si,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut, tokenIn := params.TokenAmountOut, params.TokenIn
 
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)
@@ -140,14 +127,10 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrPoolGraduated
 	}
 
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
+	amountOut := &tokenAmountOut.Amount
 
 	var (
 		amountIn *uint256.Int
-		fee      *uint256.Int
 		gas      int64
 		si       *SwapInfo
 		err      error
@@ -155,17 +138,16 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 
 	isBuy := indexIn == 0
 	if isBuy {
-		amountIn, fee, si, gas, err = s.buyExactOut(amountOut)
+		amountIn, si, gas, err = s.buyExactOut(amountOut)
 	} else {
-		amountIn, fee, si, gas, err = s.sellExactOut(amountOut)
+		amountIn, si, gas, err = s.sellExactOut(amountOut)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: fee.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
 		Gas:           gas,
 		SwapInfo:      si,
 	}, nil
@@ -181,149 +163,146 @@ func (s *PoolSimulator) SwapReturnNativeOut(tokenIn, _ string, _ valueobject.Cha
 	return !isBuy
 }
 
-func (s *PoolSimulator) buy(amountIn *uint256.Int) (*uint256.Int, *uint256.Int, *SwapInfo, int64, error) {
+func (s *PoolSimulator) buy(amountIn *uint256.Int) (*uint256.Int, *SwapInfo, int64, error) {
 	fee := getFeeAmount(amountIn, s.protocolFee)
 
-	amountInAfterFee := amountIn.Sub(amountIn, fee)
+	amountInAfterFee := amountIn.Sub(amountIn, fee) // fee is a fraction of amountIn
 
 	amountOut, err := getAmountOut(amountInAfterFee, s.virtualNative, s.virtualToken, s.k)
 	if err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
-	newRealTokenReserves := new(uint256.Int).Sub(s.realTokenReserves, amountOut)
-	if newRealTokenReserves.Lt(s.targetToken) {
-		return nil, nil, nil, 0, ErrTargetExceeded
+	newRealTokenReserves, underflow := new(uint256.Int).SubOverflow(s.realTokenReserves, amountOut)
+	// targetToken is the floor of the virtual token reserve: the curve sells nothing below it
+	newVirtualToken := new(uint256.Int).Sub(s.virtualToken, amountOut) // amountOut < virtualToken, from getAmountOut
+	if underflow || newVirtualToken.Lt(s.targetToken) {
+		return nil, nil, 0, ErrTargetExceeded
 	}
 
 	newVirtualNative := new(uint256.Int).Add(s.virtualNative, amountInAfterFee)
-	newVirtualToken := new(uint256.Int).Sub(s.virtualToken, amountOut)
 	if err := checkInvariant(newVirtualNative, newVirtualToken, s.k); err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
-	return amountOut, fee, &SwapInfo{
+	return amountOut, &SwapInfo{
 		Router:                s.router,
 		NewVirtualNative:      newVirtualNative,
 		NewVirtualToken:       newVirtualToken,
 		NewRealNativeReserves: new(uint256.Int).Add(s.realNativeReserves, amountIn),
 		NewRealTokenReserves:  newRealTokenReserves,
 		IsBuy:                 true,
-		IsLocked:              newRealTokenReserves.Eq(s.targetToken),
+		IsLocked:              newVirtualToken.Eq(s.targetToken),
 	}, buyGas, nil
 }
 
-func (s *PoolSimulator) sell(amountIn *uint256.Int) (*uint256.Int, *uint256.Int, *SwapInfo, int64, error) {
+func (s *PoolSimulator) sell(amountIn *uint256.Int) (*uint256.Int, *SwapInfo, int64, error) {
 	amountOut, err := getAmountOut(amountIn, s.virtualToken, s.virtualNative, s.k)
 	if err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
 	if amountOut.Gt(s.realNativeReserves) {
-		return nil, nil, nil, 0, ErrInsufficientLiquidity
+		return nil, nil, 0, ErrInsufficientLiquidity
 	}
 
 	newVirtualToken := new(uint256.Int).Add(s.virtualToken, amountIn)
-	newVirtualNative := new(uint256.Int).Sub(s.virtualNative, amountOut)
+	newVirtualNative := new(uint256.Int).Sub(s.virtualNative, amountOut) // amountOut < virtualNative, from getAmountOut
 	if err := checkInvariant(newVirtualNative, newVirtualToken, s.k); err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
 	fee := getFeeAmount(amountOut, s.protocolFee)
 
-	amountOutAfterFee := amountOut.Sub(amountOut, fee)
+	amountOutAfterFee := amountOut.Sub(amountOut, fee) // fee is a fraction of amountOut
 
-	return amountOutAfterFee, fee, &SwapInfo{
+	return amountOutAfterFee, &SwapInfo{
 		Router:                s.router,
 		NewVirtualNative:      newVirtualNative,
 		NewVirtualToken:       newVirtualToken,
-		NewRealNativeReserves: new(uint256.Int).Sub(s.realNativeReserves, amountOutAfterFee),
+		NewRealNativeReserves: new(uint256.Int).Sub(s.realNativeReserves, amountOutAfterFee), // amountOut <= realNativeReserves, checked above
 		NewRealTokenReserves:  new(uint256.Int).Add(s.realTokenReserves, amountIn),
 		IsBuy:                 false,
 	}, sellGas, nil
 }
 
-func (s *PoolSimulator) buyExactOut(amountOut *uint256.Int) (*uint256.Int, *uint256.Int, *SwapInfo, int64, error) {
-	newRealTokenReserves := new(uint256.Int).Sub(s.realTokenReserves, amountOut)
-	if newRealTokenReserves.Lt(s.targetToken) {
-		return nil, nil, nil, 0, ErrTargetExceeded
+func (s *PoolSimulator) buyExactOut(amountOut *uint256.Int) (*uint256.Int, *SwapInfo, int64, error) {
+	newRealTokenReserves, underflow := new(uint256.Int).SubOverflow(s.realTokenReserves, amountOut)
+	var newVirtualNative, newVirtualToken uint256.Int
+	_, belowZero := newVirtualToken.SubOverflow(s.virtualToken, amountOut)
+	if underflow || belowZero || newVirtualToken.Lt(s.targetToken) {
+		return nil, nil, 0, ErrTargetExceeded
 	}
 
 	amountInAfterFee, err := getAmountIn(amountOut, s.virtualNative, s.virtualToken, s.k)
 	if err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
 	var diff uint256.Int
-	diff.Sub(FeeDenom, s.protocolFee)
+	diff.Sub(FeeDenom, s.protocolFee) // protocolFee <= FeeDenom on chain
 	if diff.IsZero() {
-		return nil, nil, nil, 0, ErrInsufficientLiquidity
+		return nil, nil, 0, ErrInsufficientLiquidity
 	}
 
-	var newVirtualNative, newVirtualToken uint256.Int
 	newVirtualNative.Add(s.virtualNative, amountInAfterFee)
-	newVirtualToken.Sub(s.virtualToken, amountOut)
 	if err := checkInvariant(&newVirtualNative, &newVirtualToken, s.k); err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
 	var amountIn uint256.Int
 	amountIn.Mul(amountInAfterFee, FeeDenom)
 	amountIn.Add(&amountIn, &diff)
-	amountIn.Sub(&amountIn, big256.U1)
+	amountIn.Sub(&amountIn, big256.U1) // sum is >= diff >= 1
 	amountIn.Div(&amountIn, &diff)
 
-	fee := getFeeAmount(&amountIn, s.protocolFee)
-
-	return &amountIn, fee, &SwapInfo{
+	return &amountIn, &SwapInfo{
 		NewVirtualNative:      &newVirtualNative,
 		NewVirtualToken:       &newVirtualToken,
 		NewRealNativeReserves: new(uint256.Int).Add(s.realNativeReserves, &amountIn),
 		NewRealTokenReserves:  newRealTokenReserves,
-		IsLocked:              newRealTokenReserves.Eq(s.targetToken),
+		IsLocked:              newVirtualToken.Eq(s.targetToken),
 	}, buyGas, nil
 }
 
-func (s *PoolSimulator) sellExactOut(amountOut *uint256.Int) (*uint256.Int, *uint256.Int, *SwapInfo, int64, error) {
+func (s *PoolSimulator) sellExactOut(amountOut *uint256.Int) (*uint256.Int, *SwapInfo, int64, error) {
 	if amountOut.Gt(s.realNativeReserves) {
-		return nil, nil, nil, 0, ErrInsufficientLiquidity
+		return nil, nil, 0, ErrInsufficientLiquidity
 	}
 
 	var diff uint256.Int
-	diff.Sub(FeeDenom, s.protocolFee)
+	diff.Sub(FeeDenom, s.protocolFee) // protocolFee <= FeeDenom on chain
 	if diff.IsZero() {
-		return nil, nil, nil, 0, ErrInsufficientLiquidity
+		return nil, nil, 0, ErrInsufficientLiquidity
 	}
 
 	var amountOutBeforeFee uint256.Int
 	amountOutBeforeFee.Mul(amountOut, FeeDenom)
 	amountOutBeforeFee.Add(&amountOutBeforeFee, &diff)
-	amountOutBeforeFee.Sub(&amountOutBeforeFee, big256.U1)
+	amountOutBeforeFee.Sub(&amountOutBeforeFee, big256.U1) // sum is >= diff >= 1
 	amountOutBeforeFee.Div(&amountOutBeforeFee, &diff)
-
-	fee := getFeeAmount(&amountOutBeforeFee, s.protocolFee)
 
 	amountIn, err := getAmountIn(&amountOutBeforeFee, s.virtualToken, s.virtualNative, s.k)
 	if err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
 	var newVirtualToken, newVirtualNative uint256.Int
 	newVirtualToken.Add(s.virtualToken, amountIn)
-	newVirtualNative.Sub(s.virtualNative, &amountOutBeforeFee)
+	newVirtualNative.Sub(s.virtualNative, &amountOutBeforeFee) // amountOutBeforeFee < virtualNative, else getAmountIn fails the invariant
 	if err := checkInvariant(&newVirtualNative, &newVirtualToken, s.k); err != nil {
-		return nil, nil, nil, 0, err
+		return nil, nil, 0, err
 	}
 
-	return amountIn, fee, &SwapInfo{
+	return amountIn, &SwapInfo{
 		NewVirtualNative:      &newVirtualNative,
 		NewVirtualToken:       &newVirtualToken,
-		NewRealNativeReserves: new(uint256.Int).Sub(s.realNativeReserves, amountOut),
+		NewRealNativeReserves: new(uint256.Int).Sub(s.realNativeReserves, amountOut), // amountOut <= realNativeReserves, checked above
 		NewRealTokenReserves:  new(uint256.Int).Add(s.realTokenReserves, amountIn),
 	}, sellGas, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	if params.SwapInfo != nil {
 		if si, ok := params.SwapInfo.(*SwapInfo); ok {
 			s.virtualNative = si.NewVirtualNative
@@ -338,7 +317,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.virtualNative = s.virtualNative.Clone()
 	cloned.virtualToken = s.virtualToken.Clone()

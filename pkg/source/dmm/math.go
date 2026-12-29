@@ -2,42 +2,51 @@ package dmm
 
 import (
 	"errors"
-	"math/big"
+
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 var (
 	ErrInsufficientInputAmount = errors.New("DMM: INSUFFICIENT_INPUT_AMOUNT")
 	ErrInsufficientLiquidity   = errors.New("DMM: INSUFFICIENT_LIQUIDITY")
+	ErrOverflow                = errors.New("DMM: OVERFLOW")
+	ErrInvalidPool             = errors.New("DMM: invalid pool")
 )
 
 func GetAmountOut(
-	amountIn *big.Int,
-	reserveIn *big.Int,
-	reserveOut *big.Int,
-	vReserveIn *big.Int,
-	vReserveOut *big.Int,
-	feeInPrecision *big.Int,
-) (*big.Int, error) {
-	if amountIn.Cmp(zeroBI) <= 0 {
+	amountIn *uint256.Int,
+	reserveIn *uint256.Int,
+	reserveOut *uint256.Int,
+	vReserveIn *uint256.Int,
+	vReserveOut *uint256.Int,
+	feeInPrecision *uint256.Int,
+) (*uint256.Int, error) {
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInsufficientInputAmount
 	}
-	if reserveIn.Cmp(zeroBI) <= 0 || reserveOut.Cmp(zeroBI) <= 0 {
+	if reserveIn.Sign() <= 0 || reserveOut.Sign() <= 0 {
 		return nil, ErrInsufficientLiquidity
 	}
-	var amountInWithFee = new(big.Int).Div(
-		new(big.Int).Mul(amountIn, new(big.Int).Sub(bONE, feeInPrecision)),
-		bONE,
-	)
-	var numerator = new(big.Int).Mul(amountInWithFee, vReserveOut)
-	var denominator = new(big.Int).Add(vReserveIn, amountInWithFee)
-	var amountOut = new(big.Int).Div(numerator, denominator)
-	if amountOut.Cmp(reserveOut) >= 0 {
+	// the pair uses SafeMath, so an overflow reverts on chain
+	var feeFactor, amountInWithFee, numerator, denominator uint256.Int
+	if _, overflow := feeFactor.SubOverflow(big256.BONE, feeInPrecision); overflow {
+		return nil, ErrOverflow
+	}
+	if _, overflow := amountInWithFee.MulOverflow(amountIn, &feeFactor); overflow {
+		return nil, ErrOverflow
+	}
+	amountInWithFee.Div(&amountInWithFee, big256.BONE)
+	if _, overflow := numerator.MulOverflow(&amountInWithFee, vReserveOut); overflow {
+		return nil, ErrOverflow
+	}
+	if _, overflow := denominator.AddOverflow(vReserveIn, &amountInWithFee); overflow {
+		return nil, ErrOverflow
+	}
+	amountOut := new(uint256.Int).Div(&numerator, &denominator)
+	if !amountOut.Lt(reserveOut) {
 		return nil, ErrInsufficientLiquidity
 	}
 	return amountOut, nil
-}
-
-func NewBig10(s string) (res *big.Int) {
-	res, _ = new(big.Int).SetString(s, 10)
-	return res
 }

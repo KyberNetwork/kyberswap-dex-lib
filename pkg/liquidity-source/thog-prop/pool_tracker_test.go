@@ -7,10 +7,12 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type rpcRequest struct {
@@ -30,7 +32,7 @@ func TestSnapshotRejectsIncompleteOrIncompatibleImages(t *testing.T) {
 		func(p *poolData) { p.Tokens[1].Token = p.Tokens[0].Token },
 		func(p *poolData) { // an earlier pricing model
 			metadata := p.Words[metadataVersions.slot-firstPageSlot].Value
-			metadata.Sub(metadata, new(big.Int).Lsh(big.NewInt(1), modelVersionShift))
+			metadata.Sub(metadata, new(uint256.Int).Lsh(uint256.NewInt(1), modelVersionShift))
 		},
 	} {
 		p := fixturePage(t, sample)
@@ -69,6 +71,6 @@ func TestTrackerSchedulesUpdatesWithoutMakerEvents(t *testing.T) {
 	// contract cutoff; it does not silently clamp the age or use old quotes.
 	sim, err := NewPoolSimulator(entityFrom(t, s))
 	require.NoError(t, err)
-	_, err = sim.quoteAtCapture(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: big.NewInt(1000000)}, TokenOut: s.Tokens[1].Address})
+	_, err = sim.quoteAtCapture(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[0].Address, Amount: big.NewInt(1000000)}, TokenOut: s.Tokens[1].Address})
 	require.ErrorIs(t, err, ErrStaleSnapshot)
 }

@@ -4,6 +4,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -11,7 +12,7 @@ import (
 )
 
 type TokenParametersResult struct {
-	CurveScaler           *big.Int
+	CurveScaler           *uint256.Int
 	A                     uint16
 	B                     uint8
 	LpDeployed            bool
@@ -25,7 +26,7 @@ type TokenParametersResult struct {
 
 func (t *TokenParametersResult) ToTokenParameters() *TokenParameters {
 	return &TokenParameters{
-		CurveScaler:           uint256.MustFromBig(t.CurveScaler),
+		CurveScaler:           t.CurveScaler,
 		A:                     t.A,
 		B:                     t.B,
 		LpDeployed:            t.LpDeployed,
@@ -69,7 +70,7 @@ type Extra struct {
 type StaticExtra struct {
 	ChainId      valueobject.ChainID `json:"cI"`
 	TokenManager string              `json:"tM"`
-	TokenId      *big.Int            `json:"tI"`
+	TokenId      *uint256.Int        `json:"tI"`
 	LpDeployed   bool                `json:"lD,omitempty"`
 }
 
@@ -81,13 +82,22 @@ type MetaInfo struct {
 type SwapInfo struct {
 	TokenManager            string       `json:"tM"`
 	IsBuy                   bool         `json:"iB"`
-	TokenId                 *big.Int     `json:"tI"`
+	TokenId                 *uint256.Int `json:"tI"`
 	SwapAmount              *uint256.Int `json:"sA,omitempty"`
 	MinScaledTokenAmountOut uint64       `json:"miSA,omitempty"`
 	MaxScaledTokenAmountOut uint64       `json:"maSA,omitempty"`
 
-	fee              *uint256.Int
-	remainingTokenIn *pool.TokenAmount
+	remainingTokenIn *pool.TokenAmt
 	totalSupply      *uint256.Int
 	nativeBalance    *uint256.Int
+}
+
+// MarshalJSON writes the token id as a plain number: releases that hold it in a *big.Int cannot read a
+// quoted one, and a route can be quoted by one version and built by another.
+func (s SwapInfo) MarshalJSON() ([]byte, error) {
+	type fields SwapInfo
+	return json.Marshal(struct {
+		fields
+		TokenId *big.Int `json:"tI"`
+	}{fields(s), s.TokenId.ToBig()})
 }

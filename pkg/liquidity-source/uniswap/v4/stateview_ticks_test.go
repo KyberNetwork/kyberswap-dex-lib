@@ -12,10 +12,12 @@ import (
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -147,8 +149,8 @@ func svPool(t *testing.T, ticks map[int64]svTick) entity.Pool {
 	}
 	extra := Extra{Extra: &uniswapv3.Extra{}}
 	for idx, tk := range ticks {
-		extra.Ticks = append(extra.Ticks, Tick{Index: int(idx), LiquidityGross: big.NewInt(tk.gross),
-			LiquidityNet: big.NewInt(tk.net)})
+		extra.Ticks = append(extra.Ticks, Tick{Index: int(idx), LiquidityGross: uint256.NewInt(uint64(tk.gross)),
+			LiquidityNet: int256.NewInt(tk.net)})
 	}
 	b, err := stdjson.Marshal(extra)
 	require.NoError(t, err)

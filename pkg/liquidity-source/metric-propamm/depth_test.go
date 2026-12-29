@@ -2,20 +2,23 @@ package metricpropamm
 
 import (
 	"math/big"
+	"math/rand"
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func depthSim(diff int, bids, asks []PairBin) *PoolSimulator {
-	huge := bignumber.NewBig("1" + "000000000000000000000000000000000000000")
+	huge := uint256.MustFromDecimal("1" + "000000000000000000000000000000000000000")
 	return &PoolSimulator{
-		Info: pool.PoolInfo{Tokens: []string{"a", "b"}, Reserves: []*big.Int{huge, new(big.Int).Set(huge)}},
-		extra: Extra{QuoteAvailable: true, InitBid: big.NewInt(1), InitAsk: big.NewInt(1), MaxAge: 1 << 40,
+		Sim: pool.Sim{Info: pool.SimInfo{Tokens: []string{"a", "b"}, Reserves: []uint256.Int{*huge, *huge}}},
+		extra: Extra{QuoteAvailable: true, InitBid: uint256.NewInt(1), InitAsk: uint256.NewInt(1), MaxAge: 1 << 40,
 			Bids: ConvertBins(bids), Asks: ConvertBins(asks)},
 		poolTimestamp: time.Now().Unix(),
 		decimalsDiff:  diff,
@@ -24,7 +27,7 @@ func depthSim(diff int, bids, asks []PairBin) *PoolSimulator {
 
 func quote(t *testing.T, s *PoolSimulator, in, out, amt string) string {
 	t.Helper()
-	r, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	r, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: bignumber.NewBig(amt)}, TokenOut: out})
 	require.NoError(t, err)
 	return r.TokenAmountOut.Amount.String()
@@ -78,12 +81,12 @@ func TestDepthInsufficientAndUpdateBalance(t *testing.T) {
 		{BinIdx: 1, Price: "36893488147419103232", CummlativeVolume: "3000", CumulativeInput: "1500"},
 	}
 	s := depthSim(0, bids, nil)
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "a", Amount: big.NewInt(1501)}, TokenOut: "b"})
 	require.ErrorIs(t, err, ErrInsufficientLiquidity)
 
 	// swap 500 in / 1000 out consumes bin 0; bin 1 restarts from zero
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "a", Amount: big.NewInt(500)},
 		TokenAmountOut: pool.TokenAmount{Token: "b", Amount: big.NewInt(1000)},
 	})
@@ -109,11 +112,11 @@ func TestCloneStateKeepsCumulativeInput(t *testing.T) {
 	require.Equal(t, "10000000000", c.extra.Asks[0].CumulativeInput.String())
 
 	// Mutating the clone via UpdateBalance on both sides must not alter the original's depth or quotes.
-	c.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: c}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "a", Amount: bignumber.NewBig("1000000000000000000")},
 		TokenAmountOut: pool.TokenAmount{Token: "b", Amount: bignumber.NewBig(origBidQuote)},
 	})
-	c.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: c}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "b", Amount: bignumber.NewBig("5000000000")},
 		TokenAmountOut: pool.TokenAmount{Token: "a", Amount: bignumber.NewBig(origAskQuote)},
 	})
@@ -140,7 +143,7 @@ func TestUpdateBalanceInsideABinKeepsCumulativeInput(t *testing.T) {
 	}
 	s := depthSim(12, bids, nil)
 	out := quote(t, s, "a", "b", "1000000000000000000")
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "a", Amount: bignumber.NewBig("1000000000000000000")},
 		TokenAmountOut: pool.TokenAmount{Token: "b", Amount: bignumber.NewBig(out)},
 	})
@@ -150,4 +153,30 @@ func TestUpdateBalanceInsideABinKeepsCumulativeInput(t *testing.T) {
 	// the rest of the first bin, taken whole, pays out what the first bin had left
 	left := new(big.Int).Sub(bignumber.NewBig("7430706558"), bignumber.NewBig(out))
 	require.Equal(t, left.String(), quote(t, s, "a", "b", "1744786401520641763"))
+}
+
+// The asks root must round up exactly: one low and the estimate pays above the pool.
+func TestCeilSqrtSum(t *testing.T) {
+	rnd := rand.New(rand.NewSource(1))
+	random := func() *uint256.Int {
+		x := &uint256.Int{rnd.Uint64(), rnd.Uint64(), rnd.Uint64(), rnd.Uint64()}
+		return x.Rsh(x, uint(64+rnd.Intn(192)))
+	}
+	check := func(a, b, c *uint256.Int) {
+		sum := new(big.Int).Mul(a.ToBig(), a.ToBig())
+		sum.Add(sum, new(big.Int).Mul(b.ToBig(), c.ToBig()))
+		want := new(big.Int).Sqrt(sum)
+		if new(big.Int).Mul(want, want).Cmp(sum) < 0 {
+			want.Add(want, big.NewInt(1))
+		}
+		require.Equal(t, want.String(), ceilSqrtSum(a, b, c).Dec(), "%s %s %s", a, b, c)
+	}
+	zero, one := new(uint256.Int), uint256.NewInt(1)
+	check(zero, zero, zero)
+	for range 20000 {
+		a := random()
+		check(a, random(), random())
+		check(a, zero, zero) // a perfect square
+		check(a, one, one)   // just above one
+	}
 }

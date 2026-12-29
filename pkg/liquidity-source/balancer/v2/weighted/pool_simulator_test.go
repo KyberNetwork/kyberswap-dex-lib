@@ -18,18 +18,18 @@ func Test_CalcAmountOut(t *testing.T) {
 	t.Run("1. should return OK", func(t *testing.T) {
 		// input
 		s := PoolSimulator{
-			Info: poolpkg.PoolInfo{
+			Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 				Tokens: []string{
 					"0xac3E018457B222d93114458476f3E3416Abbe38F",
 					"0xae78736Cd615f374D3085123A210448E74Fc6393",
 					"0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					big.NewInt(331125),
 					big.NewInt(320633),
 					big.NewInt(348846),
-				},
-			},
+				),
+			}},
 
 			swapFeePercentage: uint256.NewInt(3000000000000000),
 			scalingFactors: []*uint256.Int{
@@ -79,16 +79,16 @@ func Test_CalcAmountOut(t *testing.T) {
 		reserve1, _ := new(big.Int).SetString("1112301324508754708737", 10)
 
 		s := PoolSimulator{
-			Info: poolpkg.PoolInfo{
+			Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 				Tokens: []string{
 					"0x5a8F45b943A7E6a4BEA463A98de68940A153c78a",
 					"0xbE666bB32a8e4B6b2f2D0fb053d965bdfA277223",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
-				},
-			},
+				),
+			}},
 
 			swapFeePercentage: uint256.NewInt(1000000000000000),
 			scalingFactors: []*uint256.Int{
@@ -136,16 +136,16 @@ func Test_CalcAmountOut(t *testing.T) {
 		reserve1, _ := new(big.Int).SetString("1112301324508754708737", 10)
 
 		s := PoolSimulator{
-			Info: poolpkg.PoolInfo{
+			Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 				Tokens: []string{
 					"0x5a8F45b943A7E6a4BEA463A98de68940A153c78a",
 					"0xbE666bB32a8e4B6b2f2D0fb053d965bdfA277223",
 				},
-				Reserves: []*big.Int{
+				Reserves: u256s(
 					reserve0,
 					reserve1,
-				},
-			},
+				),
+			}},
 
 			swapFeePercentage: uint256.NewInt(1000000000000000),
 			scalingFactors: []*uint256.Int{
@@ -367,10 +367,10 @@ func Test_CalcAmountOut(t *testing.T) {
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
 	amountOutTest1, _ := new(big.Int).SetString("1014934149732776116160723", 10)
-	expectedAmountInTest1, _ := new(big.Int).SetString("1979999999999513367997", 10)
+	expectedAmountInTest1, _ := new(big.Int).SetString("1999999999999508452523", 10)
 
 	amountOutTest2, _ := new(big.Int).SetString("49523009318781117474536", 10)
-	expectedAmountInTest2, _ := new(big.Int).SetString("76229999999999997187", 10)
+	expectedAmountInTest2, _ := new(big.Int).SetString("76999999999999997159", 10)
 
 	type fields struct {
 		p string
@@ -378,8 +378,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	tests := []struct {
 		name    string
 		fields  fields
-		params  poolpkg.CalcAmountInParams
-		want    *poolpkg.CalcAmountInResult
+		params  testutil.CalcAmountInParams
+		want    *testutil.CalcAmountInResult
 		wantErr error
 	}{
 		{
@@ -418,14 +418,14 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x5c6ee304399dbdb9c8ef030ab642b10820db8f56000200000000000000000014\",\"poolType\":\"Weighted\",\"poolTypeVer\":1,\"scalingFactors\":[\"0x1\",\"0x1\"],\"normalizedWeights\":[\"0xb1a2bc2ec500000\",\"0x2c68af0bb140000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 				}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0xba100000625a3754423978a60c9317c58a424e3d",
 					Amount: amountOutTest1,
 				},
 				TokenIn: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			},
-			want: &poolpkg.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &poolpkg.TokenAmount{
 					Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 					Amount: expectedAmountInTest1,
@@ -523,14 +523,14 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x32fc95287b14eaef3afa92cccc48c285ee3a280a000100000000000000000005\",\"poolType\":\"Weighted\",\"poolTypeVer\":1,\"scalingFactors\":[\"0x1\",\"0x1\",\"0xe8d4a51000\",\"0x1\",\"0x1\",\"0x1\",\"0x1\",\"0x1\"],\"normalizedWeights\":[\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 				}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0x580a84c73811e1839f75d86d75d88cca0c241ff4",
 					Amount: amountOutTest2,
 				},
 				TokenIn: "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
 			},
-			want: &poolpkg.CalcAmountInResult{
+			want: &testutil.CalcAmountInResult{
 				TokenAmountIn: &poolpkg.TokenAmount{
 					Token:  "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
 					Amount: expectedAmountInTest2,
@@ -628,7 +628,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x32fc95287b14eaef3afa92cccc48c285ee3a280a000100000000000000000005\",\"poolType\":\"Weighted\",\"poolTypeVer\":1,\"scalingFactors\":[\"0x1\",\"0x1\",\"0xe8d4a51000\",\"0x1\",\"0x1\",\"0x1\",\"0x1\",\"0x1\"],\"normalizedWeights\":[\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 				}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0x580a84c73811e1839f75d86d75d88cca0c241ff5", // not registered token, last character should be 4
 					Amount: amountOutTest2,
@@ -728,7 +728,7 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 					"staticExtra": "{\"poolId\":\"0x32fc95287b14eaef3afa92cccc48c285ee3a280a000100000000000000000005\",\"poolType\":\"Weighted\",\"poolTypeVer\":1,\"scalingFactors\":[\"0x1\",\"0x1\",\"0xe8d4a51000\",\"0x1\",\"0x1\",\"0x1\",\"0x1\",\"0x1\"],\"normalizedWeights\":[\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\",\"0x1bc16d674ec8000\"],\"vault\":\"0xba12222222228d8ba445958a75a0704d566bf2c8\"}"
 				}`,
 			},
-			params: poolpkg.CalcAmountInParams{
+			params: testutil.CalcAmountInParams{
 				TokenAmountOut: poolpkg.TokenAmount{
 					Token:  "0x580a84c73811e1839f75d86d75d88cca0c241ff5", // not registered token, last character should be 4
 					Amount: amountOutTest2,
@@ -749,8 +749,8 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			simulator, err := NewPoolSimulator(pool, nil)
 			assert.Nil(t, err)
 
-			got, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountInResult, error) {
-				return simulator.CalcAmountIn(tt.params)
+			got, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return testutil.LegacySim{IPoolSim: simulator}.CalcAmountIn(tt.params)
 			})
 			if err != nil {
 				assert.ErrorIsf(t, err, tt.wantErr, "PoolSimulator.CalcAmountIn() error = %v, wantErr %v", err, tt.wantErr)
@@ -758,6 +758,13 @@ func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 			}
 			assert.Equalf(t, tt.want.TokenAmountIn.Token, got.TokenAmountIn.Token, "tokenIn = %v, want %v", got.TokenAmountIn.Token, tt.want.TokenAmountIn.Token)
 			assert.Equalf(t, tt.want.TokenAmountIn.Amount, got.TokenAmountIn.Amount, "amountIn = %v, want %v", got.TokenAmountIn.Amount.String(), tt.want.TokenAmountIn.Amount.String())
+
+			// The input buys the wanted output back; without the swap fee it falls short by the fee.
+			back, err := testutil.CalcAmountOutNative(simulator, *got.TokenAmountIn, tt.params.TokenAmountOut.Token, nil)
+			assert.NoError(t, err)
+			wantOut, _ := tt.params.TokenAmountOut.Amount.Float64()
+			gotOut, _ := back.TokenAmountOut.Amount.Float64()
+			assert.InEpsilon(t, wantOut, gotOut, 1e-7)
 		})
 	}
 }

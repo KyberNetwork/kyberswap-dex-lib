@@ -1,8 +1,6 @@
 package v1
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 )
 
@@ -11,12 +9,12 @@ type StaticExtra struct {
 }
 
 type Extra struct {
-	GradThreshold *big.Int `json:"gradThreshold"`
-	KLast         *big.Int `json:"kLast"`
-	BuyTax        *big.Int `json:"buyTax"`
-	SellTax       *big.Int `json:"sellTax"`
-	ReserveA      *big.Int `json:"reserveA"`
-	ReserveB      *big.Int `json:"reserveB"`
+	GradThreshold *uint256.Int `json:"gradThreshold"`
+	KLast         *uint256.Int `json:"kLast"`
+	BuyTax        *uint256.Int `json:"buyTax"`
+	SellTax       *uint256.Int `json:"sellTax"`
+	ReserveA      *uint256.Int `json:"reserveA"`
+	ReserveB      *uint256.Int `json:"reserveB"`
 }
 
 type SwapInfo struct {

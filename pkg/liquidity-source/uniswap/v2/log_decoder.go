@@ -4,7 +4,9 @@ import (
 	"math/big"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
@@ -26,17 +28,12 @@ func (d *LogDecoder) Decode(logs []types.Log, blockHeaders map[uint64]entity.Blo
 		return ReserveData{}, nil, nil
 	}
 
-	filterer, err := NewUniswapFilterer(latestSyncEvent.Address, nil)
-	if err != nil {
+	var syncEvent struct{ Reserve0, Reserve1 uint256.Int }
+	if err := ethabi.UnpackLog(&uniswapV2PairABI, &syncEvent, "Sync", &latestSyncEvent); err != nil {
 		return ReserveData{}, nil, err
 	}
 
-	syncEvent, err := filterer.ParseSync(latestSyncEvent)
-	if err != nil {
-		return ReserveData{}, nil, err
-	}
-
-	blockNumber := syncEvent.Raw.BlockNumber
+	blockNumber := latestSyncEvent.BlockNumber
 
 	blockTimestamp := time.Now().Unix()
 	if blockHeader, ok := blockHeaders[blockNumber]; ok {
@@ -44,8 +41,8 @@ func (d *LogDecoder) Decode(logs []types.Log, blockHeaders map[uint64]entity.Blo
 	}
 
 	return ReserveData{
-		Reserve0:           syncEvent.Reserve0,
-		Reserve1:           syncEvent.Reserve1,
+		Reserve0:           &syncEvent.Reserve0,
+		Reserve1:           &syncEvent.Reserve1,
 		BlockTimestampLast: uint32(blockTimestamp),
 	}, new(big.Int).SetUint64(blockNumber), nil
 }

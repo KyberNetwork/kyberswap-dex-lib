@@ -2,10 +2,10 @@ package curve
 
 import (
 	"context"
-	"errors"
-	"math/big"
 	"strings"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -24,7 +24,7 @@ func (d *PoolsListUpdater) getNewPoolsTypeCompound(
 	var (
 		coins           = make([][8]common.Address, len(poolAndRegistries))
 		underlyingCoins = make([][8]common.Address, len(poolAndRegistries))
-		decimals        = make([][8]*big.Int, len(poolAndRegistries))
+		decimals        = make([][8]*uint256.Int, len(poolAndRegistries))
 		lpAddresses     = make([]common.Address, len(poolAndRegistries))
 	)
 
@@ -73,7 +73,7 @@ func (d *PoolsListUpdater) getNewPoolsTypeCompound(
 			if strings.EqualFold(coinAddress, addressZero) {
 				break
 			}
-			precision := new(big.Int).Exp(big.NewInt(10), new(big.Int).Sub(big.NewInt(18), decimals[i][j]), nil)
+			precision := precisionMultiplier(18, decimals[i][j])
 			staticExtra.PrecisionMultipliers = append(staticExtra.PrecisionMultipliers, precision.String())
 			reserves = append(reserves, zeroString)
 			tokens = append(tokens, &entity.PoolToken{
@@ -111,9 +111,9 @@ func (d *PoolTracker) getNewPoolStateTypeCompound(
 	logger.Infof("[Curve] Start getting new state of pool %v with type %v", p.Address, p.Type)
 
 	var (
-		a, swapFee, adminFee *big.Int
-		rates8               [8]*big.Int
-		balances             = make([]*big.Int, len(p.Tokens))
+		a, swapFee, adminFee *uint256.Int
+		rates8               [8]*uint256.Int
+		balances             = make([]*uint256.Int, len(p.Tokens))
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetFrom(AddrDummy).
@@ -141,7 +141,7 @@ func (d *PoolTracker) getNewPoolStateTypeCompound(
 			ABI:    compoundABI,
 			Target: p.Address,
 			Method: poolMethodBalances,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&balances[i]})
 	}
 
@@ -160,14 +160,6 @@ func (d *PoolTracker) getNewPoolStateTypeCompound(
 
 	var rates = make([]string, len(p.Tokens))
 	for i := range p.Tokens {
-		if rates8[i] == zeroBI {
-			logger.WithFields(logger.Fields{
-				"poolAddress":  p.Address,
-				"poolType":     p.Type,
-				"tokenAddress": p.Tokens[i].Address,
-			}).Errorf("token has no rate")
-			return entity.Pool{}, errors.New("token has no rate")
-		}
 		rates[i] = rates8[i].String()
 	}
 

@@ -73,8 +73,8 @@ func TestCalcAmountOutAsBasePool(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -140,7 +140,7 @@ func BenchmarkCalcAmountOutAsBasePool(b *testing.B) {
 			for _, tokenOut := range p.CanSwapFrom(tokenIn) {
 				for range 10 {
 					tmpF.SetFloat64(rnd.ExpFloat64()/1e293 + 1e3).Int(&tmpI)
-					_, _ = p.CalcAmountOut(pool.CalcAmountOutParams{
+					_, _ = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{
 							Token:  tokenIn,
 							Amount: &tmpI,
@@ -192,23 +192,22 @@ func TestUpdateBalanceAsBasePool(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			amountIn := pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)}
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: amountIn,
 					TokenOut:      tc.out,
 				})
 			})
 			require.Nil(t, err)
 
-			p.UpdateBalance(pool.UpdateBalanceParams{
+			testutil.LegacySim{IPoolSim: p}.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  amountIn,
 				TokenAmountOut: *out.TokenAmountOut,
-				Fee:            *out.Fee,
 				SwapInfo:       out.SwapInfo,
 			})
 
 			for i, expBalance := range tc.expectedBalances {
-				assert.Equal(t, bignumber.NewBig10(expBalance), p.Info.Reserves[i])
+				assert.Equal(t, bignumber.NewBig10(expBalance), p.Info.Reserves[i].ToBig())
 			}
 		})
 	}

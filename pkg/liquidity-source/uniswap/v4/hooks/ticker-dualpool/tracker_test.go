@@ -16,6 +16,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -135,8 +136,8 @@ func TestTrackerPublishesPinnedSnapshot(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &next))
 	require.Equal(t, p.Pool.BlockNumber, next.BlockNumber)
 
-	fetch := uniswapv4.FetchRPCResult{Liquidity: big.NewInt(0), TickSpacing: 10,
-		Slot0: uniswapv4.Slot0Data{SqrtPriceX96: s.Pool.SqrtPriceX96.ToBig(), Tick: big.NewInt(0), LpFee: 2000}, HookExtra: raw}
+	fetch := uniswapv4.FetchRPCResult{Liquidity: uint256.NewInt(0), TickSpacing: 10,
+		Slot0: uniswapv4.Slot0Data{SqrtPriceX96: s.Pool.SqrtPriceX96.Clone(), Tick: new(int32), LpFee: 2000}, HookExtra: raw}
 	extra, err := json.Marshal(fetch.ToExtra([]uniswapv4.Tick{}))
 	require.NoError(t, err)
 	p.Pool.Extra = string(extra)

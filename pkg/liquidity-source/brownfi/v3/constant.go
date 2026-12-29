@@ -66,6 +66,7 @@ var (
 	ErrFailToFetchPriceFeeds = errors.New("fail to fetch price feeds")
 
 	ErrInvalidToken             = errors.New("invalid token")
+	ErrStateUnread              = errors.New("failed to read pool state")
 	ErrInvalidReserve           = errors.New("invalid reserve")
 	ErrInvalidPrices            = errors.WithMessage(pool.ErrUnsupported, "invalid prices")
 	ErrZeroPythPrice            = errors.New("zero pyth price")

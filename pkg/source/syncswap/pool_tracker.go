@@ -3,13 +3,13 @@ package syncswap
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -43,7 +43,7 @@ func (d *PoolTracker) GetNewPoolState(
 	_ pool.GetNewPoolStateParams,
 ) (entity.Pool, error) {
 	var extra Vault
-	var getVaultBalances func(calls *ethrpc.Request, b0, b1 **big.Int) bool
+	var getVaultBalances func(calls *ethrpc.Request, v *vaultBalances) bool
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		logger.WithFields(logger.Fields{
 			"error": err,
@@ -53,7 +53,7 @@ func (d *PoolTracker) GetNewPoolState(
 	if extra.VaultAddress != "" {
 		getVaultBalances = d.getVaultBalances(extra.VaultAddress, p)
 	} else {
-		getVaultBalances = func(calls *ethrpc.Request, b0, b1 **big.Int) bool { return false }
+		getVaultBalances = func(*ethrpc.Request, *vaultBalances) bool { return false }
 	}
 	switch p.Type {
 	case PoolTypeSyncSwapClassic:
@@ -68,8 +68,22 @@ func (d *PoolTracker) GetNewPoolState(
 	}
 }
 
-func (d *PoolTracker) getVaultBalances(vault string, p entity.Pool) func(calls *ethrpc.Request, b0, b1 **big.Int) bool {
-	return func(calls *ethrpc.Request, b0, b1 **big.Int) bool {
+// vaultBalances holds what the vault can pay out. It keeps WETH as native ETH, so its WETH balance is zero.
+type vaultBalances struct {
+	tokens [2]*uint256.Int
+	wETH   common.Address
+	native *uint256.Int
+}
+
+func (v *vaultBalances) of(p entity.Pool, i int) *uint256.Int {
+	if common.HexToAddress(p.Tokens[i].Address) == v.wETH {
+		return v.native
+	}
+	return v.tokens[i]
+}
+
+func (d *PoolTracker) getVaultBalances(vault string, p entity.Pool) func(calls *ethrpc.Request, v *vaultBalances) bool {
+	return func(calls *ethrpc.Request, v *vaultBalances) bool {
 		calls.AddCall(&ethrpc.Call{
 			ABI:    classicPoolABI,
 			Target: p.Tokens[0].Address,
@@ -77,7 +91,7 @@ func (d *PoolTracker) getVaultBalances(vault string, p entity.Pool) func(calls *
 			Params: []any{
 				common.HexToAddress(vault),
 			},
-		}, []any{b0})
+		}, []any{&v.tokens[0]})
 
 		calls.AddCall(&ethrpc.Call{
 			ABI:    classicPoolABI,
@@ -86,21 +100,25 @@ func (d *PoolTracker) getVaultBalances(vault string, p entity.Pool) func(calls *
 			Params: []any{
 				common.HexToAddress(vault),
 			},
-		}, []any{b1})
+		}, []any{&v.tokens[1]})
+
+		calls.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault, Method: vaultMethodWETH}, []any{&v.wETH})
+		calls.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault, Method: vaultMethodReserves,
+			Params: []any{common.Address{}}}, []any{&v.native})
 		return true
 	}
 }
 
-func (d *PoolTracker) getClassicPoolState(ctx context.Context, p entity.Pool, getVaultBalances func(calls *ethrpc.Request, b0, b1 **big.Int) bool) (entity.Pool, error) {
+func (d *PoolTracker) getClassicPoolState(ctx context.Context, p entity.Pool, getVaultBalances func(calls *ethrpc.Request, v *vaultBalances) bool) (entity.Pool, error) {
 	logger.WithFields(logger.Fields{
 		"address": p.Address,
 	}).Infof("[%s] Start getting new state of pool", p.Type)
 
 	var (
-		swapFee0To1, swapFee1To0     *big.Int
-		reserves                     = make([]*big.Int, len(p.Tokens))
-		vaultAddress                 common.Address
-		vaultBalance0, vaultBalance1 *big.Int
+		swapFee0To1, swapFee1To0 *uint256.Int
+		reserves                 = make([]*uint256.Int, len(p.Tokens))
+		vaultAddress             common.Address
+		balances                 vaultBalances
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -143,7 +161,7 @@ func (d *PoolTracker) getClassicPoolState(ctx context.Context, p entity.Pool, ge
 		Params: nil,
 	}, []any{&vaultAddress})
 
-	ok := getVaultBalances(calls, &vaultBalance0, &vaultBalance1)
+	ok := getVaultBalances(calls, &balances)
 
 	resp, err := calls.Aggregate()
 	if err != nil {
@@ -162,7 +180,7 @@ func (d *PoolTracker) getClassicPoolState(ctx context.Context, p entity.Pool, ge
 		if resp != nil && resp.BlockNumber != nil {
 			calls.SetBlockNumber(resp.BlockNumber)
 		}
-		d.getVaultBalances(vaultAddress.Hex(), p)(calls, &vaultBalance0, &vaultBalance1)
+		d.getVaultBalances(vaultAddress.Hex(), p)(calls, &balances)
 		if _, err := calls.Aggregate(); err != nil {
 			logger.WithFields(logger.Fields{
 				"address": p.Address,
@@ -178,8 +196,8 @@ func (d *PoolTracker) getClassicPoolState(ctx context.Context, p entity.Pool, ge
 		SwapFee0To1:   swapFee0To1,
 		SwapFee1To0:   swapFee1To0,
 		VaultAddress:  vaultAddress.Hex(),
-		VaultBalance0: vaultBalance0,
-		VaultBalance1: vaultBalance1,
+		VaultBalance0: balances.of(p, 0),
+		VaultBalance1: balances.of(p, 1),
 	})
 	if err != nil {
 		logger.WithFields(logger.Fields{
@@ -201,17 +219,17 @@ func (d *PoolTracker) getClassicPoolState(ctx context.Context, p entity.Pool, ge
 	return p, nil
 }
 
-func (d *PoolTracker) getStablePoolState(ctx context.Context, p entity.Pool, getVaultBalances func(calls *ethrpc.Request, b0, b1 **big.Int) bool) (entity.Pool, error) {
+func (d *PoolTracker) getStablePoolState(ctx context.Context, p entity.Pool, getVaultBalances func(calls *ethrpc.Request, v *vaultBalances) bool) (entity.Pool, error) {
 	logger.WithFields(logger.Fields{
 		"address": p.Address,
 	}).Infof("[%s] Start getting new state of pool", p.Type)
 
 	var (
-		swapFee0To1, swapFee1To0                             *big.Int
-		token0PrecisionMultiplier, token1PrecisionMultiplier *big.Int
+		swapFee0To1, swapFee1To0                             *uint256.Int
+		token0PrecisionMultiplier, token1PrecisionMultiplier *uint256.Int
 		vaultAddress                                         common.Address
-		reserves                                             = make([]*big.Int, len(p.Tokens))
-		vaultBalance0, vaultBalance1                         *big.Int
+		reserves                                             = make([]*uint256.Int, len(p.Tokens))
+		balances                                             vaultBalances
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -268,7 +286,7 @@ func (d *PoolTracker) getStablePoolState(ctx context.Context, p entity.Pool, get
 		Params: nil,
 	}, []any{&vaultAddress})
 
-	ok := getVaultBalances(calls, &vaultBalance0, &vaultBalance1)
+	ok := getVaultBalances(calls, &balances)
 
 	resp, err := calls.Aggregate()
 	if err != nil {
@@ -286,7 +304,7 @@ func (d *PoolTracker) getStablePoolState(ctx context.Context, p entity.Pool, get
 		if resp != nil && resp.BlockNumber != nil {
 			calls.SetBlockNumber(resp.BlockNumber)
 		}
-		d.getVaultBalances(vaultAddress.Hex(), p)(calls, &vaultBalance0, &vaultBalance1)
+		d.getVaultBalances(vaultAddress.Hex(), p)(calls, &balances)
 		if _, err := calls.Aggregate(); err != nil {
 			logger.WithFields(logger.Fields{
 				"address": p.Address,
@@ -303,8 +321,8 @@ func (d *PoolTracker) getStablePoolState(ctx context.Context, p entity.Pool, get
 		Token0PrecisionMultiplier: token0PrecisionMultiplier,
 		Token1PrecisionMultiplier: token1PrecisionMultiplier,
 		VaultAddress:              vaultAddress.Hex(),
-		VaultBalance0:             vaultBalance0,
-		VaultBalance1:             vaultBalance1,
+		VaultBalance0:             balances.of(p, 0),
+		VaultBalance1:             balances.of(p, 1),
 	})
 	if err != nil {
 		logger.WithFields(logger.Fields{

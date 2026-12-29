@@ -6,10 +6,10 @@ import (
 	"math/big"
 	"slices"
 
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient"
-
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type TrackedLevel struct {
@@ -123,7 +123,7 @@ func (t *StateTracker) LoadWindow(
 	stageA := make([]common.Hash, 0, numFixed+numLobbies)
 	stageA = append(stageA,
 		CurveSlot(poolHash),
-		common.BigToHash(new(big.Int).Add(CurveSlot(poolHash).Big(), bignum.One)),
+		nextSlot(CurveSlot(poolHash)),
 		PoolSpecsSlot(poolHash),
 	)
 	for lobby16 := minLobby; lobby16 <= maxLobby; lobby16++ {
@@ -136,8 +136,8 @@ func (t *StateTracker) LoadWindow(
 		return nil, fmt.Errorf("stage A batch: %w", err)
 	}
 
-	curve := DecodeCurve(slotWord(wordsA[0]), slotWord(wordsA[1]))
-	poolSpec := DecodePoolSpec(slotWord(wordsA[2]))
+	curve := DecodeCurve(wordsA[0].Bytes32(), wordsA[1].Bytes32())
+	poolSpec := DecodePoolSpec(wordsA[2].Bytes32())
 	mezzWords := wordsA[numFixed:]
 
 	type mezzHit struct {
@@ -146,8 +146,9 @@ func (t *StateTracker) LoadWindow(
 	}
 	var hits []mezzHit
 	stageB := make([]common.Hash, 0)
-	for i, mezz := range mezzWords {
-		if mezz == nil || mezz.Sign() == 0 {
+	for i := range mezzWords {
+		mezz := &mezzWords[i]
+		if mezz.IsZero() {
 			continue
 		}
 		lobby := int8(minLobby + int16(i))
@@ -165,8 +166,9 @@ func (t *StateTracker) LoadWindow(
 	}
 
 	var activeTicks []int32
-	for i, term := range wordsB {
-		if term == nil || term.Sign() == 0 {
+	for i := range wordsB {
+		term := &wordsB[i]
+		if term.IsZero() {
 			return nil, fmt.Errorf(
 				"mezz bit set but terminus empty at lobby=%d mezz=%d",
 				hits[i].lobby, hits[i].mezzBit,
@@ -196,7 +198,7 @@ func (t *StateTracker) LoadWindow(
 	for i, tick := range activeTicks {
 		levels[i] = TrackedLevel{
 			Tick:  tick,
-			Level: DecodeBookLevel(slotWord(wordsC[i])),
+			Level: DecodeBookLevel(wordsC[i].Bytes32()),
 		}
 	}
 
@@ -271,13 +273,13 @@ func (t *StateTracker) readCurve(ctx context.Context, poolHash common.Hash, bloc
 		return CurveState{}, err
 	}
 
-	slot1Key := common.BigToHash(new(big.Int).Add(CurveSlot(poolHash).Big(), bignum.One))
+	slot1Key := nextSlot(CurveSlot(poolHash))
 	slot1, err := t.Fetcher.readSlot(ctx, slot1Key, blockNum)
 	if err != nil {
 		return CurveState{}, err
 	}
 
-	return DecodeCurve(slotWord(slot0), slotWord(slot1)), nil
+	return DecodeCurve(slot0.Bytes32(), slot1.Bytes32()), nil
 }
 
 func (t *StateTracker) readPoolSpec(ctx context.Context, poolHash common.Hash, blockNum *big.Int) (PoolSpec, error) {
@@ -286,13 +288,12 @@ func (t *StateTracker) readPoolSpec(ctx context.Context, poolHash common.Hash, b
 		return PoolSpec{}, err
 	}
 
-	return DecodePoolSpec(slotWord(word)), nil
+	return DecodePoolSpec(word.Bytes32()), nil
 }
 
-func slotWord(word *big.Int) [32]byte {
-	var out [32]byte
-	if word != nil {
-		word.FillBytes(out[:])
-	}
-	return out
+// nextSlot is slot + 1.
+func nextSlot(slot common.Hash) common.Hash {
+	var s uint256.Int
+	s.SetBytes32(slot[:])
+	return s.AddUint64(&s, 1).Bytes32()
 }

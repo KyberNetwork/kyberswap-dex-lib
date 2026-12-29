@@ -393,7 +393,8 @@ func newtonY(ann *uint256.Int, gamma *uint256.Int, x []*uint256.Int, D *uint256.
 func (t *PoolSimulator) GetDy(i int, j int, dx *uint256.Int) (*uint256.Int, *uint256.Int, error) {
 	var priceScale uint256.Int
 	priceScale.Mul(t.PriceScalePacked, t.Precisions[1])
-	var xp = []*uint256.Int{uint256.MustFromBig(t.Info.Reserves[0]), uint256.MustFromBig(t.Info.Reserves[1])} // xp: uint256[N_COINS] = self.balances
+	r0, r1 := t.Info.Reserves[0], t.Info.Reserves[1]
+	var xp = []*uint256.Int{&r0, &r1} // xp: uint256[N_COINS] = self.balances
 	var xpI uint256.Int
 	xpI.Add(xp[i], dx)
 	xp[i] = &xpI
@@ -461,7 +462,7 @@ func (t *PoolSimulator) Exchange(i int, j int, dx *uint256.Int) (*uint256.Int, e
 
 	var xp = make([]*uint256.Int, nCoins)
 	for k := range nCoins {
-		xp[k] = uint256.MustFromBig(t.Info.Reserves[k])
+		xp[k] = new(uint256.Int).Set(&t.Info.Reserves[k])
 	}
 	var ix = j
 	var p uint256.Int
@@ -472,7 +473,7 @@ func (t *PoolSimulator) Exchange(i int, j int, dx *uint256.Int) (*uint256.Int, e
 	var xpI uint256.Int
 	xpI.Add(x0, dx)
 	xp[i] = &xpI
-	t.Info.Reserves[i] = xp[i].ToBig()
+	t.Info.Reserves[i] = *xp[i]
 	var priceScale = make([]*uint256.Int, nCoins-1)
 	var packedPrice uint256.Int
 	packedPrice.Set(t.PriceScalePacked)
@@ -521,7 +522,7 @@ func (t *PoolSimulator) Exchange(i int, j int, dx *uint256.Int) (*uint256.Int, e
 	var nextY uint256.Int
 	nextY.Sub(y, &dy)
 	y = &nextY
-	t.Info.Reserves[j] = y.ToBig()
+	t.Info.Reserves[j] = *y
 	var scaledY uint256.Int
 	scaledY.Mul(y, t.Precisions[j])
 	if j > 0 {

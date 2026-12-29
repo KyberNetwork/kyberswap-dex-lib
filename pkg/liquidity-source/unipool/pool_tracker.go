@@ -57,11 +57,11 @@ var errTrackerCall = errors.New("unipool: tracker call failed")
 type rpcState struct {
 	reserves              reservesABI
 	virtualReserves       virtualReservesABI
-	lastUpdateTimestamp   *big.Int
-	priceDecay            *big.Int
+	lastUpdateTimestamp   *uint256.Int
+	priceDecay            *uint256.Int
 	fees                  feesBpsABI
-	totalBorrowed0        *big.Int
-	totalBorrowed1        *big.Int
+	totalBorrowed0        *uint256.Int
+	totalBorrowed1        *uint256.Int
 	swapPriceToleranceBps uint16
 	lending               *Lending
 }
@@ -145,9 +145,11 @@ func writePoolState(p *entity.Pool, state *rpcState, staticExtra StaticExtra) er
 		return err
 	}
 	paused := state.lending.VaultPaused
+	reserve0 := swappableReserve(orZero(state.reserves.Reserve0), orZero(state.totalBorrowed0), paused)
+	reserve1 := swappableReserve(orZero(state.reserves.Reserve1), orZero(state.totalBorrowed1), paused)
 	p.Reserves = entity.PoolReserves{
-		swappableReserve(bigToU256(state.reserves.Reserve0), bigToU256(state.totalBorrowed0), paused).String(),
-		swappableReserve(bigToU256(state.reserves.Reserve1), bigToU256(state.totalBorrowed1), paused).String(),
+		reserve0.Dec(),
+		reserve1.Dec(),
 	}
 	p.Extra = string(extraBytes)
 	p.StaticExtra = string(staticBytes)
@@ -204,22 +206,22 @@ type interestParamsBpsABI struct {
 }
 
 type totalLoansABI struct {
-	TotalLoans0 *big.Int
-	TotalLoans1 *big.Int
+	TotalLoans0 *uint256.Int
+	TotalLoans1 *uint256.Int
 }
 
 type tickDataABI struct {
 	Data struct {
-		Loans      *big.Int
-		Amount     *big.Int
-		Collateral *big.Int
+		Loans      *uint256.Int
+		Amount     *uint256.Int
+		Collateral *uint256.Int
 	}
 }
 
 type assetDataABI struct {
 	Data struct {
-		TotalBalance *big.Int
-		TotalShares  *big.Int
+		TotalBalance *uint256.Int
+		TotalShares  *uint256.Int
 		IsIdle       bool
 		ForceIdle    bool
 	}
@@ -237,22 +239,22 @@ type aaveSupportABI struct {
 type reserveDataABI struct {
 	Data struct {
 		Configuration struct {
-			Data *big.Int
+			Data *uint256.Int
 		}
-		LiquidityIndex              *big.Int
-		CurrentLiquidityRate        *big.Int
-		VariableBorrowIndex         *big.Int
-		CurrentVariableBorrowRate   *big.Int
-		CurrentStableBorrowRate     *big.Int
-		LastUpdateTimestamp         *big.Int
+		LiquidityIndex              *uint256.Int
+		CurrentLiquidityRate        *uint256.Int
+		VariableBorrowIndex         *uint256.Int
+		CurrentVariableBorrowRate   *uint256.Int
+		CurrentStableBorrowRate     *uint256.Int
+		LastUpdateTimestamp         uint64
 		Id                          uint16
 		ATokenAddress               common.Address
 		StableDebtTokenAddress      common.Address
 		VariableDebtTokenAddress    common.Address
 		InterestRateStrategyAddress common.Address
-		AccruedToTreasury           *big.Int
-		Unbacked                    *big.Int
-		IsolationModeTotalDebt      *big.Int
+		AccruedToTreasury           *uint256.Int
+		Unbacked                    *uint256.Int
+		IsolationModeTotalDebt      *uint256.Int
 	}
 }
 
@@ -288,7 +290,7 @@ func (t *PoolTracker) pinnedCalls(ctx context.Context, block *big.Int, calls []*
 // read. An answer that does not decode fails the read.
 func (t *PoolTracker) vaultReverts(ctx context.Context, block *big.Int, vault string,
 	tokens [2]common.Address) (bool, error) {
-	var yieldAcc [2]*big.Int
+	var yieldAcc [2]*uint256.Int
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
 	for i, token := range tokens {
 		req.AddCall(&ethrpc.Call{ABI: uniPoolVaultABI, Target: vault, Method: vaultMethodGetYieldAccumulator,
@@ -334,11 +336,11 @@ func (t *PoolTracker) fetchState(ctx context.Context, p entity.Pool, static Stat
 	// (accounts/abi/argument.go:131-138) takes `dst.Field(0)` when the receiver
 	// is a struct, so the tuple destination must be wrapped in a parent struct
 	// with one field of the target type. Without this wrapper, the unpacker
-	// silently fails with "cannot unmarshal struct in to *big.Int" and the VR
+	// silently fails with "cannot unmarshal struct in to *uint256.Int" and the VR
 	// fields stay nil.
 	var vrRecv struct{ Reserves virtualReservesABI }
 	var (
-		multiplier     [2]*big.Int
+		multiplier     [2]*uint256.Int
 		params         interestParamsBpsABI
 		borrowLimitBps uint16
 		totalLoans     totalLoansABI
@@ -346,7 +348,7 @@ func (t *PoolTracker) fetchState(ctx context.Context, p entity.Pool, static Stat
 		assetData      [2]assetDataABI
 		aaveSupport    [2]aaveSupportABI
 		reserveData    [2]reserveDataABI
-		aaveLiquidity  [2]*big.Int
+		aaveLiquidity  [2]*uint256.Int
 	)
 	pairCall := func(method string) *ethrpc.Call {
 		return &ethrpc.Call{ABI: uniPoolPairABI, Target: pairAddress, Method: method}
@@ -391,30 +393,30 @@ func (t *PoolTracker) fetchState(ctx context.Context, p entity.Pool, static Stat
 
 	for s, pp := range [2]interestParamsABI{params.ParamsToken0, params.ParamsToken1} {
 		lending.Sides[s] = LendingSide{
-			InterestMultiplier:     bigToU256(multiplier[s]),
+			InterestMultiplier:     orZero(multiplier[s]),
 			OptimalPointBps:        pp.OptimalPointBps,
 			InterestRateBaseBps:    pp.InterestRateBaseBps,
 			InterestRateOptimalBps: pp.InterestRateOptimalBps,
 			InterestRateAddBps:     pp.InterestRateAddBps,
 		}
 	}
-	lending.Sides[0].TotalLoans = bigToU256(totalLoans.TotalLoans0)
-	lending.Sides[1].TotalLoans = bigToU256(totalLoans.TotalLoans1)
+	lending.Sides[0].TotalLoans = orZero(totalLoans.TotalLoans0)
+	lending.Sides[1].TotalLoans = orZero(totalLoans.TotalLoans1)
 	var aTokens [2]common.Address
 	for i := range tokens {
 		rd := &reserveData[i].Data
 		aTokens[i] = rd.ATokenAddress
 		lending.Vault[i] = VaultAsset{
-			TotalBalance:   bigToU256(assetData[i].Data.TotalBalance),
-			TotalShares:    bigToU256(assetData[i].Data.TotalShares),
+			TotalBalance:   orZero(assetData[i].Data.TotalBalance),
+			TotalShares:    orZero(assetData[i].Data.TotalShares),
 			IsIdle:         assetData[i].Data.IsIdle,
 			AaveSupported:  aaveSupport[i].Status.Supported,
 			AavePaused:     aaveSupport[i].Status.Paused,
-			LiquidityIndex: bigToU256(rd.LiquidityIndex),
-			LiquidityRate:  bigToU256(rd.CurrentLiquidityRate),
-			AaveUpdatedAt:  bigToU256(rd.LastUpdateTimestamp).Uint64(),
+			LiquidityIndex: orZero(rd.LiquidityIndex),
+			LiquidityRate:  orZero(rd.CurrentLiquidityRate),
+			AaveUpdatedAt:  rd.LastUpdateTimestamp,
 			ScaledBalance:  new(uint256.Int),
-			AaveLiquidity:  bigToU256(aaveLiquidity[i]),
+			AaveLiquidity:  orZero(aaveLiquidity[i]),
 		}
 	}
 
@@ -429,11 +431,12 @@ func (t *PoolTracker) fetchState(ctx context.Context, p entity.Pool, static Stat
 	return state, nil
 }
 
-func bigToU256(v *big.Int) *uint256.Int {
+// orZero is v, or 0 for a value that was not read.
+func orZero(v *uint256.Int) *uint256.Int {
 	if v == nil {
 		return new(uint256.Int)
 	}
-	return uint256.MustFromBig(v)
+	return v
 }
 
 // pairSlot is the storage slot S + offset of the pair's main storage.
@@ -507,10 +510,10 @@ func (t *PoolTracker) populatedTicks(ctx context.Context, pairAddress string, bl
 }
 
 // tickHash is UniPoolVaultUtils.calcTickHash: keccak256(abi.encode(int256 tick, uint256 version, asset, pair)).
-func tickHash(tick int16, version *big.Int, asset, pair common.Address) common.Hash {
+func tickHash(tick int16, version *uint256.Int, asset, pair common.Address) common.Hash {
 	var buf [128]byte
 	t := setInt64(new(uint256.Int), int64(tick)).Bytes32()
-	v := uint256.MustFromBig(version).Bytes32()
+	v := version.Bytes32()
 	copy(buf[0:32], t[:])
 	copy(buf[32:64], v[:])
 	copy(buf[76:96], asset[:])
@@ -524,7 +527,7 @@ func (t *PoolTracker) readTicks(ctx context.Context, pairAddress string, static 
 	tokens, aTokens [2]common.Address, block *big.Int, ticks [2][]int16, lending *Lending) error {
 	pairAddr := common.HexToAddress(pairAddress)
 	vault := common.HexToAddress(static.Vault)
-	versions := [2][]*big.Int{make([]*big.Int, len(ticks[0])), make([]*big.Int, len(ticks[1]))}
+	versions := [2][]*uint256.Int{make([]*uint256.Int, len(ticks[0])), make([]*uint256.Int, len(ticks[1]))}
 	var calls []*ethrpc.Call
 	var outputs [][]any
 	for s := range 2 {
@@ -535,7 +538,7 @@ func (t *PoolTracker) readTicks(ctx context.Context, pairAddress string, static 
 		}
 	}
 	nVersions := len(calls)
-	scaled := [2]*big.Int{}
+	scaled := [2]*uint256.Int{}
 	for i, aToken := range aTokens {
 		if aToken == (common.Address{}) {
 			continue
@@ -549,14 +552,14 @@ func (t *PoolTracker) readTicks(ctx context.Context, pairAddress string, static 
 	}
 	for i := range scaled {
 		// 0 for a token Aave does not list
-		lending.Vault[i].ScaledBalance = bigToU256(scaled[i])
+		lending.Vault[i].ScaledBalance = orZero(scaled[i])
 	}
 	if nVersions == 0 {
 		return nil
 	}
 
 	data := [2][]tickDataABI{make([]tickDataABI, len(ticks[0])), make([]tickDataABI, len(ticks[1]))}
-	shares := [2][]*big.Int{make([]*big.Int, len(ticks[0])), make([]*big.Int, len(ticks[1]))}
+	shares := [2][]*uint256.Int{make([]*uint256.Int, len(ticks[0])), make([]*uint256.Int, len(ticks[1]))}
 	calls, outputs = calls[:0], outputs[:0]
 	for s, method := range [2]string{pairMethodGetTickData0, pairMethodGetTickData1} {
 		for i, tick := range ticks[s] {
@@ -586,10 +589,10 @@ func (t *PoolTracker) readTicks(ctx context.Context, pairAddress string, static 
 			// the shares are not read while the vault reverts: no swap runs then
 			side.Ticks[i] = Tick{
 				Tick:    tick,
-				Version: bigToU256(versions[s][i]),
-				Loans:   bigToU256(data[s][i].Data.Loans),
-				Amount:  bigToU256(data[s][i].Data.Amount),
-				Shares:  bigToU256(shares[s][i]),
+				Version: orZero(versions[s][i]),
+				Loans:   orZero(data[s][i].Data.Loans),
+				Amount:  orZero(data[s][i].Data.Amount),
+				Shares:  orZero(shares[s][i]),
 			}
 		}
 	}

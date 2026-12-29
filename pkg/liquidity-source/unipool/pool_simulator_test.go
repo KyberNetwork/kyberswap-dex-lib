@@ -35,18 +35,18 @@ const (
 // guard, no borrowed). Tests override fields as needed.
 func makeExtra(reserve0, reserve1 *big.Int) Extra {
 	return Extra{
-		Reserve0:              new(big.Int).Set(reserve0),
-		Reserve1:              new(big.Int).Set(reserve1),
-		VirtualReserve0In:     new(big.Int).Set(reserve0),
-		VirtualReserve0Out:    new(big.Int).Set(reserve0),
-		VirtualReserve1In:     new(big.Int).Set(reserve1),
-		VirtualReserve1Out:    new(big.Int).Set(reserve1),
+		Reserve0:              uint256.MustFromBig(reserve0),
+		Reserve1:              uint256.MustFromBig(reserve1),
+		VirtualReserve0In:     uint256.MustFromBig(reserve0),
+		VirtualReserve0Out:    uint256.MustFromBig(reserve0),
+		VirtualReserve1In:     uint256.MustFromBig(reserve1),
+		VirtualReserve1Out:    uint256.MustFromBig(reserve1),
 		LastUpdateTimestamp:   uint64(time.Now().Unix()),
 		PriceDecay:            300,
 		FeeLpBps:              0,
 		FeePoolBps:            0,
-		TotalBorrowed0:        big.NewInt(0),
-		TotalBorrowed1:        big.NewInt(0),
+		TotalBorrowed0:        new(uint256.Int),
+		TotalBorrowed1:        new(uint256.Int),
 		SwapPriceToleranceBps: math.MaxUint16, // disabled
 		Lending:               noLoans(),
 	}
@@ -114,7 +114,7 @@ func TestCalcAmountOut_A1_Token0ToToken1_EqualReserves(t *testing.T) {
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := pow10(16) // 0.01e18
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -146,7 +146,7 @@ func TestCalcAmountOut_A2_Token1ToToken0_Symmetry(t *testing.T) {
 
 	amountIn := pow10(16)
 
-	res01, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res01, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -155,7 +155,7 @@ func TestCalcAmountOut_A2_Token1ToToken0_Symmetry(t *testing.T) {
 	// Fresh sim because UpdateBalance is not called between calls — but reserves
 	// are symmetric so the two directions must yield the exact same amountOut.
 	sim2 := makePool(t, tokenA, tokenB, extra)
-	res10, err := sim2.CalcAmountOut(pool.CalcAmountOutParams{
+	res10, err := sim2.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenB, Amount: amountIn},
 		TokenOut:      tokenA,
 	})
@@ -174,7 +174,7 @@ func TestCalcAmountOut_A3_DustAmountIn(t *testing.T) {
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := big.NewInt(1)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -199,7 +199,7 @@ func TestCalcAmountOut_A4_HugeAmountIn(t *testing.T) {
 
 	// amountIn = 10x reserve — well below uint256 overflow but huge for the curve.
 	amountIn := new(big.Int).Mul(r, big.NewInt(10))
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -221,7 +221,7 @@ func TestCalcAmountOut_A4_HugeAmountIn(t *testing.T) {
 func TestCalcAmountOut_B1_UnknownTokenIn(t *testing.T) {
 	t.Parallel()
 	sim := makePool(t, tokenA, tokenB, makeExtra(pow10(18), pow10(18)))
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xdeadbeef", Amount: big.NewInt(1)},
 		TokenOut:      tokenB,
 	})
@@ -231,7 +231,7 @@ func TestCalcAmountOut_B1_UnknownTokenIn(t *testing.T) {
 func TestCalcAmountOut_B2_UnknownTokenOut(t *testing.T) {
 	t.Parallel()
 	sim := makePool(t, tokenA, tokenB, makeExtra(pow10(18), pow10(18)))
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: big.NewInt(1)},
 		TokenOut:      "0xdeadbeef",
 	})
@@ -241,7 +241,7 @@ func TestCalcAmountOut_B2_UnknownTokenOut(t *testing.T) {
 func TestCalcAmountOut_B3_ZeroAmountIn(t *testing.T) {
 	t.Parallel()
 	sim := makePool(t, tokenA, tokenB, makeExtra(pow10(18), pow10(18)))
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: big.NewInt(0)},
 		TokenOut:      tokenB,
 	})
@@ -251,7 +251,7 @@ func TestCalcAmountOut_B3_ZeroAmountIn(t *testing.T) {
 func TestCalcAmountOut_B3b_NegativeAmountIn(t *testing.T) {
 	t.Parallel()
 	sim := makePool(t, tokenA, tokenB, makeExtra(pow10(18), pow10(18)))
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: big.NewInt(-1)},
 		TokenOut:      tokenB,
 	})
@@ -265,11 +265,11 @@ func TestCalcAmountOut_B4_AmountInAboveReserve_GetsCaught(t *testing.T) {
 	// pushes the curve output above the available real cap and must be caught.
 	r := pow10(18)
 	extra := makeExtra(r, r)
-	extra.TotalBorrowed1 = new(big.Int).Sub(r, big.NewInt(1)) // cap = 1 wei
+	extra.TotalBorrowed1 = uint256.MustFromBig(new(big.Int).Sub(r, big.NewInt(1))) // cap = 1 wei
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := new(big.Int).Mul(r, big.NewInt(10)) // 10x reserveIn
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -289,7 +289,7 @@ func TestCalcAmountOut_B5_FeeAtOrAboveBPS(t *testing.T) {
 	extra.FeePoolBps = 4000 // sum == 10_000 == BPS
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenOut:      tokenB,
 	})
@@ -304,7 +304,7 @@ func TestCalcAmountOut_B5b_FeeWayAboveBPS(t *testing.T) {
 	extra.FeePoolBps = 9000 // sum > 10_000
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenOut:      tokenB,
 	})
@@ -320,10 +320,10 @@ func TestProjectVR_C1_ElapsedZero_ReturnsStored(t *testing.T) {
 	r0, r1 := pow10(18), pow10(18)
 	extra := makeExtra(r0, r1)
 	// stored VRs different from reserves so we can tell them apart
-	extra.VirtualReserve0In = pow10(20)
-	extra.VirtualReserve0Out = pow10(19)
-	extra.VirtualReserve1In = pow10(17)
-	extra.VirtualReserve1Out = pow10(16)
+	extra.VirtualReserve0In = uint256.MustFromBig(pow10(20))
+	extra.VirtualReserve0Out = uint256.MustFromBig(pow10(19))
+	extra.VirtualReserve1In = uint256.MustFromBig(pow10(17))
+	extra.VirtualReserve1Out = uint256.MustFromBig(pow10(16))
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) + 10_000 // in the future
 	sim := makePool(t, tokenA, tokenB, extra)
 
@@ -338,10 +338,10 @@ func TestProjectVR_C2_ElapsedExceedsDecay_EqualsReserves(t *testing.T) {
 	t.Parallel()
 	r0, r1 := pow10(18), new(big.Int).Mul(pow10(18), big.NewInt(2))
 	extra := makeExtra(r0, r1)
-	extra.VirtualReserve0In = pow10(20)
-	extra.VirtualReserve0Out = pow10(19)
-	extra.VirtualReserve1In = pow10(17)
-	extra.VirtualReserve1Out = pow10(16)
+	extra.VirtualReserve0In = uint256.MustFromBig(pow10(20))
+	extra.VirtualReserve0Out = uint256.MustFromBig(pow10(19))
+	extra.VirtualReserve1In = uint256.MustFromBig(pow10(17))
+	extra.VirtualReserve1Out = uint256.MustFromBig(pow10(16))
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) - 10_000 // far in the past
 	extra.PriceDecay = 300
 	sim := makePool(t, tokenA, tokenB, extra)
@@ -358,10 +358,10 @@ func TestProjectVR_C3_PartialInterpolation(t *testing.T) {
 	r0 := big.NewInt(1_000_000)
 	r1 := big.NewInt(4_000_000)
 	extra := makeExtra(r0, r1)
-	extra.VirtualReserve0In = big.NewInt(2_000_000)
-	extra.VirtualReserve0Out = big.NewInt(500_000)
-	extra.VirtualReserve1In = big.NewInt(8_000_000)
-	extra.VirtualReserve1Out = big.NewInt(1_000_000)
+	extra.VirtualReserve0In = uint256.MustFromBig(big.NewInt(2_000_000))
+	extra.VirtualReserve0Out = uint256.MustFromBig(big.NewInt(500_000))
+	extra.VirtualReserve1In = uint256.MustFromBig(big.NewInt(8_000_000))
+	extra.VirtualReserve1Out = uint256.MustFromBig(big.NewInt(1_000_000))
 	extra.PriceDecay = 200
 	// Set lastUpdate so that elapsed == 100 at "now".
 	now := uint64(time.Now().Unix())
@@ -388,10 +388,10 @@ func TestProjectVR_C4_DecayZero_Elapsed_SnapsToReal(t *testing.T) {
 	t.Parallel()
 	r0, r1 := pow10(18), pow10(18)
 	extra := makeExtra(r0, r1)
-	extra.VirtualReserve0In = pow10(20)
-	extra.VirtualReserve0Out = pow10(19)
-	extra.VirtualReserve1In = pow10(17)
-	extra.VirtualReserve1Out = pow10(16)
+	extra.VirtualReserve0In = uint256.MustFromBig(pow10(20))
+	extra.VirtualReserve0Out = uint256.MustFromBig(pow10(19))
+	extra.VirtualReserve1In = uint256.MustFromBig(pow10(17))
+	extra.VirtualReserve1Out = uint256.MustFromBig(pow10(16))
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) - 5_000
 	extra.PriceDecay = 0
 	sim := makePool(t, tokenA, tokenB, extra)
@@ -408,10 +408,10 @@ func TestProjectVR_C4b_DecayZero_NoElapsed_KeepsStored(t *testing.T) {
 	t.Parallel()
 	r0, r1 := pow10(18), pow10(18)
 	extra := makeExtra(r0, r1)
-	extra.VirtualReserve0In = pow10(20)
-	extra.VirtualReserve0Out = pow10(19)
-	extra.VirtualReserve1In = pow10(17)
-	extra.VirtualReserve1Out = pow10(16)
+	extra.VirtualReserve0In = uint256.MustFromBig(pow10(20))
+	extra.VirtualReserve0Out = uint256.MustFromBig(pow10(19))
+	extra.VirtualReserve1In = uint256.MustFromBig(pow10(17))
+	extra.VirtualReserve1Out = uint256.MustFromBig(pow10(16))
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) + 10_000 // now <= lastUpdate
 	extra.PriceDecay = 0
 	sim := makePool(t, tokenA, tokenB, extra)
@@ -432,13 +432,13 @@ func TestEffectiveReserves_D1_VRInAboveReserveIn(t *testing.T) {
 	r := pow10(18)
 	extra := makeExtra(r, r)
 	// Make VR0In strictly larger than reserve0 -> effIn = VR0In (token0 in).
-	extra.VirtualReserve0In = new(big.Int).Mul(r, big.NewInt(2))
+	extra.VirtualReserve0In = uint256.MustFromBig(new(big.Int).Mul(r, big.NewInt(2)))
 	// VRs frozen for the test (elapsed=0).
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) + 10_000
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := pow10(16)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -459,12 +459,12 @@ func TestEffectiveReserves_D2_VROutBelowReserveOut(t *testing.T) {
 	r := pow10(18)
 	extra := makeExtra(r, r)
 	// Token0 in, Token1 out: effOut = min(VR1Out, reserve1). Make VR1Out half.
-	extra.VirtualReserve1Out = new(big.Int).Rsh(r, 1)
+	extra.VirtualReserve1Out = uint256.MustFromBig(new(big.Int).Rsh(r, 1))
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) + 10_000 // freeze VRs
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := pow10(16)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -484,7 +484,7 @@ func TestEffectiveReserves_D3_VREqualsReserve_NoMEVImpact(t *testing.T) {
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := pow10(16)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -503,11 +503,11 @@ func TestBorrowedCap_E1_AmountOutBelowAvailable_OK(t *testing.T) {
 	r := pow10(18)
 	extra := makeExtra(r, r)
 	// Borrow some of token1: 10% of reserve1.
-	extra.TotalBorrowed1 = new(big.Int).Div(r, big.NewInt(10))
+	extra.TotalBorrowed1 = uint256.MustFromBig(new(big.Int).Div(r, big.NewInt(10)))
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := pow10(16)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -520,10 +520,10 @@ func TestBorrowedCap_E2_AmountOutExceedsCap_Errors(t *testing.T) {
 	r := pow10(18)
 	extra := makeExtra(r, r)
 	// Borrow 99.9999...% of token1 reserve. Any positive output trips the cap.
-	extra.TotalBorrowed1 = new(big.Int).Sub(r, big.NewInt(1))
+	extra.TotalBorrowed1 = uint256.MustFromBig(new(big.Int).Sub(r, big.NewInt(1)))
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenOut:      tokenB,
 	})
@@ -534,10 +534,10 @@ func TestBorrowedCap_E3_BorrowedEqualsReserve_Errors(t *testing.T) {
 	t.Parallel()
 	r := pow10(18)
 	extra := makeExtra(r, r)
-	extra.TotalBorrowed1 = new(big.Int).Set(r) // borrowed == reserve
+	extra.TotalBorrowed1 = uint256.MustFromBig(new(big.Int).Set(r)) // borrowed == reserve
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenOut:      tokenB,
 	})
@@ -548,10 +548,10 @@ func TestBorrowedCap_E3b_BorrowedAboveReserve_Errors(t *testing.T) {
 	t.Parallel()
 	r := pow10(18)
 	extra := makeExtra(r, r)
-	extra.TotalBorrowed1 = new(big.Int).Add(r, big.NewInt(1))
+	extra.TotalBorrowed1 = uint256.MustFromBig(new(big.Int).Add(r, big.NewInt(1)))
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenOut:      tokenB,
 	})
@@ -567,13 +567,13 @@ func TestSpread_F1_DisabledSentinel_NeverErrors(t *testing.T) {
 	r := pow10(18)
 	extra := makeExtra(r, r)
 	// VRs absurdly far from reserves: would normally trip spreads.
-	extra.VirtualReserve0In = new(big.Int).Mul(r, big.NewInt(1000))
-	extra.VirtualReserve1Out = new(big.Int).Div(r, big.NewInt(1000))
+	extra.VirtualReserve0In = uint256.MustFromBig(new(big.Int).Mul(r, big.NewInt(1000)))
+	extra.VirtualReserve1Out = uint256.MustFromBig(new(big.Int).Div(r, big.NewInt(1000)))
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) + 10_000 // freeze
 	extra.SwapPriceToleranceBps = math.MaxUint16                   // disabled
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenOut:      tokenB,
 	})
@@ -587,7 +587,7 @@ func TestSpread_F2_VRsAlignedWithReserves_NoError(t *testing.T) {
 	extra.SwapPriceToleranceBps = 100
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(15)},
 		TokenOut:      tokenB,
 	})
@@ -603,12 +603,12 @@ func TestSpread_F3_OppositeSideVRFar_TripsSpread(t *testing.T) {
 	// Inflate vr1In 10x to blow past tolerance. Note vr1In does NOT feed the
 	// swap math (effIn uses vr0In, effOut uses vr1Out), so this isolates the
 	// spread check.
-	extra.VirtualReserve1In = new(big.Int).Mul(r, big.NewInt(10))
+	extra.VirtualReserve1In = uint256.MustFromBig(new(big.Int).Mul(r, big.NewInt(10)))
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) + 10_000 // freeze
 	extra.SwapPriceToleranceBps = 100                              // 1%
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenOut:      tokenB,
 	})
@@ -623,12 +623,12 @@ func TestSpread_F3b_ActiveSideVRNotChecked(t *testing.T) {
 	t.Parallel()
 	r := pow10(18)
 	extra := makeExtra(r, r)
-	extra.VirtualReserve0In = new(big.Int).Mul(r, big.NewInt(2)) // active side only
+	extra.VirtualReserve0In = uint256.MustFromBig(new(big.Int).Mul(r, big.NewInt(2))) // active side only
 	extra.LastUpdateTimestamp = uint64(time.Now().Unix()) + 10_000
 	extra.SwapPriceToleranceBps = 100
 	sim := makePool(t, tokenA, tokenB, extra)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(15)},
 		TokenOut:      tokenB,
 	})
@@ -643,7 +643,7 @@ func TestSpread_F4_ToleranceZero_RevertsOnAnySwap(t *testing.T) {
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	// Any non-trivial swap makes new reserves drift from the (unchanged) VRs.
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenOut:      tokenB,
 	})
@@ -663,12 +663,12 @@ func TestCloneState_G1_IndependentReserves(t *testing.T) {
 	cloned := sim.CloneState().(*PoolSimulator)
 
 	// Mutate clone via UpdateBalance, with the swap its CalcAmountOut priced.
-	res, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := cloned.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenOut:      tokenB,
 	})
 	require.NoError(t, err)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
+	cloned.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenA, Amount: pow10(16)},
 		TokenAmountOut: *res.TokenAmountOut,
 		SwapInfo:       res.SwapInfo,
@@ -680,8 +680,8 @@ func TestCloneState_G1_IndependentReserves(t *testing.T) {
 	assert.Equal(t, 0, sim.reserve1.ToBig().Cmp(r),
 		"original reserve1 mutated: got %s", sim.reserve1.ToBig())
 	// And the parent slice too.
-	assert.Equal(t, 0, sim.Info.Reserves[0].Cmp(r))
-	assert.Equal(t, 0, sim.Info.Reserves[1].Cmp(r))
+	assert.Equal(t, 0, sim.Info.Reserves[0].ToBig().Cmp(r))
+	assert.Equal(t, 0, sim.Info.Reserves[1].ToBig().Cmp(r))
 
 	// Clone must have moved.
 	assert.NotEqual(t, 0, cloned.reserve0.ToBig().Cmp(r))
@@ -696,13 +696,13 @@ func TestUpdateBalance_G2_PostUpdateAffectsNextCalc(t *testing.T) {
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := pow10(16)
-	res1, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res1, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: res1.TokenAmountOut.Amount},
 		SwapInfo:       res1.SwapInfo,
@@ -712,12 +712,12 @@ func TestUpdateBalance_G2_PostUpdateAffectsNextCalc(t *testing.T) {
 	assert.True(t, sim.reserve0.ToBig().Cmp(r) > 0)
 	assert.True(t, sim.reserve1.ToBig().Cmp(r) < 0)
 	// Info.Reserves mirror must follow.
-	assert.Equal(t, 0, sim.Info.Reserves[0].Cmp(sim.reserve0.ToBig()))
-	assert.Equal(t, 0, sim.Info.Reserves[1].Cmp(sim.reserve1.ToBig()))
+	assert.Equal(t, 0, sim.Info.Reserves[0].ToBig().Cmp(sim.reserve0.ToBig()))
+	assert.Equal(t, 0, sim.Info.Reserves[1].ToBig().Cmp(sim.reserve1.ToBig()))
 
 	// Second swap of same amount yields strictly less because reserveIn went up
 	// and reserveOut went down.
-	res2, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res2, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -733,7 +733,7 @@ func TestUpdateBalance_G2b_UnknownTokenSilentlyIgnored(t *testing.T) {
 	sim := makePool(t, tokenA, tokenB, makeExtra(r, r))
 	before0, before1 := new(big.Int).Set(sim.reserve0.ToBig()), new(big.Int).Set(sim.reserve1.ToBig())
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: "0xdeadbeef", Amount: big.NewInt(1)},
 		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: big.NewInt(1)},
 	})
@@ -751,18 +751,18 @@ func TestNewPoolSimulator_H1_JSONRoundTrip(t *testing.T) {
 	r0 := pow10(18)
 	r1 := new(big.Int).Mul(pow10(18), big.NewInt(3))
 	extra := Extra{
-		Reserve0:              r0,
-		Reserve1:              r1,
-		VirtualReserve0In:     pow10(20),
-		VirtualReserve0Out:    pow10(19),
-		VirtualReserve1In:     pow10(17),
-		VirtualReserve1Out:    pow10(16),
+		Reserve0:              uint256.MustFromBig(r0),
+		Reserve1:              uint256.MustFromBig(r1),
+		VirtualReserve0In:     uint256.MustFromBig(pow10(20)),
+		VirtualReserve0Out:    uint256.MustFromBig(pow10(19)),
+		VirtualReserve1In:     uint256.MustFromBig(pow10(17)),
+		VirtualReserve1Out:    uint256.MustFromBig(pow10(16)),
 		LastUpdateTimestamp:   1_700_000_000,
 		PriceDecay:            299,
 		FeeLpBps:              30,
 		FeePoolBps:            5,
-		TotalBorrowed0:        pow10(10),
-		TotalBorrowed1:        pow10(11),
+		TotalBorrowed0:        uint256.MustFromBig(pow10(10)),
+		TotalBorrowed1:        uint256.MustFromBig(pow10(11)),
 		SwapPriceToleranceBps: 250,
 		Lending: &Lending{
 			BorrowLimitBps: 8500,
@@ -909,7 +909,7 @@ func TestTokenMapping_I1_LexicoOrder(t *testing.T) {
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := pow10(16)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
@@ -930,7 +930,7 @@ func TestTokenMapping_I1b_ReverseOrder(t *testing.T) {
 	amountIn := pow10(16)
 
 	// Swap "token0" (tokenC) -> "token1" (tokenD): indexIn=0, indexOut=1.
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenC, Amount: amountIn},
 		TokenOut:      tokenD,
 	})
@@ -941,7 +941,7 @@ func TestTokenMapping_I1b_ReverseOrder(t *testing.T) {
 
 	// And the reverse direction must produce the same number too (symmetric reserves).
 	sim2 := makePool(t, tokenC, tokenD, extra)
-	res2, err := sim2.CalcAmountOut(pool.CalcAmountOutParams{
+	res2, err := sim2.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenD, Amount: amountIn},
 		TokenOut:      tokenC,
 	})
@@ -1033,7 +1033,7 @@ func TestCalcAmountIn_J1_Basic(t *testing.T) {
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountOut := pow10(16) // 0.01 of reserve1
-	res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: amountOut},
 		TokenIn:        tokenA,
 	})
@@ -1057,13 +1057,13 @@ func TestCalcAmountIn_J2_RoundTrip(t *testing.T) {
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	amountIn := pow10(16)
-	out, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	out, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenA, Amount: amountIn},
 		TokenOut:      tokenB,
 	})
 	require.NoError(t, err)
 
-	back, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	back, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: out.TokenAmountOut.Amount},
 		TokenIn:        tokenA,
 	})
@@ -1084,7 +1084,7 @@ func TestCalcAmountIn_J2_RoundTrip(t *testing.T) {
 func TestCalcAmountIn_J3_InvalidToken(t *testing.T) {
 	t.Parallel()
 	sim := makePool(t, tokenA, tokenB, makeExtra(pow10(18), pow10(18)))
-	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: "0xdeadbeef", Amount: pow10(15)},
 		TokenIn:        tokenA,
 	})
@@ -1094,7 +1094,7 @@ func TestCalcAmountIn_J3_InvalidToken(t *testing.T) {
 func TestCalcAmountIn_J4_AmountOutNonPositive(t *testing.T) {
 	t.Parallel()
 	sim := makePool(t, tokenA, tokenB, makeExtra(pow10(18), pow10(18)))
-	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: big.NewInt(0)},
 		TokenIn:        tokenA,
 	})
@@ -1106,7 +1106,7 @@ func TestCalcAmountIn_J5_AmountOutAboveEffOut(t *testing.T) {
 	r0, r1 := pow10(18), pow10(18)
 	sim := makePool(t, tokenA, tokenB, makeExtra(r0, r1))
 	// Request the entire reserveOut: must reject (curve asymptotes here).
-	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: r1},
 		TokenIn:        tokenA,
 	})
@@ -1118,11 +1118,11 @@ func TestCalcAmountIn_J6_BorrowedCap(t *testing.T) {
 	r0, r1 := pow10(18), pow10(18)
 	extra := makeExtra(r0, r1)
 	// 99% of token1 is locked in loans.
-	extra.TotalBorrowed1 = new(big.Int).Sub(r1, big.NewInt(100))
+	extra.TotalBorrowed1 = uint256.MustFromBig(new(big.Int).Sub(r1, big.NewInt(100)))
 	sim := makePool(t, tokenA, tokenB, extra)
 
 	// Trying to pull out 1000 wei of token1 -> only 100 wei are spendable.
-	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenB, Amount: big.NewInt(1000)},
 		TokenIn:        tokenA,
 	})
@@ -1164,25 +1164,25 @@ func arbWethUsdt0At528889170(t *testing.T) *PoolSimulator {
 
 func arbWethUsdt0ExtraAt528889170() Extra {
 	return Extra{
-		Reserve0:              bignumber.NewBig10("1418385710285920848"),
-		Reserve1:              bignumber.NewBig10("2317628345"),
-		VirtualReserve0In:     bignumber.NewBig10("1422130292389910008"),
-		VirtualReserve0Out:    bignumber.NewBig10("1422130292389910008"),
-		VirtualReserve1In:     bignumber.NewBig10("2311523409"),
-		VirtualReserve1Out:    bignumber.NewBig10("2311523409"),
+		Reserve0:              uint256.MustFromBig(bignumber.NewBig10("1418385710285920848")),
+		Reserve1:              uint256.MustFromBig(bignumber.NewBig10("2317628345")),
+		VirtualReserve0In:     uint256.MustFromBig(bignumber.NewBig10("1422130292389910008")),
+		VirtualReserve0Out:    uint256.MustFromBig(bignumber.NewBig10("1422130292389910008")),
+		VirtualReserve1In:     uint256.MustFromBig(bignumber.NewBig10("2311523409")),
+		VirtualReserve1Out:    uint256.MustFromBig(bignumber.NewBig10("2311523409")),
 		LastUpdateTimestamp:   1796053295,
 		PriceDecay:            120,
 		FeeLpBps:              4,
 		FeePoolBps:            1,
-		TotalBorrowed0:        bignumber.NewBig10("33975678036858"),
-		TotalBorrowed1:        bignumber.NewBig10("3590697"),
+		TotalBorrowed0:        uint256.MustFromBig(bignumber.NewBig10("33975678036858")),
+		TotalBorrowed1:        uint256.MustFromBig(bignumber.NewBig10("3590697")),
 		SwapPriceToleranceBps: 1000,
 		Lending:               noLoans(),
 	}
 }
 
 func quoteOut(sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int) (*big.Int, error) {
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 	})
@@ -1193,7 +1193,7 @@ func quoteOut(sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int) (
 }
 
 func quoteIn(sim *PoolSimulator, tokenIn, tokenOut string, amountOut *big.Int) (*big.Int, error) {
-	res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut},
 		TokenIn:        tokenIn,
 	})
@@ -1207,12 +1207,12 @@ func quoteIn(sim *PoolSimulator, tokenIn, tokenOut string, amountOut *big.Int) (
 // split over the same pair. It returns the quoted amountOut.
 func swapChunk(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int) string {
 	t.Helper()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 	})
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -1369,33 +1369,33 @@ func TestUpdateBalance_K2_SplitRouteMidDecay(t *testing.T) {
 func TestPoolFeeNetIn_K3_SpreadLimitOfThePair(t *testing.T) {
 	pinNow(t, arbTsBlock528905604)
 	evUsdt0 := makePool(t, arbEVAddr, arbUSDTAddr, Extra{
-		Reserve0:              bignumber.NewBig10("2951183989588395311760944801"),
-		Reserve1:              bignumber.NewBig10("452115684484"),
-		VirtualReserve0In:     bignumber.NewBig10("2948546620142690287830427092"),
-		VirtualReserve0Out:    bignumber.NewBig10("2948546620142690287830427092"),
-		VirtualReserve1In:     bignumber.NewBig10("452518466561"),
-		VirtualReserve1Out:    bignumber.NewBig10("452518466561"),
+		Reserve0:              uint256.MustFromBig(bignumber.NewBig10("2951183989588395311760944801")),
+		Reserve1:              uint256.MustFromBig(bignumber.NewBig10("452115684484")),
+		VirtualReserve0In:     uint256.MustFromBig(bignumber.NewBig10("2948546620142690287830427092")),
+		VirtualReserve0Out:    uint256.MustFromBig(bignumber.NewBig10("2948546620142690287830427092")),
+		VirtualReserve1In:     uint256.MustFromBig(bignumber.NewBig10("452518466561")),
+		VirtualReserve1Out:    uint256.MustFromBig(bignumber.NewBig10("452518466561")),
 		LastUpdateTimestamp:   1796047994,
 		PriceDecay:            1200,
 		FeeLpBps:              40,
 		FeePoolBps:            10,
-		TotalBorrowed0:        bignumber.NewBig10("3420116181327631354856698"),
-		TotalBorrowed1:        bignumber.NewBig10("329840716163"),
+		TotalBorrowed0:        uint256.MustFromBig(bignumber.NewBig10("3420116181327631354856698")),
+		TotalBorrowed1:        uint256.MustFromBig(bignumber.NewBig10("329840716163")),
 		SwapPriceToleranceBps: 1000,
 	})
 	wethUsdt0 := makePool(t, arbWETHAddr, arbUSDTAddr, Extra{
-		Reserve0:              bignumber.NewBig10("1417294190077098257"),
-		Reserve1:              bignumber.NewBig10("2319420512"),
-		VirtualReserve0In:     bignumber.NewBig10("1412294690077098257"),
-		VirtualReserve0Out:    bignumber.NewBig10("1412294690077098257"),
-		VirtualReserve1In:     bignumber.NewBig10("2327627937"),
-		VirtualReserve1Out:    bignumber.NewBig10("2327627937"),
+		Reserve0:              uint256.MustFromBig(bignumber.NewBig10("1417294190077098257")),
+		Reserve1:              uint256.MustFromBig(bignumber.NewBig10("2319420512")),
+		VirtualReserve0In:     uint256.MustFromBig(bignumber.NewBig10("1412294690077098257")),
+		VirtualReserve0Out:    uint256.MustFromBig(bignumber.NewBig10("1412294690077098257")),
+		VirtualReserve1In:     uint256.MustFromBig(bignumber.NewBig10("2327627937")),
+		VirtualReserve1Out:    uint256.MustFromBig(bignumber.NewBig10("2327627937")),
 		LastUpdateTimestamp:   1796056044,
 		PriceDecay:            120,
 		FeeLpBps:              4,
 		FeePoolBps:            1,
-		TotalBorrowed0:        bignumber.NewBig10("33975678036858"),
-		TotalBorrowed1:        bignumber.NewBig10("3590697"),
+		TotalBorrowed0:        uint256.MustFromBig(bignumber.NewBig10("33975678036858")),
+		TotalBorrowed1:        uint256.MustFromBig(bignumber.NewBig10("3590697")),
 		SwapPriceToleranceBps: 1000,
 	})
 
@@ -1494,6 +1494,6 @@ func TestCalcAmountIn_K4_SpreadGuard(t *testing.T) {
 	})
 
 	t.Run("testutil", func(t *testing.T) {
-		testutil.TestCalcAmountIn(t, sim)
+		testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: sim})
 	})
 }

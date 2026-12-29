@@ -2,6 +2,7 @@ package lazy
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"time"
 
@@ -86,6 +87,9 @@ func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress, resolverAddress s
 
 func buildPoolState(p entity.Pool, d *rpcData, blockNumber *big.Int) (entity.Pool, error) {
 	swapData := &d.output.Data
+	if swapData.InAmt == nil || swapData.OutAmt == nil {
+		return p, errors.New("no swap data from GetSwapForProtocol")
+	}
 
 	extra := vaultT1.PoolExtra{
 		WithAbsorb: swapData.WithAbsorb,
@@ -100,7 +104,7 @@ func buildPoolState(p entity.Pool, d *rpcData, blockNumber *big.Int) (entity.Poo
 
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
-	p.Reserves = entity.PoolReserves{swapData.InAmt.String(), swapData.OutAmt.String()}
+	p.Reserves = entity.PoolReserves{swapData.InAmt.Dec(), swapData.OutAmt.Dec()}
 	if blockNumber != nil {
 		p.BlockNumber = blockNumber.Uint64()
 	}

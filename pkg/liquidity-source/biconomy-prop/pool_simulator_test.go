@@ -277,14 +277,14 @@ func TestUpdateState_AdvancesCursors(t *testing.T) {
 // Simulated fills can exhaust a board; the tracked Board itself is left unchanged.
 func TestUpdateState_ExhaustsBoard(t *testing.T) {
 	sim := buildPool(t, twoMakers())
-	sim.reserves[1] = *u("9998000000000000000001")
+	sim.Info.Reserves[1] = *u("9998000000000000000001")
 	res, err := calc(t, sim, "5000000000000000000") // the whole book
 	require.NoError(t, err)
 	sim.UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 
 	_, err = calc(t, sim, "1")
 	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
-	assert.Equal(t, "1", sim.reserves[1].Dec(), "reserve drops by the gross output")
+	assert.Equal(t, "1", sim.Info.Reserves[1].Dec(), "reserve drops by the gross output")
 	assert.True(t, sim.members[0].Dir0.Filled.IsZero(), "Board.Filled stays as tracked")
 }
 

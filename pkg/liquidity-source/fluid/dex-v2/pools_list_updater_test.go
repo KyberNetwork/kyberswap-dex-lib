@@ -2,13 +2,13 @@ package dexv2
 
 import (
 	"context"
-	"math/big"
 	"os"
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -16,7 +16,7 @@ import (
 
 func TestPoolFromKey(t *testing.T) {
 	d := NewPoolsListUpdater(&Config{DexID: DexType, ChainID: 1, Dex: "0xaBE4D5AA1Bb188f4B5d3a1aE3B8ec5e300A78261"}, nil)
-	key := DexKey{Token0: common.HexToAddress("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"), Token1: common.HexToAddress("0xdac17f958d2ee523a2206206994597c13d831ec7"), Fee: big.NewInt(100), TickSpacing: big.NewInt(1)}
+	key := DexKey{Token0: common.HexToAddress("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"), Token1: common.HexToAddress("0xdac17f958d2ee523a2206206994597c13d831ec7"), Fee: uint256.NewInt(100), TickSpacing: uint256.NewInt(1)}
 	p, err := d.poolFromKey(key, 3)
 	require.NoError(t, err)
 	require.Equal(t, "0xe018f09af38956affdfeab72c2cefbcd4e6fee44d09df7525ec9dba3e51356a5_3", p.Address)

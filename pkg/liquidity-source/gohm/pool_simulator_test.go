@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // indexAt25147546 is the observed on-chain index at block 25147546.
@@ -44,17 +45,17 @@ func newSimulatorWithReserves(
 ) *PoolSimulator {
 	t.Helper()
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  testOlympusStakingAddress,
 			Exchange: DexType,
 			Type:     DexType,
 			Tokens:   []string{testOHMAddress, testSOHMAddress, testGOHMAddress},
-			Reserves: []*big.Int{
-				ohmReserve.ToBig(),
-				sohmReserve.ToBig(),
-				big.NewInt(0),
+			Reserves: []uint256.Int{
+				*ohmReserve,
+				*sohmReserve,
+				{},
 			},
-		},
+		}},
 		index:        index,
 		warmupPeriod: warmupPeriod,
 		ohmReserve:   new(uint256.Int).Set(ohmReserve),
@@ -114,7 +115,7 @@ func TestIndexZero_Errors(t *testing.T) {
 func TestCalcAmountOut_OHMtoSOHM(t *testing.T) {
 	s := newSimulator(t, indexAt25147546, 0)
 	amtIn := big.NewInt(1_000_000_000) // 1 OHM
-	res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testOHMAddress, Amount: amtIn},
 		TokenOut:      testSOHMAddress,
 	})
@@ -126,7 +127,7 @@ func TestCalcAmountOut_OHMtoSOHM(t *testing.T) {
 func TestCalcAmountOut_SOHMtoOHM(t *testing.T) {
 	s := newSimulator(t, indexAt25147546, 0)
 	amtIn := big.NewInt(500_000_000) // 0.5 sOHM
-	res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testSOHMAddress, Amount: amtIn},
 		TokenOut:      testOHMAddress,
 	})
@@ -138,7 +139,7 @@ func TestCalcAmountOut_OHMtoGOHM(t *testing.T) {
 	s := newSimulator(t, indexAt25147546, 0)
 	// 1 OHM -> gOHM
 	amtIn := big.NewInt(1_000_000_000)
-	res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testOHMAddress, Amount: amtIn},
 		TokenOut:      testGOHMAddress,
 	})
@@ -156,7 +157,7 @@ func TestCalcAmountOut_GOHMtoOHM(t *testing.T) {
 	s := newSimulator(t, indexAt25147546, 0)
 	// 1 gOHM -> OHM
 	oneGOHM := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-	res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testGOHMAddress, Amount: oneGOHM},
 		TokenOut:      testOHMAddress,
 	})
@@ -167,7 +168,7 @@ func TestCalcAmountOut_GOHMtoOHM(t *testing.T) {
 func TestCalcAmountOut_GOHMtoSOHM(t *testing.T) {
 	s := newSimulator(t, indexAt25147546, 0)
 	oneGOHM := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-	res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testGOHMAddress, Amount: oneGOHM},
 		TokenOut:      testSOHMAddress,
 	})
@@ -178,7 +179,7 @@ func TestCalcAmountOut_GOHMtoSOHM(t *testing.T) {
 func TestCalcAmountOut_SOHMtoGOHM(t *testing.T) {
 	s := newSimulator(t, indexAt25147546, 0)
 	amtIn := big.NewInt(269238508004) // 1 gOHM worth of sOHM
-	res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testSOHMAddress, Amount: amtIn},
 		TokenOut:      testGOHMAddress,
 	})
@@ -194,14 +195,14 @@ func TestCalcAmountOut_WarmupBlocks_IndexSwaps(t *testing.T) {
 	amtIn := big.NewInt(1_000_000_000)
 
 	// 1:1 swaps should still work
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testOHMAddress, Amount: amtIn},
 		TokenOut:      testSOHMAddress,
 	})
 	assert.NoError(t, err, "OHM->sOHM 1:1 must work with warmup active")
 
 	// Index-based swaps blocked
-	_, err = s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testOHMAddress, Amount: amtIn},
 		TokenOut:      testGOHMAddress,
 	})
@@ -212,13 +213,13 @@ func TestCalcAmountOut_InvalidToken(t *testing.T) {
 	s := newSimulator(t, indexAt25147546, 0)
 	amtIn := big.NewInt(1_000_000_000)
 
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", Amount: amtIn},
 		TokenOut:      testOHMAddress,
 	})
 	assert.ErrorIs(t, err, ErrInvalidTokenIn)
 
-	_, err = s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testOHMAddress, Amount: amtIn},
 		TokenOut:      "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
 	})
@@ -227,7 +228,7 @@ func TestCalcAmountOut_InvalidToken(t *testing.T) {
 
 func TestCalcAmountOut_ZeroAmount(t *testing.T) {
 	s := newSimulator(t, indexAt25147546, 0)
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testOHMAddress, Amount: big.NewInt(0)},
 		TokenOut:      testGOHMAddress,
 	})
@@ -243,8 +244,8 @@ func TestCloneState_DeepCopy(t *testing.T) {
 	assert.Equal(t, uint64(269238508004), s.index.Uint64(), "original index must be unmodified after clone mutation")
 
 	// Mutate the original's Info.Reserves slice — clone must not change
-	origReserve0 := new(big.Int).Set(s.Info.Reserves[0])
-	s.Info.Reserves[0].Add(s.Info.Reserves[0], big.NewInt(999))
+	origReserve0 := s.Info.Reserves[0]
+	s.Info.Reserves[0].AddUint64(&s.Info.Reserves[0], 999)
 	assert.Equal(t, origReserve0, clone.Info.Reserves[0], "clone reserve must be unmodified after original mutation")
 
 	// Mutate the clone's ohmReserve — original must not change
@@ -269,7 +270,7 @@ var smallReserve = uint256.NewInt(1000)
 func TestCalcAmountOut_CapExceeded_OHMtoSOHM(t *testing.T) {
 	// SOHMReserve = 1000; send 1001 OHM (which would require 1001 sOHM in staking).
 	s := newSimulatorWithReserves(t, indexAt25147546, 0, testOHMReserve, smallReserve)
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testOHMAddress, Amount: big.NewInt(1001)},
 		TokenOut:      testSOHMAddress,
 	})
@@ -280,7 +281,7 @@ func TestCalcAmountOut_CapExceeded_OHMtoSOHM(t *testing.T) {
 // amountIn == SOHMReserve (boundary: exactly at cap).
 func TestCalcAmountOut_CapOK_OHMtoSOHM(t *testing.T) {
 	s := newSimulatorWithReserves(t, indexAt25147546, 0, testOHMReserve, smallReserve)
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testOHMAddress, Amount: big.NewInt(1000)},
 		TokenOut:      testSOHMAddress,
 	})
@@ -292,7 +293,7 @@ func TestCalcAmountOut_CapOK_OHMtoSOHM(t *testing.T) {
 func TestCalcAmountOut_CapExceeded_SOHMtoOHM(t *testing.T) {
 	// OHMReserve = 1000; send 1001 sOHM (which would require 1001 OHM in staking).
 	s := newSimulatorWithReserves(t, indexAt25147546, 0, smallReserve, testSOHMReserve)
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testSOHMAddress, Amount: big.NewInt(1001)},
 		TokenOut:      testOHMAddress,
 	})
@@ -307,7 +308,7 @@ func TestCalcAmountOut_CapExceeded_SOHMtoOHM(t *testing.T) {
 func TestCalcAmountOut_CapExceeded_GOHMtoOHM(t *testing.T) {
 	s := newSimulatorWithReserves(t, indexAt25147546, 0, smallReserve, testSOHMReserve)
 	oneGOHM := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testGOHMAddress, Amount: oneGOHM},
 		TokenOut:      testOHMAddress,
 	})
@@ -319,7 +320,7 @@ func TestCalcAmountOut_CapExceeded_GOHMtoOHM(t *testing.T) {
 func TestCalcAmountOut_CapExceeded_GOHMtoSOHM(t *testing.T) {
 	s := newSimulatorWithReserves(t, indexAt25147546, 0, testOHMReserve, smallReserve)
 	oneGOHM := new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testGOHMAddress, Amount: oneGOHM},
 		TokenOut:      testSOHMAddress,
 	})
@@ -331,7 +332,7 @@ func TestCalcAmountOut_CapExceeded_GOHMtoSOHM(t *testing.T) {
 func TestCalcAmountOut_NoCap_OHMtoGOHM(t *testing.T) {
 	zeroReserve := uint256.NewInt(0)
 	s := newSimulatorWithReserves(t, indexAt25147546, 0, zeroReserve, zeroReserve)
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testOHMAddress, Amount: big.NewInt(1_000_000_000)},
 		TokenOut:      testGOHMAddress,
 	})
@@ -343,7 +344,7 @@ func TestCalcAmountOut_NoCap_OHMtoGOHM(t *testing.T) {
 func TestCalcAmountOut_NoCap_SOHMtoGOHM(t *testing.T) {
 	zeroReserve := uint256.NewInt(0)
 	s := newSimulatorWithReserves(t, indexAt25147546, 0, zeroReserve, zeroReserve)
-	_, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testSOHMAddress, Amount: big.NewInt(269238508004)},
 		TokenOut:      testGOHMAddress,
 	})
@@ -372,7 +373,7 @@ func TestCalcAmountOut_ConcurrentSharedSimulator(t *testing.T) {
 	for i := range 64 {
 		p := pairs[i%len(pairs)]
 		amt := new(big.Int).Mul(big.NewInt(int64(1000+i*7919)), big.NewInt(1e6))
-		res, err := newSimulator(t, indexAt25147546, 0).CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: newSimulator(t, indexAt25147546, 0)}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: p[0], Amount: amt},
 			TokenOut:      p[1],
 		})
@@ -388,7 +389,7 @@ func TestCalcAmountOut_ConcurrentSharedSimulator(t *testing.T) {
 			defer wg.Done()
 			for range 50 {
 				for _, j := range jobs {
-					res, err := shared.CalcAmountOut(pool.CalcAmountOutParams{
+					res, err := testutil.LegacySim{IPoolSim: shared}.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: pool.TokenAmount{Token: j.in, Amount: j.amt},
 						TokenOut:      j.out,
 					})
@@ -420,7 +421,7 @@ func TestCalcAmountOut_MatchesChainAt25147546(t *testing.T) {
 		{testGOHMAddress, testSOHMAddress, "3141592653589793238", "845837718808"}, // balanceFrom(3141592653589793238)
 	} {
 		amount, _ := new(big.Int).SetString(tc.amount, 10)
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: amount},
 			TokenOut:      tc.out,
 		})

@@ -2,7 +2,6 @@ package unipool
 
 import (
 	"context"
-	"math/big"
 	"os"
 	"testing"
 	"time"
@@ -40,18 +39,18 @@ func TestTrackerProducedExtra_IsConsumedBySimulator(t *testing.T) {
 	// Build the exact same Extra struct the tracker would serialise after a
 	// successful fetchState (see pool_tracker.go GetNewPoolState).
 	extra := Extra{
-		Reserve0:              new(big.Int).SetUint64(1_000_000),
-		Reserve1:              new(big.Int).SetUint64(2_000_000),
-		VirtualReserve0In:     new(big.Int).SetUint64(1_100_000),
-		VirtualReserve0Out:    new(big.Int).SetUint64(900_000),
-		VirtualReserve1In:     new(big.Int).SetUint64(2_100_000),
-		VirtualReserve1Out:    new(big.Int).SetUint64(1_900_000),
+		Reserve0:              uint256.NewInt(1_000_000),
+		Reserve1:              uint256.NewInt(2_000_000),
+		VirtualReserve0In:     uint256.NewInt(1_100_000),
+		VirtualReserve0Out:    uint256.NewInt(900_000),
+		VirtualReserve1In:     uint256.NewInt(2_100_000),
+		VirtualReserve1Out:    uint256.NewInt(1_900_000),
 		LastUpdateTimestamp:   uint64(time.Now().Unix()),
 		PriceDecay:            300,
 		FeeLpBps:              25,
 		FeePoolBps:            5,
-		TotalBorrowed0:        new(big.Int).SetUint64(50_000),
-		TotalBorrowed1:        new(big.Int).SetUint64(100_000),
+		TotalBorrowed0:        uint256.NewInt(50_000),
+		TotalBorrowed1:        uint256.NewInt(100_000),
 		SwapPriceToleranceBps: 500,
 		Lending:               noLoans(),
 	}
@@ -177,8 +176,8 @@ func TestPoolTracker_Dependencies(t *testing.T) {
 	var static StaticExtra
 	require.NoError(t, json.Unmarshal([]byte(p.StaticExtra), &static))
 	require.NoError(t, writePoolState(&p, &rpcState{
-		reserves:            reservesABI{Reserve0: big.NewInt(1), Reserve1: big.NewInt(2)},
-		lastUpdateTimestamp: big.NewInt(0), priceDecay: big.NewInt(0), lending: noLoans(),
+		reserves:            reservesABI{Reserve0: uint256.NewInt(1), Reserve1: uint256.NewInt(2)},
+		lastUpdateTimestamp: new(uint256.Int), priceDecay: new(uint256.Int), lending: noLoans(),
 	}, static))
 	_, stored, err = tracker.GetDependencies(context.Background(), p)
 	require.NoError(t, err)
@@ -196,7 +195,7 @@ func TestTickHash(t *testing.T) {
 	t.Parallel()
 	usdt0, pair := common.HexToAddress(arbUSDTAddr), common.HexToAddress(uniPoolArbEVUSDTPair)
 	assert.Equal(t, "0xb203fe4ca289494ff94bb2b0b3d64752cd6159f2792a42666aced39b192fe38f",
-		tickHash(3677, big.NewInt(0), usdt0, pair).Hex())
+		tickHash(3677, uint256.NewInt(0), usdt0, pair).Hex())
 	assert.Equal(t, "0x56933b1d965138c30222be9a3488d701c2b5ec0af0cd80f387e6578ee243d602",
-		tickHash(-3604, big.NewInt(1), usdt0, pair).Hex())
+		tickHash(-3604, uint256.NewInt(1), usdt0, pair).Hex())
 }

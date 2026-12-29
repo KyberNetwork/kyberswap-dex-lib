@@ -1,7 +1,6 @@
 package iziswap
 
 import (
-	"context"
 	"fmt"
 	"math/big"
 	"testing"
@@ -49,29 +48,29 @@ func TestCalcAmountOut(t *testing.T) {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			tokenAmountIn := pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)}
 			tokenOut := tc.out
-			poolSim := poolSim.CloneState()
+			poolSim := testutil.LegacySim{IPoolSim: poolSim.CloneState()}
 			cloned := poolSim.CloneState()
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return pool.DefaultCalcAmtOut(context.Background(), poolSim, tokenAmountIn, tokenOut, nil)
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokenOut, nil)
 			})
 			require.Nil(t, err)
 			assert.Equal(t, bignumber.NewBig10(tc.expectedOutAmount), result.TokenAmountOut.Amount)
 			assert.Equal(t, tokenOut, result.TokenAmountOut.Token)
 
-			poolSim.UpdateBalance(pool.UpdateBalanceParams{
+			poolSim.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  tokenAmountIn,
 				TokenAmountOut: *result.TokenAmountOut,
 				Fee:            *result.Fee,
 				SwapInfo:       result.SwapInfo,
 			})
 
-			clonedResult, err := pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmountIn, tokenOut, nil)
+			clonedResult, err := testutil.CalcAmountOutNative(cloned, tokenAmountIn, tokenOut, nil)
 			assert.Nil(t, err)
 
 			assert.Equal(t, result.TokenAmountOut.Amount, clonedResult.TokenAmountOut.Amount)
 			assert.Equal(t, result.Fee.Amount, clonedResult.Fee.Amount)
 
-			result, err = pool.DefaultCalcAmtOut(context.Background(), poolSim, tokenAmountIn, tokenOut, nil)
+			result, err = testutil.CalcAmountOutNative(poolSim, tokenAmountIn, tokenOut, nil)
 			assert.Nil(t, err)
 
 			assert.NotEqual(t, clonedResult.TokenAmountOut.Amount, result.TokenAmountOut.Amount)
@@ -98,8 +97,8 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 		amountIn := pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)}
 		var err error
 		for range b.N {
-			_, err = testutil.MustConcurrentSafe(b, func() (*pool.CalcAmountOutResult, error) {
-				return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err = testutil.MustConcurrentSafe(b, func() (*testutil.CalcAmountOutResult, error) {
+				return poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: amountIn,
 					TokenOut:      tc.out,
 				})
@@ -304,8 +303,8 @@ func TestCalcAmountIn(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			amountIn, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return p.CalcAmountIn(pool.CalcAmountInParams{
+			amountIn, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return p.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{
 						Token:  tc.tokenOut,
 						Amount: tc.amountOut,
@@ -330,5 +329,5 @@ func TestCalcAmountIn(t *testing.T) {
 		})
 	}
 
-	testutil.TestCalcAmountIn(t, poolSim)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: poolSim})
 }

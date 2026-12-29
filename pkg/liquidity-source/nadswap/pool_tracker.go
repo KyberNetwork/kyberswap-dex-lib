@@ -8,7 +8,6 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
-	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -77,7 +76,7 @@ func (t *PoolTracker) getReserves(
 }
 
 func (t *PoolTracker) getReservesFromRPC(ctx context.Context, poolAddr string) (ReserveData, *big.Int, error) {
-	var result reservesRPCResult
+	var result ReserveData
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
 		ABI: pairABI, Target: poolAddr, Method: pairMethodGetReserves,
@@ -86,7 +85,8 @@ func (t *PoolTracker) getReservesFromRPC(ctx context.Context, poolAddr string) (
 	if err != nil {
 		return ReserveData{}, nil, err
 	}
-	u0, _ := uint256.FromBig(result.Reserve0)
-	u1, _ := uint256.FromBig(result.Reserve1)
-	return ReserveData{Reserve0: u0, Reserve1: u1, BlockTimestampLast: result.BlockTimestampLast}, resp.BlockNumber, nil
+	if result.Reserve0 == nil || result.Reserve1 == nil {
+		return ReserveData{}, nil, ErrReservesUnread
+	}
+	return result, resp.BlockNumber, nil
 }

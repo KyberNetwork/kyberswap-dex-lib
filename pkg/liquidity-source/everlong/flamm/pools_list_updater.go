@@ -2,9 +2,11 @@ package everlongflamm
 
 import (
 	"context"
-	"math/big"
+	"math"
 	"slices"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -105,7 +107,7 @@ func (u *PoolsListUpdater) pools(ctx context.Context, factory common.Address) ([
 	counts := make([]int, len(pools))
 	for lo := 0; lo < len(pools); lo += callsPerAggregate {
 		chunk := pools[lo:min(lo+callsPerAggregate, len(pools))]
-		ns := make([]*big.Int, len(chunk))
+		ns := make([]*uint256.Int, len(chunk))
 		req := u.ethrpcClient.NewRequest().SetContext(ctx)
 		for k, a := range chunk {
 			req.AddCall(&ethrpc.Call{ABI: poolABI, Target: hexutil.Encode(a[:]), Method: "tokenCount"},
@@ -116,8 +118,8 @@ func (u *PoolsListUpdater) pools(ctx context.Context, factory common.Address) ([
 			return nil, nil, err
 		}
 		for k := range chunk {
-			if res.Result[k] && ns[k] != nil && ns[k].IsInt64() {
-				counts[lo+k] = int(ns[k].Int64())
+			if res.Result[k] && ns[k] != nil && ns[k].IsUint64() && ns[k].Uint64() <= math.MaxInt64 {
+				counts[lo+k] = int(ns[k].Uint64())
 			}
 		}
 	}

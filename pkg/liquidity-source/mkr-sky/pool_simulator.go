@@ -2,20 +2,24 @@ package mkr_sky
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
-	fee  *big.Int
-	rate *big.Int
+	pool.Sim
+	fee  *uint256.Int
+	rate *uint256.Int
 	gas  int64
 }
 
@@ -35,29 +39,22 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, fmt.Errorf("invalid pool reserves %v, %v", entityPool, numTokens)
 	}
 
-	var tokens = make([]string, numTokens)
-	var reserves = make([]*big.Int, numTokens)
-	for i := range numTokens {
-		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Address = strings.ToLower(entityPool.Address)
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:  sim,
 		rate: staticExtra.Rate,
-		fee:  big.NewInt(int64(entityPool.SwapFee * wad)),
+		fee:  uint256.NewInt(uint64(int64(entityPool.SwapFee * wad))),
 		gas:  DefaultGas,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenInIndex := p.GetTokenIndex(param.TokenAmountIn.Token)
 	tokenOutIndex := p.GetTokenIndex(param.TokenOut)
 
@@ -65,39 +62,45 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, fmt.Errorf("invalid token indices: in=%d, out=%d", tokenInIndex, tokenOutIndex)
 	}
 
-	amountOut, feeAmount := p._MkrToSky(param.TokenAmountIn.Amount)
-	if amountOut.Sign() <= 0 {
-		return nil, fmt.Errorf("invalid output amount: %s", amountOut.String())
+	amountOut, err := p._MkrToSky(&param.TokenAmountIn.Amount)
+	if err != nil {
+		return nil, err
+	}
+	if amountOut.IsZero() {
+		return nil, fmt.Errorf("invalid output amount: %s", amountOut.Dec())
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  param.TokenOut,
-			Amount: amountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  param.TokenAmountIn.Token,
-			Amount: feeAmount,
+			Amount: *amountOut,
 		},
 		Gas: p.gas,
 	}, nil
 }
 
 // _MkrToSky converts MKR amount to SKY amount using the pool's rate and fee
-func (p *PoolSimulator) _MkrToSky(mkrAmt *big.Int) (*big.Int, *big.Int) {
-	var skyAmt, feeAmt big.Int
-	skyAmt.Mul(mkrAmt, p.rate)
-
-	if p.fee.Sign() > 0 {
-		feeAmt.Mul(&skyAmt, p.fee)
-		feeAmt.Div(&feeAmt, WAD)
-		skyAmt.Sub(&skyAmt, &feeAmt)
+func (p *PoolSimulator) _MkrToSky(mkrAmt *uint256.Int) (*uint256.Int, error) {
+	var skyAmt, feeAmt uint256.Int
+	if _, overflow := skyAmt.MulOverflow(mkrAmt, p.rate); overflow {
+		return nil, number.ErrOverflow
 	}
 
-	return &skyAmt, &feeAmt
+	if !p.fee.IsZero() {
+		if _, overflow := feeAmt.MulDivOverflow(&skyAmt, p.fee, big256.BONE); overflow {
+			return nil, number.ErrOverflow
+		}
+		if _, underflow := skyAmt.SubOverflow(&skyAmt, &feeAmt); underflow {
+			return nil, number.ErrUnderflow
+		}
+	}
+
+	return &skyAmt, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {}
+func (p *PoolSimulator) UpdateState(pool.UpdateStateParams) {}
+
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
 	if strings.EqualFold(address, SkyAddress) {

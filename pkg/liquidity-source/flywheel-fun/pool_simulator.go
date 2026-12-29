@@ -2,7 +2,6 @@ package flywheelfun
 
 import (
 	"bytes"
-	"math/big"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -16,7 +15,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Curve       CurveState
 	Static      StaticExtra
 	Valid       bool
@@ -57,7 +56,7 @@ func NewPoolSimulatorWithBases(p entity.Pool, baseMap map[string]pool.IPoolSim) 
 	if !e.Valid || e.Curve.Invariant.IsZero() || len(st.BasePools) > 1 || leaf == WETH && len(st.BasePools) > 0 {
 		return nil, ErrState
 	}
-	s := &PoolSimulator{Info: pool.PoolInfo{Address: p.Address, Exchange: p.Exchange, Type: p.Type, Tokens: []string{WETH, p.Address}, BlockNumber: p.BlockNumber}, Curve: e.Curve, Static: st, Valid: true, Protocol: e.Protocol, Parents: e.Parents}
+	s := &PoolSimulator{Sim: pool.Sim{Info: pool.SimInfo{Address: p.Address, Exchange: p.Exchange, Type: p.Type, Tokens: []string{WETH, p.Address}, BlockNumber: p.BlockNumber}}, Curve: e.Curve, Static: st, Valid: true, Protocol: e.Protocol, Parents: e.Parents}
 	if len(st.BasePools) == 1 {
 		if s.Base = baseMap[st.BasePools[0]]; s.Base == nil {
 			return nil, ErrBasePool
@@ -305,11 +304,9 @@ func (s *PoolSimulator) syncReserves() error {
 	var quote, tokens uint256.Int
 	if s.MarketPool != nil {
 		ix := s.MarketPool.GetTokenIndex(s.Static.Quote)
-		if quote.SetFromBig(s.MarketPool.Info.Reserves[ix]) || tokens.SetFromBig(s.MarketPool.Info.Reserves[1-ix]) {
-			return ErrState
-		}
+		quote, tokens = s.MarketPool.Info.Reserves[ix], s.MarketPool.Info.Reserves[1-ix]
 	} else if s.Curve.Graduated {
-		s.Info.Reserves = []*big.Int{new(big.Int), new(big.Int)}
+		s.Info.Reserves = make([]uint256.Int, 2)
 		return nil
 	} else {
 		if _, underflow := quote.SubOverflow(&s.Curve.QuoteReserve, &s.Curve.VirtualQuote); underflow {
@@ -337,7 +334,7 @@ func (s *PoolSimulator) syncReserves() error {
 			return err
 		}
 	}
-	s.Info.Reserves = []*big.Int{quote.ToBig(), tokens.ToBig()}
+	s.Info.Reserves = []uint256.Int{quote, tokens}
 	return nil
 }
 
@@ -411,30 +408,6 @@ func (s *PoolSimulator) SetBasePool(p pool.IPoolSim) {
 		s.MarketPool = c
 		s.Revision++
 	}
-}
-func (s *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		out[i] = reserveToU256(r)
-	}
-	return out
-}
-
-// CalcLimit returns nil: flywheel pools have no shared inventory limit.
-func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	return nil
-}
-
-// reserveToU256 converts a reserve. A nil or negative reserve becomes zero.
-func reserveToU256(b *big.Int) uint256.Int {
-	if b == nil || b.Sign() < 0 {
-		return uint256.Int{}
-	}
-	u, overflow := uint256.FromBig(b)
-	if overflow {
-		return uint256.Int{}
-	}
-	return *u
 }
 func (s *PoolSimulator) GetApprovalAddress(_, _ string) string { return Settlement }
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {

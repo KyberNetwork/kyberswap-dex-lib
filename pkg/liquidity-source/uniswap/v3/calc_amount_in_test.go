@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // rangePool is a 0.3% pool at price 1, tick spacing 1, with liquidity 1e18 between ticks -600 and
@@ -41,7 +42,7 @@ func TestCalcAmountInBeyondLiquidity(t *testing.T) {
 	sim := rangePool(t)
 	for i, in := range sim.Info.Tokens {
 		out, amountOut := sim.Info.Tokens[1-i], big.NewInt(1e17)
-		res, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		res, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: out, Amount: amountOut}, TokenIn: in})
 		require.NoError(t, err)
 		require.NotNil(t, res.RemainingTokenAmountOut, "%s in for 1e17 %s out", in, out)
@@ -49,12 +50,12 @@ func TestCalcAmountInBeyondLiquidity(t *testing.T) {
 		require.Positive(t, owed.Sign(), "%s in for 1e17 %s out: the unpaid output", in, out)
 		paid := new(big.Int).Sub(amountOut, owed)
 
-		got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: out})
+		got, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: *res.TokenAmountIn, TokenOut: out})
 		require.NoError(t, err)
 		assert.LessOrEqual(t, new(big.Int).Sub(got.TokenAmountOut.Amount, paid).CmpAbs(big.NewInt(1)), 0,
 			"%s in: exact in of the quoted input pays %s, the quote says %s", in, got.TokenAmountOut.Amount, paid)
 
-		res, err = sim.CalcAmountIn(pool.CalcAmountInParams{
+		res, err = sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenAmountOut: pool.TokenAmount{Token: out, Amount: big.NewInt(1e16)}, TokenIn: in})
 		require.NoError(t, err)
 		assert.Zero(t, res.RemainingTokenAmountOut.Amount.Sign(), "an output the range can pay is paid whole")
@@ -69,10 +70,10 @@ func TestCalcAmountInNextStateIsExactIn(t *testing.T) {
 	for i, in := range sim.Info.Tokens {
 		out := sim.Info.Tokens[1-i]
 		for _, amountOut := range []int64{1, 999, 123456789, 7e12, 3e15, 2.9e16} {
-			ri, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			ri, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{Token: out, Amount: big.NewInt(amountOut)}, TokenIn: in})
 			require.NoError(t, err)
-			ro, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: *ri.TokenAmountIn, TokenOut: out})
+			ro, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: *ri.TokenAmountIn, TokenOut: out})
 			require.NoError(t, err)
 			byOut, byIn := ri.SwapInfo.(SwapInfo), ro.SwapInfo.(SwapInfo)
 			assert.Equal(t, byIn.NextStateSqrtRatioX96.Dec(), byOut.NextStateSqrtRatioX96.Dec(),

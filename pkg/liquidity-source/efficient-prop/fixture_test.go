@@ -56,7 +56,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	assert.True(t, sim.curves[0].chord[4], "bid interior span [1e17, 25e16] uses chord")
 	assert.True(t, sim.curves[1].chord[4], "ask interior span [1e17, 25e16] uses chord")
 
-	testutil.TestCalcAmountOut(t, sim, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: sim}, map[int]map[int]map[string]string{
 		0: { // wstETH -> WETH (bid, credit-routed)
 			1: {
 				"9999999999999":       "",                    // below first sampled point
@@ -86,5 +86,5 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 // on the entity.Pool fixture derived from the fill rig's case.
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, newFixtureSim(t, false))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: newFixtureSim(t, false)})
 }

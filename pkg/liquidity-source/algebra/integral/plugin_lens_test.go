@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
@@ -37,7 +38,7 @@ func (c *fakeChain) lens(perCall int) func(context.Context, *big.Int, common.Add
 			snap.Head, snap.First = c.index, c.index
 		}
 		next, count := snap.First, int64(0)
-		for count < walk.MaxCount.Int64() {
+		for count < int64(walk.MaxCount) {
 			if perCall > 0 && count == int64(perCall) {
 				snap.Done = false
 				break
@@ -51,7 +52,7 @@ func (c *fakeChain) lens(perCall int) func(context.Context, *big.Int, common.Add
 			}
 			next--
 		}
-		snap.Next, snap.Count = next, big.NewInt(count)
+		snap.Next, snap.Count = next, uint256.NewInt(uint64(count))
 		if walk.FromHead {
 			for _, idx := range []uint16{0, c.index + 1, c.index + 2, c.index - 1} {
 				snap.Extras = append(snap.Extras, lo.Must(c.packTimepoint(idx))...)

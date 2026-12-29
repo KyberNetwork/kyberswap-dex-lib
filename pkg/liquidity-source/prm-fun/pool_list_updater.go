@@ -2,6 +2,7 @@ package prmfun
 
 import (
 	"context"
+	"math"
 	"math/big"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -62,14 +64,14 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, ErrInvalidState
 	}
 	block := new(big.Int).SetUint64(head)
-	var total *big.Int
+	var total *uint256.Int
 	_, err = u.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block).AddCall(&ethrpc.Call{
 		ABI: memeFactoryABI, Target: u.config.FactoryAddress, Method: memeFactoryMethodMemeCount,
 	}, []any{&total}).Aggregate()
 	if err != nil {
 		return nil, metadataBytes, err
 	}
-	if total == nil || !total.IsInt64() || total.Sign() < 0 {
+	if total == nil || !total.IsUint64() || total.Uint64() > math.MaxInt64 {
 		return nil, metadataBytes, ErrInvalidState
 	}
 	limit := u.config.NewPoolLimit
@@ -77,10 +79,10 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		limit = 100
 	}
 	start := metadata.Offset
-	if int64(start) > total.Int64() {
+	if uint64(start) > total.Uint64() {
 		return nil, metadataBytes, ErrInvalidState
 	}
-	end := start + min(limit, int(total.Int64())-start)
+	end := start + min(limit, int(total.Uint64())-start)
 	if start == end {
 		data, err := json.Marshal(metadata)
 		return nil, data, err
@@ -89,7 +91,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	req := u.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
 	for i := range tokens {
 		req.AddCall(&ethrpc.Call{ABI: memeFactoryABI, Target: u.config.FactoryAddress,
-			Method: memeFactoryMethodMemeTokens, Params: []any{big.NewInt(int64(start + i))}}, []any{&tokens[i]})
+			Method: memeFactoryMethodMemeTokens, Params: []any{uint256.NewInt(uint64(start + i))}}, []any{&tokens[i]})
 	}
 	if _, err = req.Aggregate(); err != nil {
 		return nil, metadataBytes, err
@@ -108,7 +110,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	phases := make([]uint8, len(tokens))
 	req = u.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
 	for i, m := range markets {
-		if m.Data.Token != tokens[i] || m.Data.Curve == (common.Address{}) || m.Data.Token == (common.Address{}) || m.Data.GraduationDesk == nil || m.Data.GraduationDesk.Sign() <= 0 {
+		if m.Data.Token != tokens[i] || m.Data.Curve == (common.Address{}) || m.Data.Token == (common.Address{}) || m.Data.GraduationDesk == nil || m.Data.GraduationDesk.IsZero() {
 			return nil, metadataBytes, ErrInvalidState
 		}
 		target := hexutil.Encode(m.Data.Curve[:])
@@ -151,7 +153,7 @@ func discoveredPool(cfg *Config, market GetMemeResult, pair common.Address, nati
 	static, err := json.Marshal(StaticExtra{
 		RouterAddress: hexutil.Encode(common.HexToAddress(cfg.RouterAddress).Bytes()),
 		CurveAddress:  curveAddress, MemeToken: tokenAddress,
-		GraduationDesk: m.GraduationDesk.String(), IsNativeQuote: native,
+		GraduationDesk: m.GraduationDesk.Dec(), IsNativeQuote: native,
 	})
 	if err != nil {
 		return nil, err

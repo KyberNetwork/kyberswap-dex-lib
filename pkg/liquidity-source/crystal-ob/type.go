@@ -1,8 +1,6 @@
 package crystalob
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -48,43 +46,43 @@ type SwapInfo struct {
 type MarketInfoRPC struct {
 	QuoteAsset   common.Address
 	BaseAsset    common.Address
-	MarketType   *big.Int
-	HighestBid   *big.Int
-	LowestAsk    *big.Int
-	ScaleFactor  *big.Int
-	TickSize     *big.Int
-	MaxPrice     *big.Int
-	MinSize      *big.Int
-	TakerFee     *big.Int
-	MakerRebate  *big.Int
-	ReserveQuote *big.Int
-	ReserveBase  *big.Int
+	MarketType   *uint256.Int
+	HighestBid   *uint256.Int
+	LowestAsk    *uint256.Int
+	ScaleFactor  *uint256.Int
+	TickSize     *uint256.Int
+	MaxPrice     *uint256.Int
+	MinSize      *uint256.Int
+	TakerFee     *uint256.Int
+	MakerRebate  *uint256.Int
+	ReserveQuote *uint256.Int
+	ReserveBase  *uint256.Int
 	IsAMMEnabled bool
 }
 
 type PriceLevelsRPC struct {
-	HighestBid *big.Int
-	LowestAsk  *big.Int
+	HighestBid *uint256.Int
+	LowestAsk  *uint256.Int
 	Bids       []byte
 	Asks       []byte
 }
 
 type PriceLevelRPC struct {
-	Size           *big.Int
-	LatestNativeId *big.Int
-	Latest         *big.Int
-	FillNext       *big.Int
+	Size           *uint256.Int
+	LatestNativeId *uint256.Int
+	Latest         *uint256.Int
+	FillNext       *uint256.Int
 }
 
 type OrderRPC struct {
 	IsBuy      bool
 	Market     common.Address
-	Price      *big.Int
-	Size       *big.Int
-	OrderType  *big.Int
-	UserId     *big.Int
-	FillBefore *big.Int
-	FillAfter  *big.Int
+	Price      *uint256.Int
+	Size       *uint256.Int
+	OrderType  *uint256.Int
+	UserId     *uint256.Int
+	FillBefore *uint256.Int
+	FillAfter  *uint256.Int
 }
 
 type Metadata struct {

@@ -35,15 +35,8 @@ func TestPoolSimulator_CalcAmtOut_BindingLimit(t *testing.T) {
 		TokenOut:      tokenOut,
 		Limit:         tightLimit,
 	})
-	legacy, errLegacy := sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig()},
-		TokenOut:      tokenOut,
-		Limit:         pool.AsSwapLimitBig(tightLimit),
-	})
 	assert.ErrorIs(t, errNative, ErrSwapLimitExceeded)
-	assert.ErrorIs(t, errLegacy, ErrSwapLimitExceeded)
 	assert.Nil(t, native)
-	assert.Nil(t, legacy)
 
 	var exactOut uint256.Int
 	exactOut.Set(&out)

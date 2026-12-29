@@ -1,7 +1,6 @@
 package metricpropamm
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Captured from origin/main (before the axima package was folded into this one); never regenerate.
@@ -35,13 +35,13 @@ func TestStoredJSONRoundTrip(t *testing.T) {
 
 	// the registered simulator still builds from the stored JSON and quotes
 	weth, usdc := "0xa", "0xb"
-	sim, err := pool.Factory(DexType)(pool.FactoryParams{EntityPool: entity.Pool{
+	sim, err := pool.FactoryPoolSim(DexType)(pool.FactoryParams{EntityPool: entity.Pool{
 		Address: "0x1", Exchange: DexType, Type: DexType, Reserves: entity.PoolReserves{"1000000000", "1000000000"},
 		Extra: goldenExtra, StaticExtra: goldenStatic, Timestamp: time.Now().Unix(),
 		Tokens: []*entity.PoolToken{{Address: weth, Decimals: 6, Swappable: true}, {Address: usdc, Decimals: 6, Swappable: true}},
 	}})
 	require.NoError(t, err)
-	res, err := pool.DefaultCalcAmtOut(context.Background(), sim, pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("1000")}, usdc, nil)
+	res, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: sim}, pool.TokenAmount{Token: weth, Amount: bignumber.NewBig("1000")}, usdc, nil)
 	require.NoError(t, err)
 	require.True(t, res.TokenAmountOut.Amount.Sign() > 0)
 }

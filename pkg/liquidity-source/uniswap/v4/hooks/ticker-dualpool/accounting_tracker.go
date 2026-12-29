@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"math/big"
 	"strings"
 	"sync"
 
@@ -142,7 +141,7 @@ func (h *Hook) Track(ctx context.Context, p *uniswapv4.HookParam) (json.RawMessa
 	for side, currency := range currencies {
 		partition := crypto.Keccak256Hash(id[:], common.LeftPadBytes(currency.Bytes(), 32))
 		mapSlot := func(index int64) common.Hash {
-			slot := common.BigToHash(big.NewInt(index))
+			slot := common.Hash(uint256.NewInt(uint64(index)).Bytes32())
 			return crypto.Keccak256Hash(partition[:], slot[:])
 		}
 		packed, err := storageAt(ctx, p, h.address, mapSlot(5))
@@ -156,16 +155,16 @@ func (h *Hook) Track(ctx context.Context, p *uniswapv4.HookParam) (json.RawMessa
 		candidate.Claims[side] = claims
 		// Claims count as spendable only to the extent PoolManager holds cash.
 		// Read both currencies, including a side with no ERC-4626 vault.
-		var managerCash *big.Int
+		var managerCash *uint256.Int
 		cashRequest := p.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(p.BlockNumber).SetOverrides(p.Overrides)
 		cashRequest.AddCall(&ethrpc.Call{ABI: accountingABI, Target: hexutil.Encode(currency[:]), Method: "balanceOf", Params: []any{monadPoolManager}}, []any{&managerCash})
 		if _, err := cashRequest.Aggregate(); err != nil {
 			return nil, err
 		}
-		if managerCash == nil || managerCash.Sign() < 0 || managerCash.BitLen() > 256 {
+		if managerCash == nil {
 			return nil, ErrInvalidState
 		}
-		candidate.ManagerCash[side] = uint256.MustFromBig(managerCash)
+		candidate.ManagerCash[side] = managerCash
 		unbacked := new(uint256.Int)
 		if claims.Cmp(candidate.ManagerCash[side]) > 0 {
 			unbacked.Sub(claims, candidate.ManagerCash[side])
@@ -187,7 +186,7 @@ func (h *Hook) Track(ctx context.Context, p *uniswapv4.HookParam) (json.RawMessa
 			return nil, err
 		}
 		var strategy, asset common.Address
-		var supply, pending, idle *big.Int
+		var supply, pending, idle *uint256.Int
 		request := p.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(p.BlockNumber).SetOverrides(p.Overrides)
 		target := hexutil.Encode(vault[:])
 		request.AddCall(&ethrpc.Call{ABI: accountingABI, Target: target, Method: "strategy"}, []any{&strategy})
@@ -215,22 +214,22 @@ func (h *Hook) Track(ctx context.Context, p *uniswapv4.HookParam) (json.RawMessa
 		if err = requireCode(ctx, p, common.BytesToAddress(implementation[:]), "strategy implementation", func(code []byte) bool { return crypto.Keccak256Hash(code) == stataImplementationHash }); err != nil {
 			return nil, err
 		}
-		var held, rate, maxDeposit, maxWithdraw *big.Int
+		var held, rate, maxDeposit, maxWithdraw *uint256.Int
 		request = p.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(p.BlockNumber).SetOverrides(p.Overrides)
 		target = hexutil.Encode(strategy[:])
 		request.AddCall(&ethrpc.Call{ABI: accountingABI, Target: target, Method: "balanceOf", Params: []any{vault}}, []any{&held})
-		request.AddCall(&ethrpc.Call{ABI: accountingABI, Target: target, Method: "convertToAssets", Params: []any{ray.ToBig()}}, []any{&rate})
+		request.AddCall(&ethrpc.Call{ABI: accountingABI, Target: target, Method: "convertToAssets", Params: []any{ray}}, []any{&rate})
 		request.AddCall(&ethrpc.Call{ABI: accountingABI, Target: target, Method: "maxDeposit", Params: []any{vault}}, []any{&maxDeposit})
 		request.AddCall(&ethrpc.Call{ABI: accountingABI, Target: target, Method: "maxWithdraw", Params: []any{vault}}, []any{&maxWithdraw})
 		if _, err = request.Aggregate(); err != nil {
 			return nil, err
 		}
-		for _, value := range []*big.Int{supply, pending, idle, held, rate, maxDeposit, maxWithdraw, managerCash} {
-			if value == nil || value.Sign() < 0 || value.BitLen() > 256 {
+		for _, value := range []*uint256.Int{supply, pending, idle, held, rate, maxDeposit, maxWithdraw, managerCash} {
+			if value == nil {
 				return nil, ErrInvalidState
 			}
 		}
-		inventory := &AaveInventory{Raw: raw, Claims: claims, PoolShares: new(uint256.Int).SetBytes(shareWord[:]), Supply: uint256.MustFromBig(supply), Idle: uint256.MustFromBig(idle), StrategyShares: uint256.MustFromBig(held), Rate: uint256.MustFromBig(rate), PendingYield: uint256.MustFromBig(pending)}
+		inventory := &AaveInventory{Raw: raw, Claims: claims, PoolShares: new(uint256.Int).SetBytes(shareWord[:]), Supply: supply, Idle: idle, StrategyShares: held, Rate: rate, PendingYield: pending}
 		total, err := inventory.poolAssets()
 		if err != nil {
 			return nil, err
@@ -254,13 +253,13 @@ func (h *Hook) Track(ctx context.Context, p *uniswapv4.HookParam) (json.RawMessa
 		if err != nil {
 			return nil, err
 		}
-		if depositLimit.ToBig().Cmp(maxDeposit) != 0 || withdrawalLimit.ToBig().Cmp(maxWithdraw) != 0 {
+		if !depositLimit.Eq(maxDeposit) || !withdrawalLimit.Eq(maxWithdraw) {
 			return nil, fmt.Errorf("aave native limits: %w", ErrInvalidState)
 		}
 		candidate.Reserves[side] = reserve
 		candidate.Aave[side] = inventory
-		candidate.Limits[side] = &AaveLimits{uint256.MustFromBig(maxDeposit), uint256.MustFromBig(maxWithdraw)}
-		candidate.ManagerCash[side] = uint256.MustFromBig(managerCash)
+		candidate.Limits[side] = &AaveLimits{maxDeposit, maxWithdraw}
+		candidate.ManagerCash[side] = managerCash
 	}
 	raw, err := json.Marshal(candidate.Snapshot)
 	if err != nil {

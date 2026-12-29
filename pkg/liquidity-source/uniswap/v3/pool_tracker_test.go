@@ -10,8 +10,12 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
@@ -66,7 +70,7 @@ func TestExtractEventData_MintWithIndex(t *testing.T) {
 	// (sender, amount, ...) like the standard Mint shape - this is exactly what would
 	// silently read the `index` field as if it were the liquidity delta if the two Mint
 	// shapes were not decoded via distinct topic0s.
-	assert.Equal(t, big.NewInt(27467827952461534), delta)
+	assert.Equal(t, int256.NewInt(27467827952461534), delta)
 }
 
 func TestExtractEventData_MintStandard(t *testing.T) {
@@ -96,7 +100,7 @@ func TestExtractEventData_MintStandard(t *testing.T) {
 
 	assert.Equal(t, -100, lower)
 	assert.Equal(t, 200, upper)
-	assert.Equal(t, big.NewInt(555), delta)
+	assert.Equal(t, int256.NewInt(555), delta)
 }
 
 func TestExtractEventData_Burn(t *testing.T) {
@@ -123,42 +127,42 @@ func TestExtractEventData_Burn(t *testing.T) {
 	assert.Equal(t, -100, lower)
 	assert.Equal(t, 200, upper)
 	// Burn amount is negated: it represents liquidity leaving the tick range.
-	assert.Equal(t, big.NewInt(-555), delta)
+	assert.Equal(t, int256.NewInt(-555), delta)
 }
 
 func TestResolveFee(t *testing.T) {
 	t.Parallel()
 
-	fee := big.NewInt(3000)
-	currentFee := big.NewInt(500)
-	slot0Fee := big.NewInt(10000)
+	fee := lo.ToPtr[uint64](3000)
+	currentFee := lo.ToPtr[uint64](500)
+	slot0Fee := lo.ToPtr[uint64](10000)
 
 	t.Run("currentFee wins over fee when both succeed - e.g. ramses-v2 dynamic/nuri-v2, whose fee() is a stale deploy-time value", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, currentFee, resolveFee(fee, currentFee, nil))
+		assert.Equal(t, *currentFee, resolveFee(fee, currentFee, nil))
 	})
 
 	t.Run("fee used when currentFee reverts - static pools, and slipstream's single always-current fee()", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, fee, resolveFee(fee, nil, nil))
+		assert.Equal(t, *fee, resolveFee(fee, nil, nil))
 	})
 
 	t.Run("slot0 fee used when neither method exists - solidly-v3", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, slot0Fee, resolveFee(nil, nil, slot0Fee))
+		assert.Equal(t, *slot0Fee, resolveFee(nil, nil, slot0Fee))
 	})
 
 	t.Run("zero when nothing resolved", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, zeroBI, resolveFee(nil, nil, nil))
+		assert.Zero(t, resolveFee(nil, nil, nil))
 	})
 }
 
 func TestResolveSlot0(t *testing.T) {
 	t.Parallel()
 
-	sqrtP := big.NewInt(12345)
-	tick := big.NewInt(-100)
+	sqrtP := uint256.NewInt(12345)
+	tick := lo.ToPtr(-100)
 
 	t.Run("standard shape wins when it decodes", func(t *testing.T) {
 		t.Parallel()
@@ -189,7 +193,7 @@ func TestResolveSlot0(t *testing.T) {
 
 	t.Run("solidly shape carries Fee - only trusted when it's the one that actually decoded", func(t *testing.T) {
 		t.Parallel()
-		fee := big.NewInt(10000)
+		fee := lo.ToPtr[uint64](10000)
 		solid := slot0RawSolidly{SqrtPriceX96: sqrtP, Tick: tick, Unlocked: true, Fee: fee}
 		got, err := resolveSlot0(slot0RawKatana{}, slot0RawStandard{}, slot0RawSlipstream{}, solid)
 		require.NoError(t, err)

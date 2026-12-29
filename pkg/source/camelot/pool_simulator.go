@@ -1,27 +1,30 @@
 package camelot
 
 import (
-	"math/big"
+	"errors"
 	"slices"
 	"strings"
+
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type (
 	PoolSimulator struct {
-		pool.Pool
+		pool.Sim
 
 		StableSwap           bool
-		Token0FeePercent     *big.Int
-		Token1FeePercent     *big.Int
-		PrecisionMultiplier0 *big.Int
-		PrecisionMultiplier1 *big.Int
-		FeeDenominator       *big.Int
+		Token0FeePercent     *uint256.Int
+		Token1FeePercent     *uint256.Int
+		PrecisionMultiplier0 *uint256.Int
+		PrecisionMultiplier1 *uint256.Int
+		FeeDenominator       *uint256.Int
 
 		Factory *Factory
 
@@ -42,25 +45,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := make([]string, 0, len(entityPool.Tokens))
-	for _, token := range entityPool.Tokens {
-		tokens = append(tokens, token.Address)
-	}
-
-	reserves := make([]*big.Int, 0, len(entityPool.Reserves))
-	for _, reserve := range entityPool.Reserves {
-		reserves = append(reserves, bignumber.NewBig10(reserve))
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                  sim,
 		StableSwap:           extra.StableSwap,
 		Token0FeePercent:     extra.Token0FeePercent,
 		Token1FeePercent:     extra.Token1FeePercent,
@@ -72,11 +63,11 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-// CalcAmountOut simulates swapping through the pool and returns amountOut, fee and gas
+// CalcAmtOut simulates swapping through the pool and returns amountOut, fee and gas
 // Swapping between token0 and token1 has the same logic but using different configs, such as Token0FeePercent or Token1FeePercent
 // ,so I implemented two different functions to reduce if/else statements
 // https://arbiscan.deth.net/address/0x84652bb2539513BAf36e225c930Fdd8eaa63CE27
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	if strings.EqualFold(tokenAmountIn.Token, p.Info.Tokens[0]) {
@@ -86,22 +77,22 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	return p._swap1To0(tokenAmountIn, tokenOut)
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	indexIn, indexOut := 1, 0
 	if strings.EqualFold(params.TokenAmountIn.Token, p.Info.Tokens[0]) {
-		newAmtIn := new(big.Int).Add(p.Info.Reserves[0], params.TokenAmountIn.Amount)
-		p.Info.Reserves[0] = newAmtIn.Sub(newAmtIn, pool.SwapInfoFee(params.SwapInfo).Amount)
-		p.Info.Reserves[1] = new(big.Int).Sub(p.Info.Reserves[1], params.TokenAmountOut.Amount)
-	} else {
-		p.Info.Reserves[0] = new(big.Int).Sub(p.Info.Reserves[0], params.TokenAmountOut.Amount)
-		newAmtIn := new(big.Int).Add(p.Info.Reserves[1], params.TokenAmountIn.Amount)
-		p.Info.Reserves[1] = newAmtIn.Sub(newAmtIn, pool.SwapInfoFee(params.SwapInfo).Amount)
+		indexIn, indexOut = 0, 1
 	}
+	si, _ := params.SwapInfo.(SwapInfo)
+	p.Info.Reserves[indexIn].Add(&p.Info.Reserves[indexIn], &params.TokenAmountIn.Amount)
+	// cannot wrap for a quoted swap: the fee is part of the input, and the output is below the reserve
+	p.Info.Reserves[indexIn].Sub(&p.Info.Reserves[indexIn], &si.Fee)
+	p.Info.Reserves[indexOut].Sub(&p.Info.Reserves[indexOut], &params.TokenAmountOut.Amount)
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, _ string) any {
@@ -114,125 +105,157 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, _ string) any {
 
 	return Meta{
 		SwapFee:      swapFee,
-		FeePrecision: uint32(p.FeeDenominator.Int64()),
+		FeePrecision: uint32(p.FeeDenominator.Uint64()),
 		BlockNumber:  p.Info.BlockNumber,
 	}
 }
 
 func (p *PoolSimulator) _swap0To1(
-	tokenAmountIn pool.TokenAmount,
+	tokenAmountIn pool.TokenAmt,
 	tokenOut string,
-) (*pool.CalcAmountOutResult, error) {
-	amountOut := p.getAmountOut(tokenAmountIn.Amount, tokenAmountIn.Token)
+) (*pool.CalcAmtOutResult, error) {
+	amountIn := &tokenAmountIn.Amount
+	amountOut, err := p.getAmountOut(amountIn, tokenAmountIn.Token)
+	if err != nil {
+		return nil, err
+	}
 
-	if amountOut.Sign() <= 0 {
+	if amountOut.IsZero() {
 		return nil, ErrInsufficientOutputAmount
-	} else if amountOut.Cmp(p.Info.Reserves[1]) >= 0 {
+	} else if !amountOut.Lt(&p.Info.Reserves[1]) {
 		return nil, ErrInsufficientLiquidity
 	}
 
-	var fee big.Int
-	fee.Div(
-		fee.Mul(tokenAmountIn.Amount, p.Token0FeePercent),
-		p.FeeDenominator,
-	)
+	var fee uint256.Int
+	if err := mulDiv(&fee, amountIn, p.Token0FeePercent, p.FeeDenominator); err != nil {
+		return nil, err
+	}
 
 	if p.StableSwap && p.Factory != nil && p.Factory.FeeTo != ZeroAddress {
-		var ownerFeeShare, denom big.Int
-		ownerFeeShare.Mul(p.FeeDenominator, p.Factory.OwnerFeeShare)
-		ownerFee := ownerFeeShare.Div(
-			ownerFeeShare.Mul(ownerFeeShare.Mul(tokenAmountIn.Amount, &ownerFeeShare), p.Token0FeePercent),
-			denom.Exp(p.FeeDenominator, bignumber.Three, nil),
-		)
-
-		fee.Sub(&fee, ownerFee)
+		var ownerFee, share, denom uint256.Int
+		if err := errors.Join(
+			mul(&share, p.FeeDenominator, p.Factory.OwnerFeeShare),
+			mul(&share, &share, p.Token0FeePercent),
+			mul(&denom, p.FeeDenominator, p.FeeDenominator),
+			mul(&denom, &denom, p.FeeDenominator),
+			mulDiv(&ownerFee, amountIn, &share, &denom),
+			sub(&fee, &fee, &ownerFee),
+		); err != nil {
+			return nil, err
+		}
 	}
 
-	var balance0Adjusted, balance1Adjusted big.Int
-	balance0Adjusted.Add(balance0Adjusted.Sub(p.Info.Reserves[0], &fee), tokenAmountIn.Amount)
-	balance1Adjusted.Sub(p.Info.Reserves[1], amountOut)
+	var balance0Adjusted, balance1Adjusted uint256.Int
+	if err := errors.Join(
+		add(&balance0Adjusted, &p.Info.Reserves[0], amountIn),
+		sub(&balance0Adjusted, &balance0Adjusted, &fee),
+	); err != nil {
+		return nil, err
+	}
+	// amountOut is below the reserve, checked above
+	balance1Adjusted.Sub(&p.Info.Reserves[1], amountOut)
 
-	kBefore := p._k(p.Info.Reserves[0], p.Info.Reserves[1])
-	kAfter := p._k(&balance0Adjusted, &balance1Adjusted)
-	if kAfter.Cmp(kBefore) < 0 {
-		return nil, ErrInvalidK
+	if err := p.checkK(&balance0Adjusted, &balance1Adjusted); err != nil {
+		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOut,
+			Amount: *amountOut,
 		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: &fee,
-		},
-		SwapInfo: pool.FeeSwapInfo{Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: &fee,
-		}},
-		Gas: p.gas.Swap,
+		SwapInfo: SwapInfo{Fee: fee},
+		Gas:      p.gas.Swap,
 	}, nil
 }
 
 func (p *PoolSimulator) _swap1To0(
-	tokenAmountIn pool.TokenAmount,
+	tokenAmountIn pool.TokenAmt,
 	tokenOut string,
-) (*pool.CalcAmountOutResult, error) {
-	amountOut := p.getAmountOut(tokenAmountIn.Amount, tokenAmountIn.Token)
+) (*pool.CalcAmtOutResult, error) {
+	amountIn := &tokenAmountIn.Amount
+	amountOut, err := p.getAmountOut(amountIn, tokenAmountIn.Token)
+	if err != nil {
+		return nil, err
+	}
 
-	if amountOut.Sign() <= 0 {
+	if amountOut.IsZero() {
 		return nil, ErrInsufficientOutputAmount
-	} else if amountOut.Cmp(p.Info.Reserves[0]) >= 0 {
+	} else if !amountOut.Lt(&p.Info.Reserves[0]) {
 		return nil, ErrInsufficientLiquidity
 	}
 
-	var fee big.Int
-	fee.Div(
-		fee.Mul(tokenAmountIn.Amount, p.Token1FeePercent),
-		p.FeeDenominator,
-	)
+	var fee uint256.Int
+	if err := mulDiv(&fee, amountIn, p.Token1FeePercent, p.FeeDenominator); err != nil {
+		return nil, err
+	}
 
 	if p.StableSwap && p.Factory != nil && p.Factory.FeeTo != ZeroAddress {
-		var ownerFeeShare, denom big.Int
-		ownerFeeShare.Mul(p.FeeDenominator, p.Factory.OwnerFeeShare)
-		ownerFee := ownerFeeShare.Div(
-			ownerFeeShare.Mul(ownerFeeShare.Mul(tokenAmountIn.Amount, &ownerFeeShare), p.Token1FeePercent),
-			denom.Exp(p.FeeDenominator, bignumber.Three, nil),
-		)
-
-		fee.Sub(&fee, ownerFee)
+		var ownerFee, share, denom uint256.Int
+		if err := errors.Join(
+			mul(&share, p.FeeDenominator, p.Factory.OwnerFeeShare),
+			mul(&share, &share, p.Token1FeePercent),
+			mul(&denom, p.FeeDenominator, p.FeeDenominator),
+			mul(&denom, &denom, p.FeeDenominator),
+			mulDiv(&ownerFee, amountIn, &share, &denom),
+			sub(&fee, &fee, &ownerFee),
+		); err != nil {
+			return nil, err
+		}
 	}
 
-	var balance0Adjusted, balance1Adjusted big.Int
-	balance0Adjusted.Sub(p.Info.Reserves[0], amountOut)
-	balance1Adjusted.Add(balance1Adjusted.Sub(p.Info.Reserves[1], &fee), tokenAmountIn.Amount)
-
-	kBefore := p._k(p.Info.Reserves[0], p.Info.Reserves[1])
-	kAfter := p._k(&balance0Adjusted, &balance1Adjusted)
-	if kAfter.Cmp(kBefore) < 0 {
-		return nil, ErrInvalidK
+	var balance0Adjusted, balance1Adjusted uint256.Int
+	// amountOut is below the reserve, checked above
+	balance0Adjusted.Sub(&p.Info.Reserves[0], amountOut)
+	if err := errors.Join(
+		add(&balance1Adjusted, &p.Info.Reserves[1], amountIn),
+		sub(&balance1Adjusted, &balance1Adjusted, &fee),
+	); err != nil {
+		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	if err := p.checkK(&balance0Adjusted, &balance1Adjusted); err != nil {
+		return nil, err
+	}
+
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOut,
+			Amount: *amountOut,
 		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: &fee,
-		},
-		SwapInfo: pool.FeeSwapInfo{Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: &fee,
-		}},
-		Gas: p.gas.Swap,
+		SwapInfo: SwapInfo{Fee: fee},
+		Gas:      p.gas.Swap,
 	}, nil
 }
 
-func (p *PoolSimulator) getAmountOut(amountIn *big.Int, tokenIn string) *big.Int {
-	var feePercent *big.Int
+// checkK is the pair's `require(_k(balances) >= _k(reserves), 'CamelotPair: K')`.
+func (p *PoolSimulator) checkK(balance0, balance1 *uint256.Int) error {
+	if !p.StableSwap { // xy >= k; a product past 256 bits beats one that fits
+		var kBefore, kAfter uint256.Int
+		_, afterOverflow := kAfter.MulOverflow(balance0, balance1)
+		if err := mul(&kBefore, &p.Info.Reserves[0], &p.Info.Reserves[1]); err != nil {
+			return err
+		} else if !afterOverflow && kAfter.Lt(&kBefore) {
+			return ErrInvalidK
+		}
+		return nil
+	}
+
+	var kBefore, kAfter uint256.Int
+	if err := errors.Join(
+		p._k(&kBefore, &p.Info.Reserves[0], &p.Info.Reserves[1]),
+		p._k(&kAfter, balance0, balance1),
+	); err != nil {
+		return err
+	} else if kAfter.Lt(&kBefore) {
+		return ErrInvalidK
+	}
+	return nil
+}
+
+// getAmountOut is zero when there is nothing to pay out.
+func (p *PoolSimulator) getAmountOut(amountIn *uint256.Int, tokenIn string) (*uint256.Int, error) {
+	var feePercent *uint256.Int
 
 	if strings.EqualFold(tokenIn, p.Info.Tokens[0]) {
 		feePercent = p.Token0FeePercent
@@ -240,121 +263,121 @@ func (p *PoolSimulator) getAmountOut(amountIn *big.Int, tokenIn string) *big.Int
 		feePercent = p.Token1FeePercent
 	}
 
-	return p._getAmountOut(amountIn, tokenIn, p.Info.Reserves[0], p.Info.Reserves[1], feePercent)
+	return p._getAmountOut(amountIn, tokenIn, &p.Info.Reserves[0], &p.Info.Reserves[1], feePercent)
 }
 
 func (p *PoolSimulator) _getAmountOut(
-	amountIn *big.Int,
+	amountIn *uint256.Int,
 	tokenIn string,
-	_reserve0 *big.Int,
-	_reserve1 *big.Int,
-	feePercent *big.Int,
-) *big.Int {
-	var tmp, tmp1, tmp2 big.Int
+	_reserve0 *uint256.Int,
+	_reserve1 *uint256.Int,
+	feePercent *uint256.Int,
+) (*uint256.Int, error) {
+	isSwapFrom0To1 := strings.EqualFold(tokenIn, p.Info.Tokens[0])
+	amountOut := new(uint256.Int)
+
 	if p.StableSwap {
-		amountIn = tmp.Sub(
-			amountIn,
-			tmp.Div(tmp.Mul(amountIn, feePercent), p.FeeDenominator),
-		)
-
-		xy := p._k(_reserve0, _reserve1)
-		_reserve0 = tmp1.Div(tmp1.Mul(_reserve0, bignumber.BONE), p.PrecisionMultiplier0)
-		_reserve1 = tmp2.Div(tmp2.Mul(_reserve1, bignumber.BONE), p.PrecisionMultiplier1)
-
-		var (
-			reserveA       *big.Int
-			reserveB       *big.Int
-			isSwapFrom0To1 = strings.EqualFold(tokenIn, p.Info.Tokens[0])
-		)
-
-		if isSwapFrom0To1 {
-			reserveA = _reserve0
-			reserveB = _reserve1
-			amountIn = amountIn.Div(amountIn.Mul(amountIn, bignumber.BONE), p.PrecisionMultiplier0)
-		} else {
-			reserveA = _reserve1
-			reserveB = _reserve0
-			amountIn = amountIn.Div(amountIn.Mul(amountIn, bignumber.BONE), p.PrecisionMultiplier1)
+		var in, fee, xy, x, y uint256.Int
+		if err := errors.Join(
+			mulDiv(&fee, amountIn, feePercent, p.FeeDenominator),
+			sub(&in, amountIn, &fee),
+			p._k(&xy, _reserve0, _reserve1),
+			mulDiv(&x, _reserve0, big256.BONE, p.PrecisionMultiplier0),
+			mulDiv(&y, _reserve1, big256.BONE, p.PrecisionMultiplier1),
+		); err != nil {
+			return nil, err
 		}
 
-		y := tmp.Sub(
-			reserveB,
-			p._getY(
-				amountIn.Add(amountIn, reserveA),
-				xy,
-				reserveB,
-			),
-		)
-
-		if isSwapFrom0To1 {
-			return tmp.Div(tmp.Mul(y, p.PrecisionMultiplier1), bignumber.BONE)
-		} else {
-			return tmp.Div(tmp.Mul(y, p.PrecisionMultiplier0), bignumber.BONE)
+		reserveA, reserveB := &x, &y
+		precisionIn, precisionOut := p.PrecisionMultiplier0, p.PrecisionMultiplier1
+		if !isSwapFrom0To1 {
+			reserveA, reserveB = &y, &x
+			precisionIn, precisionOut = precisionOut, precisionIn
 		}
+
+		if err := errors.Join(
+			mulDiv(&in, &in, big256.BONE, precisionIn),
+			add(&in, &in, reserveA),
+		); err != nil {
+			return nil, err
+		}
+
+		newY, err := p._getY(&in, &xy, reserveB)
+		if err != nil {
+			return nil, err
+		}
+		if newY.Gt(reserveB) { // nothing to pay out
+			return amountOut, nil
+		}
+
+		return amountOut, mulDiv(amountOut, newY.Sub(reserveB, newY), precisionOut, big256.BONE)
 	}
 
-	var (
-		reserveA *big.Int
-		reserveB *big.Int
-	)
-
-	if strings.EqualFold(tokenIn, p.Info.Tokens[0]) {
-		reserveA = _reserve0
-		reserveB = _reserve1
-	} else {
-		reserveA = _reserve1
-		reserveB = _reserve0
+	reserveA, reserveB := _reserve0, _reserve1
+	if !isSwapFrom0To1 {
+		reserveA, reserveB = _reserve1, _reserve0
 	}
 
-	amountIn = tmp.Mul(amountIn, tmp.Sub(p.FeeDenominator, feePercent))
-	return tmp.Div(
-		tmp1.Mul(amountIn, reserveB),
-		tmp2.Add(
-			tmp2.Mul(reserveA, p.FeeDenominator),
-			amountIn,
-		),
+	var in, denominator uint256.Int
+	if err := errors.Join(
+		sub(&in, p.FeeDenominator, feePercent),
+		mul(&in, amountIn, &in),
+		mul(&denominator, reserveA, p.FeeDenominator),
+		add(&denominator, &denominator, &in),
+	); err != nil {
+		return nil, err
+	}
+
+	return amountOut, mulDiv(amountOut, &in, reserveB, &denominator)
+}
+
+// _k is the stable curve's x3y+y3x over the balances scaled by their precision multipliers.
+func (p *PoolSimulator) _k(z, balance0, balance1 *uint256.Int) error {
+	var _x, _y, _a, _b, _c uint256.Int
+	return errors.Join(
+		mulDiv(&_x, balance0, big256.BONE, p.PrecisionMultiplier0),
+		mulDiv(&_y, balance1, big256.BONE, p.PrecisionMultiplier1),
+		mulDiv(&_a, &_x, &_y, big256.BONE),
+		mulDiv(&_b, &_x, &_x, big256.BONE),
+		mulDiv(&_c, &_y, &_y, big256.BONE),
+		add(&_b, &_b, &_c),
+		mulDiv(z, &_a, &_b, big256.BONE),
 	)
 }
 
-func (p *PoolSimulator) _k(balance0 *big.Int, balance1 *big.Int) *big.Int {
-	if p.StableSwap {
-		var _x, _y, _a big.Int
-		_x.Div(_x.Mul(balance0, bignumber.BONE), p.PrecisionMultiplier0)
-		_y.Div(_y.Mul(balance1, bignumber.BONE), p.PrecisionMultiplier1)
-		_a.Div(_a.Mul(&_x, &_y), bignumber.BONE)
-		_b := _x.Add(
-			_x.Div(_x.Mul(&_x, &_x), bignumber.BONE),
-			_y.Div(_y.Mul(&_y, &_y), bignumber.BONE),
-		)
+func (p *PoolSimulator) _getY(x0, xy, y *uint256.Int) (*uint256.Int, error) {
+	_y := new(uint256.Int).Set(y)
 
-		return _a.Div(_a.Mul(&_a, _b), bignumber.BONE)
-	}
-
-	return new(big.Int).Mul(balance0, balance1)
-}
-
-func (p *PoolSimulator) _getY(x0 *big.Int, xy *big.Int, y *big.Int) *big.Int {
-	var yPrev, _y, dy big.Int
-	_y.Set(y)
-	yPrev.Set(&_y)
+	var k, d, dy uint256.Int
 	for range 255 {
-		k := _f(x0, &_y)
+		if err := errors.Join(_f(&k, x0, _y), _d(&d, x0, _y)); err != nil {
+			return nil, err
+		}
 
 		// if k < xy { dy = (xy - k) * 1e18 / _d(x0, y); y+=dy; }
 		// else      { dy = (k - xy) * 1e18 / _d(x0, y); y-=dy; }
-		kGtXy := dy.Sub(xy, k).Sign() > 0
-		dy.Div(dy.Mul(dy.Abs(&dy), bignumber.BONE), _d(x0, &_y))
-		if kGtXy {
-			_y.Add(&_y, &dy)
+		below := k.Lt(xy)
+		if below {
+			dy.Sub(xy, &k)
 		} else {
-			_y.Sub(&_y, &dy)
+			dy.Sub(&k, xy)
+		}
+		if err := mulDiv(&dy, &dy, big256.BONE, &d); err != nil {
+			return nil, err
 		}
 
-		if yPrev.Abs(yPrev.Sub(&yPrev, &_y)).Cmp(bignumber.One) <= 0 {
-			return &_y
+		if below {
+			if err := add(_y, _y, &dy); err != nil {
+				return nil, err
+			}
+		} else if err := sub(_y, _y, &dy); err != nil {
+			return nil, err
 		}
-		yPrev.Set(&_y)
+
+		if dy.CmpUint64(1) <= 0 {
+			return _y, nil
+		}
 	}
 
-	return &_y
+	return _y, nil
 }

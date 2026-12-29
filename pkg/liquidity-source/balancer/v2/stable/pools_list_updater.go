@@ -2,7 +2,6 @@ package stable
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -194,11 +193,8 @@ func (u *PoolsListUpdater) initPool(subgraphPool *shared.SubgraphPool, vault str
 func _getPoolSpecialization(poolID string) (uint8, error) {
 	// uint256(poolId >> (10 * 8)) & (2**(2 * 8) - 1);
 
-	value := new(big.Int).SetBytes(common.FromHex(poolID))
-	value = new(big.Int).And(
-		new(big.Int).Rsh(value, 80),
-		big.NewInt(65535),
-	)
+	value := new(uint256.Int).SetBytes(common.FromHex(poolID))
+	value.And(value.Rsh(value, 80), uint256.NewInt(65535))
 
 	return uint8(value.Uint64()), nil
 }

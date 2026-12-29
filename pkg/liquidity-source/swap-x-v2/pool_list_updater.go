@@ -2,7 +2,6 @@ package swapxv2
 
 import (
 	"context"
-	"errors"
 	"math/big"
 	"time"
 
@@ -72,7 +71,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			Warn("getOffset failed")
 	}
 
-	batchSize := u.getBatchSize(int(poolFactoryData.AllPairsLength.Int64()), u.config.NewPoolLimit, offset)
+	batchSize := u.getBatchSize(int(poolFactoryData.AllPairsLength.Uint64()), u.config.NewPoolLimit, offset)
 
 	poolAddresses, err := u.listPoolAddresses(ctx, offset, batchSize)
 	if err != nil {
@@ -163,7 +162,7 @@ func (u *PoolsListUpdater) listPoolAddresses(ctx context.Context, offset int, ba
 	listPoolAddressesRequest := u.ethrpcClient.NewRequest().SetContext(ctx)
 
 	for i := range batchSize {
-		index := big.NewInt(int64(offset + i))
+		index := uint256.NewInt(uint64(offset + i))
 
 		listPoolAddressesRequest.AddCall(&ethrpc.Call{
 			ABI:    factoryABI,
@@ -255,9 +254,9 @@ func (u *PoolsListUpdater) initPools(
 func (u *PoolsListUpdater) listPoolData(
 	ctx context.Context,
 	poolAddresses []common.Address,
-) ([]velodromev2.PoolMetadata, *big.Int, *big.Int, *big.Int, error) {
+) ([]velodromev2.PoolMetadata, *uint256.Int, *uint256.Int, *big.Int, error) {
 	var (
-		stableFee, volatileFee *big.Int
+		stableFee, volatileFee *uint256.Int
 
 		poolMetadataList = make([]velodromev2.PoolMetadata, len(poolAddresses))
 	)
@@ -307,7 +306,7 @@ func (u *PoolsListUpdater) newMetadata(newOffset int) ([]byte, error) {
 	return metadataBytes, nil
 }
 
-func (u *PoolsListUpdater) newExtra(isPaused bool, fee *big.Int) ([]byte, error) {
+func (u *PoolsListUpdater) newExtra(isPaused bool, fee *uint256.Int) ([]byte, error) {
 	extra := velodromev2.PoolExtra{
 		IsPaused: isPaused,
 		Fee:      fee.Uint64(),
@@ -317,20 +316,10 @@ func (u *PoolsListUpdater) newExtra(isPaused bool, fee *big.Int) ([]byte, error)
 }
 
 func (u *PoolsListUpdater) newStaticExtra(poolMetadata velodromev2.PoolMetadata) ([]byte, error) {
-	decimal0, overflow := uint256.FromBig(poolMetadata.Dec0)
-	if overflow {
-		return nil, errors.New("dec0 overflow")
-	}
-
-	decimal1, overflow := uint256.FromBig(poolMetadata.Dec1)
-	if overflow {
-		return nil, errors.New("dec1 overflow")
-	}
-
 	staticExtra := velodromev2.PoolStaticExtra{
 		FeePrecision: u.config.FeePrecision,
-		Decimal0:     decimal0,
-		Decimal1:     decimal1,
+		Decimal0:     poolMetadata.Dec0,
+		Decimal1:     poolMetadata.Dec1,
 		Stable:       poolMetadata.St,
 	}
 

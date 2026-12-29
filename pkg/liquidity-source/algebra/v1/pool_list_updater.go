@@ -3,7 +3,7 @@ package algebrav1
 import (
 	"context"
 	"fmt"
-	"math/big"
+	"strconv"
 
 	"github.com/KyberNetwork/kutils"
 	"github.com/KyberNetwork/logger"
@@ -31,7 +31,7 @@ func NewPoolsListUpdater(
 	}
 }
 
-func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAtTimestamp *big.Int, lastPoolIds []string, first, skip int) ([]SubgraphPool, error) {
+func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAtTimestamp uint64, lastPoolIds []string, first, skip int) ([]SubgraphPool, error) {
 	allowSubgraphError := d.config.AllowSubgraphError
 
 	req := graphqlpkg.NewRequest(getPoolsListQuery(allowSubgraphError, lastCreatedAtTimestamp, lastPoolIds, first, skip))
@@ -83,8 +83,8 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	// Track the last pool's CreatedAtTimestamp
 	var lastPoolIds []string
 	lastCreatedAtTimestampStr := subgraphPools[numSubgraphPools-1].CreatedAtTimestamp
-	lastCreatedAtTimestamp, ok := new(big.Int).SetString(lastCreatedAtTimestampStr, 10)
-	if !ok {
+	lastCreatedAtTimestamp, err := strconv.ParseUint(lastCreatedAtTimestampStr, 10, 64)
+	if err != nil {
 		return nil, metadataBytes, fmt.Errorf("invalid CreatedAtTimestamp: %v, pool: %v",
 			lastCreatedAtTimestampStr, subgraphPools[numSubgraphPools-1].ID)
 	}

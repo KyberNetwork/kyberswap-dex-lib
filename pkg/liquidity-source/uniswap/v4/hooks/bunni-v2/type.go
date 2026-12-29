@@ -1,7 +1,7 @@
 package bunniv2
 
 import (
-	"math/big"
+	"github.com/KyberNetwork/int256"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -127,8 +127,8 @@ type PoolState struct {
 }
 
 type Slot0RPC struct {
-	SqrtPriceX96       *big.Int
-	Tick               *big.Int
+	SqrtPriceX96       *uint256.Int
+	Tick               int32
 	LastSwapTimestamp  uint32
 	LastSurgeTimestamp uint32
 }
@@ -136,10 +136,10 @@ type Slot0RPC struct {
 type BidRPC struct {
 	Data struct {
 		Manager  common.Address
-		BlockIdx *big.Int
+		BlockIdx *uint256.Int
 		Payload  [6]byte
-		Rent     *big.Int
-		Deposit  *big.Int
+		Rent     *uint256.Int
+		Deposit  *uint256.Int
 	}
 }
 type PoolStateRPC struct {
@@ -147,26 +147,26 @@ type PoolStateRPC struct {
 		LiquidityDensityFunction common.Address
 		BunniToken               common.Address
 		Hooklet                  common.Address
-		TwapSecondsAgo           *big.Int
+		TwapSecondsAgo           uint32
 		LdfParams                [32]byte
 		HookParams               []byte
 		Vault0                   common.Address
 		Vault1                   common.Address
 		LdfType                  uint8
-		MinRawTokenRatio0        *big.Int
-		TargetRawTokenRatio0     *big.Int
-		MaxRawTokenRatio0        *big.Int
-		MinRawTokenRatio1        *big.Int
-		TargetRawTokenRatio1     *big.Int
-		MaxRawTokenRatio1        *big.Int
+		MinRawTokenRatio0        *uint256.Int
+		TargetRawTokenRatio0     *uint256.Int
+		MaxRawTokenRatio0        *uint256.Int
+		MinRawTokenRatio1        *uint256.Int
+		TargetRawTokenRatio1     *uint256.Int
+		MaxRawTokenRatio1        *uint256.Int
 		Currency0Decimals        uint8
 		Currency1Decimals        uint8
 		Vault0Decimals           uint8
 		Vault1Decimals           uint8
-		RawBalance0              *big.Int
-		RawBalance1              *big.Int
-		Reserve0                 *big.Int
-		Reserve1                 *big.Int
+		RawBalance0              *uint256.Int
+		RawBalance1              *uint256.Int
+		Reserve0                 *uint256.Int
+		Reserve1                 *uint256.Int
 		IdleBalance              [32]byte
 	}
 }
@@ -176,38 +176,38 @@ type LegacyPoolStateRPC struct {
 		LiquidityDensityFunction common.Address
 		BunniToken               common.Address
 		Hooklet                  common.Address
-		TwapSecondsAgo           *big.Int
+		TwapSecondsAgo           uint32
 		LdfParams                [32]byte
 		HookParams               []byte
 		Vault0                   common.Address
 		Vault1                   common.Address
 		LdfType                  uint8
-		MinRawTokenRatio0        *big.Int
-		TargetRawTokenRatio0     *big.Int
-		MaxRawTokenRatio0        *big.Int
-		MinRawTokenRatio1        *big.Int
-		TargetRawTokenRatio1     *big.Int
-		MaxRawTokenRatio1        *big.Int
-		RawBalance0              *big.Int
-		RawBalance1              *big.Int
-		Reserve0                 *big.Int
-		Reserve1                 *big.Int
+		MinRawTokenRatio0        *uint256.Int
+		TargetRawTokenRatio0     *uint256.Int
+		MaxRawTokenRatio0        *uint256.Int
+		MinRawTokenRatio1        *uint256.Int
+		TargetRawTokenRatio1     *uint256.Int
+		MaxRawTokenRatio1        *uint256.Int
+		RawBalance0              *uint256.Int
+		RawBalance1              *uint256.Int
+		Reserve0                 *uint256.Int
+		Reserve1                 *uint256.Int
 		IdleBalance              [32]byte
 	}
 }
 
 type SwapResult struct {
 	Success             bool
-	UpdatedSqrtPriceX96 *big.Int
-	UpdatedTick         *big.Int
-	InputAmount         *big.Int
-	OutputAmount        *big.Int
-	SwapFee             *big.Int
-	TotalLiquidity      *big.Int
+	UpdatedSqrtPriceX96 *uint256.Int
+	UpdatedTick         int32
+	InputAmount         *uint256.Int
+	OutputAmount        *uint256.Int
+	SwapFee             uint32
+	TotalLiquidity      *uint256.Int
 }
 
 type SwapParams struct {
 	ZeroForOne        bool
-	AmountSpecified   *big.Int
-	SqrtPriceLimitX96 *big.Int
+	AmountSpecified   *int256.Int
+	SqrtPriceLimitX96 *uint256.Int
 }

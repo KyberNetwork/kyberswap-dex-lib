@@ -1,22 +1,22 @@
 package sd59x18
 
-import "math/big"
+import "github.com/holiman/uint256"
 
-func ConvertSD59x18(x *big.Int) (*SD59x18, error) {
-	if x.Cmp(new(big.Int).Quo(uMIN_SD59x18, uUNIT)) < 0 {
+func ConvertSD59x18(x *uint256.Int) (*SD59x18, error) {
+	if x.Slt(uMIN_CONVERT) {
 		return nil, Err_PRBMath_SD59x18_Convert_Underflow
 	}
 
-	if x.Cmp(new(big.Int).Quo(uMAX_SD59x18, uUNIT)) > 0 {
+	if x.Sgt(uMAX_CONVERT) {
 		return nil, Err_PRBMath_SD59x18_Convert_Overflow
 	}
 
-	value := new(big.Int).Mul(x, uUNIT)
+	z := new(SD59x18)
+	z.value.Mul(x, uUNIT)
 
-	return &SD59x18{value}, nil
-
+	return z, nil
 }
 
-func ConvertBI(x *SD59x18) *big.Int {
-	return new(big.Int).Quo(x.value, uUNIT)
+func ConvertBI(x *SD59x18) *uint256.Int {
+	return new(uint256.Int).SDiv(&x.value, uUNIT)
 }

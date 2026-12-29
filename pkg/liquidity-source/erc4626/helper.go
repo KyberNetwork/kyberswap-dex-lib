@@ -1,8 +1,6 @@
 package erc4626
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -12,7 +10,7 @@ import (
 // GetClosestRate converts amount using rates sampled at PrefetchAmounts (rates[i] = preview(PrefetchAmounts[i])).
 // It interpolates linearly between samples, through (0, 0) below the first one and at the last sample's rate
 // beyond the last one. isExactOut: amount is an amountOut, and it returns the min amountIn converting to at least
-// amount; CalcAmountIn reverses exact-in, so both directions must share this one curve.
+// amount; CalcAmtIn reverses exact-in, so both directions must share this one curve.
 func GetClosestRate(rates []*uint256.Int, amount *uint256.Int, isExactOut bool) (*uint256.Int, error) {
 	xLo, yLo := u256.U0, u256.U0
 	var sampled bool
@@ -75,18 +73,17 @@ func interpolateAmountIn(xLo, yLo, xHi, yHi, y *uint256.Int) *uint256.Int {
 // maxRedeem stays "0", and so does the redeem side of a vault with no redeem gas (redeem unsupported).
 // Without a usable ratio, a limit is kept as is.
 func Reserves(cfg VaultCfg, s *PoolState) entity.PoolReserves {
-	var supply, assets, lim, out uint256.Int
+	var supply, assets, out uint256.Int
 	if s.TotalSupply != nil {
-		supply.SetFromBig(s.TotalSupply)
+		supply = *s.TotalSupply
 	}
 	if s.TotalAssets != nil {
-		assets.SetFromBig(s.TotalAssets)
+		assets = *s.TotalAssets
 	}
 	canConvert := s.TotalSupply != nil && !assets.IsZero()
 	// convert returns limit * num / denom (512-bit product), saturating at 2^256-1 on overflow.
-	convert := func(limit *big.Int, num, denom *uint256.Int) string {
-		lim.SetFromBig(limit)
-		if _, overflow := out.MulDivOverflow(&lim, num, denom); overflow {
+	convert := func(limit, num, denom *uint256.Int) string {
+		if _, overflow := out.MulDivOverflow(limit, num, denom); overflow {
 			out.SetAllOne()
 		}
 		return out.Dec()
@@ -97,7 +94,7 @@ func Reserves(cfg VaultCfg, s *PoolState) entity.PoolReserves {
 	case s.MaxDeposit != nil && canConvert:
 		shares = convert(s.MaxDeposit, &supply, &assets)
 	case s.MaxDeposit != nil:
-		shares = s.MaxDeposit.String()
+		shares = s.MaxDeposit.Dec()
 	case s.TotalSupply != nil:
 		shares = supply.Dec()
 	default: // totalSupply read failed: fall back to totalAssets
@@ -109,7 +106,7 @@ func Reserves(cfg VaultCfg, s *PoolState) entity.PoolReserves {
 	case s.MaxRedeem != nil && canConvert && !supply.IsZero():
 		assetOut = convert(s.MaxRedeem, &assets, &supply)
 	case s.MaxRedeem != nil:
-		assetOut = s.MaxRedeem.String()
+		assetOut = s.MaxRedeem.Dec()
 	case s.TotalSupply != nil:
 		assetOut = assets.Dec()
 	default:

@@ -23,7 +23,7 @@ func TestExtsloadMatchesStateView(t *testing.T) {
 
 	s0 := decodeSlot0(common.HexToHash("0x000000000000000000020b3c000000000000032a08d26598f58e25a4791893af"))
 	assert.Equal(t, "64177541870835417273859426522031", s0.SqrtPriceX96.String()) // StateView getSlot0
-	assert.Equal(t, int64(133948), s0.Tick.Int64())
+	assert.Equal(t, int32(133948), *s0.Tick)
 	assert.Zero(t, s0.ProtocolFee)
 	assert.Zero(t, s0.LpFee)
 
@@ -32,7 +32,7 @@ func TestExtsloadMatchesStateView(t *testing.T) {
 
 	gross, net := decodeTickInfo(common.HexToHash("0x00000000000024bb40a83584267f919a00000000000024bb40a83584267f919a"))
 	assert.Equal(t, "173459393557747126473114", gross.String())
-	assert.Equal(t, "173459393557747126473114", net.String())
+	assert.Equal(t, "173459393557747126473114", net.Dec())
 }
 
 func TestExtsloadSignedFields(t *testing.T) {
@@ -40,10 +40,10 @@ func TestExtsloadSignedFields(t *testing.T) {
 
 	// lpFee 3000 | protocolFee 0x123 | tick -5 | sqrt 1
 	s0 := decodeSlot0(common.HexToHash("0x000000000bb8000123fffffb0000000000000000000000000000000000000001"))
-	assert.Equal(t, int64(-5), s0.Tick.Int64())
+	assert.Equal(t, int32(-5), *s0.Tick)
 	assert.Equal(t, uint32(0x123), s0.ProtocolFee)
 	assert.Equal(t, uint32(3000), s0.LpFee)
-	assert.Equal(t, int64(1), s0.SqrtPriceX96.Int64())
+	assert.Equal(t, uint64(1), s0.SqrtPriceX96.Uint64())
 
 	// lpFee 1_000_000 (0x0f4240) spans bits 208-231, above 16 bits
 	s0 = decodeSlot0(common.HexToHash("0x000f4240000000fffffb0000000000000000000000000000000000000001"))
@@ -54,8 +54,8 @@ func TestExtsloadSignedFields(t *testing.T) {
 	new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(7)).FillBytes(neg[:16])
 	neg[31] = 7
 	gross, net := decodeTickInfo(neg)
-	require.Equal(t, int64(7), gross.Int64())
-	assert.Equal(t, int64(-7), net.Int64())
+	require.Equal(t, uint64(7), gross.Uint64())
+	assert.Equal(t, "-7", net.Dec())
 
 	// negative ticks hash as sign-extended int256
 	base := stateSlot(common.HexToHash("0x01"))

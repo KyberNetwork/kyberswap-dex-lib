@@ -4,16 +4,12 @@ import (
 	"bytes"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/samber/lo"
 )
 
 var (
 	DexV2ABI     abi.ABI
 	LiquidityABI abi.ABI
 	ResolverABI  abi.ABI
-
-	DexV2PoolFilterer *FluidDexV2Filterer
 )
 
 func init() {
@@ -33,6 +29,4 @@ func init() {
 			panic(err)
 		}
 	}
-
-	DexV2PoolFilterer = lo.Must(NewFluidDexV2Filterer(common.Address{}, nil))
 }

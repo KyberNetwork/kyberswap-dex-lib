@@ -1,7 +1,6 @@
 package tickerdualpool
 
 import (
-	"math/big"
 	"testing"
 
 	wiremsgpack "github.com/KyberNetwork/msgpack/v5"
@@ -35,8 +34,8 @@ func localSimulator(t *testing.T, snapshots ...Snapshot) *uniswapv4.PoolSimulato
 	state := seed.State
 	snapshot, err := json.Marshal(seed)
 	require.NoError(t, err)
-	fetch := uniswapv4.FetchRPCResult{Liquidity: big.NewInt(0), TickSpacing: 10,
-		Slot0: uniswapv4.Slot0Data{SqrtPriceX96: state.Pool.SqrtPriceX96.ToBig(), Tick: big.NewInt(0), LpFee: 2000}, HookExtra: snapshot}
+	fetch := uniswapv4.FetchRPCResult{Liquidity: uint256.NewInt(0), TickSpacing: 10,
+		Slot0: uniswapv4.Slot0Data{SqrtPriceX96: state.Pool.SqrtPriceX96.Clone(), Tick: new(int32), LpFee: 2000}, HookExtra: snapshot}
 	extra, err := json.Marshal(fetch.ToExtra([]uniswapv4.Tick{}))
 	require.NoError(t, err)
 	static, err := json.Marshal(uniswapv4.StaticExtra{Fee: 2000, TickSpacing: 10, HooksAddress: address})

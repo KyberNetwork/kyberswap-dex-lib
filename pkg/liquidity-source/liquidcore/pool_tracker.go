@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
@@ -56,8 +57,8 @@ func (t *PoolTracker) getNewPoolState(
 	defer logger.Infof("finished getting new state for pool %v", p.Address)
 
 	var reserves struct {
-		Reserve0 *big.Int
-		Reserve1 *big.Int
+		Reserve0 *uint256.Int
+		Reserve1 *uint256.Int
 	}
 
 	token0, token1 := common.HexToAddress(p.Tokens[0].Address), common.HexToAddress(p.Tokens[1].Address)
@@ -74,8 +75,14 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
-	points0 := ladder.SamplePoints(p, 0, reserves.Reserve0, reserves.Reserve1)
-	points1 := ladder.SamplePoints(p, 1, reserves.Reserve1, reserves.Reserve0)
+	// getReserves reverts while the venue is down: zero reserves keep the pool from quoting.
+	if reserves.Reserve0 == nil || reserves.Reserve1 == nil {
+		reserves.Reserve0, reserves.Reserve1 = new(uint256.Int), new(uint256.Int)
+	}
+
+	// An unscalable grid is empty, so that direction quotes nothing.
+	points0, _ := ladder.SamplePointsU256(p, 0, reserves.Reserve0, reserves.Reserve1)
+	points1, _ := ladder.SamplePointsU256(p, 1, reserves.Reserve1, reserves.Reserve0)
 	ladders, err := t.probeQuotes(ctx, p.Address, overrides, resp.BlockNumber, token0, token1, points0, points1)
 	if err != nil {
 		logger.Errorf("failed to probe quotes: %v", err)
@@ -90,7 +97,7 @@ func (t *PoolTracker) getNewPoolState(
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
 	p.BlockNumber = resp.BlockNumber.Uint64()
-	p.Reserves = ladder.ZeroUnquotedReserves(entity.PoolReserves{reserves.Reserve0.String(), reserves.Reserve1.String()}, ladders)
+	p.Reserves = ladder.ZeroUnquotedReserves(entity.PoolReserves{reserves.Reserve0.Dec(), reserves.Reserve1.Dec()}, ladders)
 
 	return p, nil
 }
@@ -101,9 +108,9 @@ func (t *PoolTracker) probeQuotes(
 	overrides map[common.Address]gethclient.OverrideAccount,
 	blockNumber *big.Int,
 	token0, token1 common.Address,
-	points0, points1 []*big.Int,
+	points0, points1 []*uint256.Int,
 ) ([2][]ladder.Point, error) {
-	var amountsOut0, amountsOut1 []*big.Int
+	var amountsOut0, amountsOut1 []*uint256.Int
 
 	req := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
 	if len(points0) > 0 {
@@ -130,7 +137,7 @@ func (t *PoolTracker) probeQuotes(
 	}
 
 	return [2][]ladder.Point{
-		ladder.CollectLadder(points0, amountsOut0),
-		ladder.CollectLadder(points1, amountsOut1),
+		ladder.CollectLadderU256(points0, amountsOut0),
+		ladder.CollectLadderU256(points1, amountsOut1),
 	}, nil
 }

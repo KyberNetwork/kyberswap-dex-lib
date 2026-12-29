@@ -33,19 +33,19 @@ func SimulateBuy(tokensSold, realUsdcReserve, grossUsdcIn *uint256.Int) BuyResul
 	}
 
 	fee := big256.MulDivDown(new(uint256.Int), grossUsdcIn, uTradeFeeBps, uFeeDenominator)
-	netIn := new(uint256.Int).Sub(grossUsdcIn, fee)
+	netIn := new(uint256.Int).Sub(grossUsdcIn, fee) // fee is a fraction of grossUsdcIn
 
 	currentUsdc := new(uint256.Int).Add(virtualUsdcReserve, realUsdcReserve)
-	currentTokens := new(uint256.Int).Sub(virtualTokenReserve, tokensSold)
+	currentTokens := new(uint256.Int).Sub(virtualTokenReserve, tokensSold) // tokensSold < curveSupply <= virtualTokenReserve
 
 	newUsdcReserve := new(uint256.Int).Add(currentUsdc, netIn)
 	newTokenReserve := new(uint256.Int).Div(kConstant, newUsdcReserve)
 	if newTokenReserve.Cmp(currentTokens) > 0 { // cannot happen with netIn >= 0; defensive
 		return r
 	}
-	desiredOut := new(uint256.Int).Sub(currentTokens, newTokenReserve)
+	desiredOut := new(uint256.Int).Sub(currentTokens, newTokenReserve) // newTokenReserve <= currentTokens, checked above
 
-	maxOut := new(uint256.Int).Sub(curveSupply, tokensSold)
+	maxOut := new(uint256.Int).Sub(curveSupply, tokensSold) // tokensSold < curveSupply, checked above
 
 	if desiredOut.Cmp(maxOut) <= 0 {
 		r.TokensOut = desiredOut
@@ -54,9 +54,9 @@ func SimulateBuy(tokensSold, realUsdcReserve, grossUsdcIn *uint256.Int) BuyResul
 		return r
 	}
 
-	capTokenReserve := new(uint256.Int).Sub(currentTokens, maxOut)
+	capTokenReserve := new(uint256.Int).Sub(currentTokens, maxOut) // maxOut < desiredOut <= currentTokens
 	capUsdcReserve := big256.DivUp(kConstant, capTokenReserve)
-	actualNet := new(uint256.Int).Sub(capUsdcReserve, currentUsdc)
+	actualNet := new(uint256.Int).Sub(capUsdcReserve, currentUsdc) // fewer tokens left means capUsdcReserve >= currentUsdc
 	denominator := uint256.NewInt(feeDenominator - tradeFeeBps)
 	actualGross := big256.MulDivUp(new(uint256.Int), actualNet, uFeeDenominator, denominator)
 	if actualGross.Cmp(grossUsdcIn) > 0 {
@@ -67,7 +67,7 @@ func SimulateBuy(tokensSold, realUsdcReserve, grossUsdcIn *uint256.Int) BuyResul
 	r.TokensOut = maxOut
 	r.ActualGross = actualGross
 	r.Fee = actualFee
-	r.Refund = new(uint256.Int).Sub(grossUsdcIn, actualGross)
+	r.Refund = new(uint256.Int).Sub(grossUsdcIn, actualGross) // actualGross <= grossUsdcIn: the cap needs less net
 	return r
 }
 
@@ -84,21 +84,21 @@ func SimulateSell(tokensSold, realUsdcReserve, tokensIn *uint256.Int) SellResult
 	}
 
 	currentUsdc := new(uint256.Int).Add(virtualUsdcReserve, realUsdcReserve)
-	currentTokens := new(uint256.Int).Sub(virtualTokenReserve, tokensSold)
+	currentTokens := new(uint256.Int).Sub(virtualTokenReserve, tokensSold) // tokensSold <= curveSupply on chain
 
 	newTokenReserve := new(uint256.Int).Add(currentTokens, in)
 	newUsdcReserve := new(uint256.Int).Div(kConstant, newTokenReserve)
 	if newUsdcReserve.Cmp(currentUsdc) >= 0 {
 		return r
 	}
-	grossOut := new(uint256.Int).Sub(currentUsdc, newUsdcReserve)
+	grossOut := new(uint256.Int).Sub(currentUsdc, newUsdcReserve) // newUsdcReserve < currentUsdc, checked above
 	if grossOut.Cmp(realUsdcReserve) > 0 {
 		grossOut = new(uint256.Int).Set(realUsdcReserve)
 	}
 
 	fee := big256.MulDivDown(new(uint256.Int), grossOut, uTradeFeeBps, uFeeDenominator)
 	r.GrossOut = grossOut
-	r.UsdcOut = new(uint256.Int).Sub(grossOut, fee)
+	r.UsdcOut = new(uint256.Int).Sub(grossOut, fee) // fee is a fraction of grossOut
 	r.Fee = fee
 	return r
 }

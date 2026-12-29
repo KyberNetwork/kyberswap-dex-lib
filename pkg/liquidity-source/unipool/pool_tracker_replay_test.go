@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -349,8 +351,8 @@ func TestTrackerReplay_ReadsAtTheChainHead(t *testing.T) {
 	require.NotNil(t, extra.Lending)
 	assert.False(t, extra.Lending.VaultPaused)
 	// Kyber reads as reserves what a swap can take out: the reserves less the tokens lent out of the pair
-	assert.Equal(t, entity.PoolReserves{new(big.Int).Sub(extra.Reserve0, extra.TotalBorrowed0).String(),
-		new(big.Int).Sub(extra.Reserve1, extra.TotalBorrowed1).String()}, p.Reserves)
+	assert.Equal(t, entity.PoolReserves{new(uint256.Int).Sub(extra.Reserve0, extra.TotalBorrowed0).Dec(),
+		new(uint256.Int).Sub(extra.Reserve1, extra.TotalBorrowed1).Dec()}, p.Reserves)
 	assert.Positive(t, extra.TotalBorrowed0.Sign())
 	assert.Positive(t, extra.TotalBorrowed1.Sign())
 

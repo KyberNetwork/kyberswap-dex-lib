@@ -1,6 +1,6 @@
 package gmxglp
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 const (
 	secondaryPriceFeedVersion1 SecondaryPriceFeedVersion = 1
@@ -35,9 +35,9 @@ type SecondaryPriceFeedVersion int
 
 type gmxGlpSwapInfo struct {
 	calcAmountOutType       string
-	mintAmount              *big.Int
-	amountAfterFees         *big.Int
-	redemptionAmount        *big.Int
-	usdgAmount              *big.Int
+	mintAmount              *uint256.Int
+	amountAfterFees         *uint256.Int
+	redemptionAmount        *uint256.Int
+	usdgAmount              *uint256.Int
 	yearnTokenVaultModified *YearnTokenVault
 }

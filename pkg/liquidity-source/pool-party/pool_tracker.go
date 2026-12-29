@@ -2,13 +2,13 @@ package poolparty
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	sourcePool "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -47,7 +47,7 @@ func (d *PoolTracker) GetNewPoolState(
 		"dexID":       d.config.DexID,
 	})
 
-	var rateToETH, balanceOf *big.Int
+	var rateToETH, balanceOf *uint256.Int
 
 	req := d.ethrpcClient.NewRequest().SetContext(ctx)
 
@@ -78,9 +78,13 @@ func (d *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 
+	if balanceOf == nil {
+		return p, ErrBalanceCallFailed
+	}
+
 	poolStatus := poolStatusActive
 	isVisible := true
-	if balanceOf.Sign() == 0 {
+	if balanceOf.IsZero() {
 		poolStatus = poolStatusCanceled
 		isVisible = false
 	}

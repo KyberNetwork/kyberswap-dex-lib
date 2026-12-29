@@ -1,9 +1,8 @@
 package helper
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type AmountMode uint
@@ -37,18 +36,18 @@ var (
 )
 
 type TakerTraits struct {
-	flags       *big.Int
+	flags       *uint256.Int
 	receiver    *common.Address
 	extension   *Extension
 	interaction *Interaction
 }
 
 type TakerTraitsOptions struct {
-	IsMakingAmount  bool     `json:"is_making_amount"`
-	UnwrapWeth      bool     `json:"unwrap_weth"`
-	SkipOrderPermit bool     `json:"skip_order_permit"`
-	UsePermit2      bool     `json:"use_permit2"`
-	Threshold       *big.Int `json:"threshold"`
+	IsMakingAmount  bool         `json:"is_making_amount"`
+	UnwrapWeth      bool         `json:"unwrap_weth"`
+	SkipOrderPermit bool         `json:"skip_order_permit"`
+	UsePermit2      bool         `json:"use_permit2"`
+	Threshold       *uint256.Int `json:"threshold"`
 }
 
 func boolToBit(b bool) uint {
@@ -59,7 +58,7 @@ func boolToBit(b bool) uint {
 }
 
 func NewTakerTraits(
-	flags *big.Int, receiver *common.Address, extension *Extension, interaction *Interaction,
+	flags *uint256.Int, receiver *common.Address, extension *Extension, interaction *Interaction,
 ) *TakerTraits {
 	return &TakerTraits{
 		flags:       flags,
@@ -71,7 +70,7 @@ func NewTakerTraits(
 
 func NewDefaultTakerTraits() *TakerTraits {
 	return &TakerTraits{
-		flags: new(big.Int),
+		flags: new(uint256.Int),
 	}
 }
 
@@ -86,50 +85,50 @@ func (t *TakerTraits) Decode() TakerTraitsOptions {
 }
 
 func (t *TakerTraits) SetAmountMode(mode AmountMode) *TakerTraits {
-	t.flags.SetBit(t.flags, makerAmountFlag, uint(mode))
+	setBit(t.flags, makerAmountFlag, uint(mode))
 	return t
 }
 
 func (t *TakerTraits) IsMakingAmount() bool {
-	return t.flags.Bit(makerAmountFlag) != 0
+	return getBit(t.flags, makerAmountFlag) != 0
 }
 
 func (t *TakerTraits) SetUnwrapWeth(unwrap bool) *TakerTraits {
-	t.flags.SetBit(t.flags, unwrapWethFlag, boolToBit(unwrap))
+	setBit(t.flags, unwrapWethFlag, boolToBit(unwrap))
 	return t
 }
 
 func (t *TakerTraits) UnwrapWeth() bool {
-	return t.flags.Bit(unwrapWethFlag) != 0
+	return getBit(t.flags, unwrapWethFlag) != 0
 }
 
 func (t *TakerTraits) SetSkipOrderPermit(skip bool) *TakerTraits {
-	t.flags.SetBit(t.flags, skipOrderPermitFlag, boolToBit(skip))
+	setBit(t.flags, skipOrderPermitFlag, boolToBit(skip))
 	return t
 }
 
 func (t *TakerTraits) SkipOrderPermit() bool {
-	return t.flags.Bit(skipOrderPermitFlag) != 0
+	return getBit(t.flags, skipOrderPermitFlag) != 0
 }
 
 func (t *TakerTraits) SetUsePermit2(use bool) *TakerTraits {
-	t.flags.SetBit(t.flags, usePermit2Flag, boolToBit(use))
+	setBit(t.flags, usePermit2Flag, boolToBit(use))
 	return t
 }
 
 func (t *TakerTraits) UsePermit2() bool {
-	return t.flags.Bit(usePermit2Flag) != 0
+	return getBit(t.flags, usePermit2Flag) != 0
 }
 
 // SetAmountThreshold sets threshold amount.
 // In taker amount mode: the minimum amount a taker agrees to receive in exchange for a taking amount.
 // In maker amount mode: the maximum amount a taker agrees to give in exchange for a making amount.
-func (t *TakerTraits) SetAmountThreshold(threshold *big.Int) *TakerTraits {
+func (t *TakerTraits) SetAmountThreshold(threshold *uint256.Int) *TakerTraits {
 	setMask(t.flags, amountThresholdMask, threshold)
 	return t
 }
 
-func (t *TakerTraits) AmountThreshold() *big.Int {
+func (t *TakerTraits) AmountThreshold() *uint256.Int {
 	return getMask(t.flags, amountThresholdStart, amountThresholdEnd)
 }
 
@@ -145,7 +144,7 @@ func (t *TakerTraits) SetInteraction(interaction Interaction) *TakerTraits {
 	return t
 }
 
-func (t *TakerTraits) Encode() (*big.Int, []byte) {
+func (t *TakerTraits) Encode() (*uint256.Int, []byte) {
 	var extension, interaction []byte
 	if t.extension != nil {
 		extension = t.extension.Encode()
@@ -154,14 +153,14 @@ func (t *TakerTraits) Encode() (*big.Int, []byte) {
 		interaction = t.interaction.Encode()
 	}
 
-	flags := new(big.Int).Set(t.flags)
+	flags := new(uint256.Int).Set(t.flags)
 	if t.receiver != nil {
-		flags.SetBit(flags, argsHasReceiver, 1)
+		setBit(flags, argsHasReceiver, 1)
 	}
 
 	// Set length for extension and interaction.
-	setMask(flags, argsExtensionLenMask, big.NewInt(int64(len(extension))))
-	setMask(flags, argsInteractionLenMask, big.NewInt(int64(len(interaction))))
+	setMask(flags, argsExtensionLenMask, uint256.NewInt(uint64(len(extension))))
+	setMask(flags, argsInteractionLenMask, uint256.NewInt(uint64(len(interaction))))
 
 	var args []byte
 	if t.receiver == nil {

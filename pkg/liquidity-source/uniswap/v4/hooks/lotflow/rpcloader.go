@@ -5,11 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"sync"
 	"time"
 
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -85,7 +85,7 @@ func newRPCLoader(ctx context.Context, c *rpc.Client, mc *multicaller, block, ho
 	if err != nil {
 		return nil, err
 	}
-	l.UsdgDec = int(w.Int64())
+	l.UsdgDec = int(w.Uint64())
 	if cfg.Usdg == "" {
 		cfg.Usdg = l.Usdg
 	}
@@ -103,16 +103,13 @@ func newRPCLoader(ctx context.Context, c *rpc.Client, mc *multicaller, block, ho
 
 func sel(sig string) []byte { return crypto.Keccak256([]byte(sig))[:4] }
 
-func encWord(v *big.Int) []byte {
-	b := make([]byte, 32)
-	if v.Sign() >= 0 {
-		v.FillBytes(b)
-		return b
-	}
-	t := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 256), v)
-	t.FillBytes(b)
-	return b
+func encWord(v *uint256.Int) []byte {
+	b := v.Bytes32()
+	return b[:]
 }
+
+// encInt is the two's-complement word of a signed value.
+func encInt(v int64) []byte { return encWord(unsignedOf(int256.NewInt(v))) }
 
 func encAddr(a string) []byte { return common.LeftPadBytes(common.HexToAddress(a).Bytes(), 32) }
 
@@ -228,7 +225,7 @@ func (l *RPCLoader) batch(ctx context.Context, reqs []*callReq) error {
 	return nil
 }
 
-func (l *RPCLoader) word(ctx context.Context, to, sig string, args ...[]byte) (*big.Int, error) {
+func (l *RPCLoader) word(ctx context.Context, to, sig string, args ...[]byte) (*uint256.Int, error) {
 	out, err := l.call(ctx, to, append(sel(sig), concat(args)...))
 	if err != nil {
 		return nil, err
@@ -236,7 +233,7 @@ func (l *RPCLoader) word(ctx context.Context, to, sig string, args ...[]byte) (*
 	if len(out) < 32 {
 		return nil, fmt.Errorf("%s: short return", sig)
 	}
-	return new(big.Int).SetBytes(out[:32]), nil
+	return new(uint256.Int).SetBytes(out[:32]), nil
 }
 
 func concat(bs [][]byte) []byte {
@@ -247,23 +244,19 @@ func concat(bs [][]byte) []byte {
 	return o
 }
 
-func wordAddr(w *big.Int) string { a := common.BigToAddress(w); return hexutil.Encode(a[:]) }
+func wordAddr(w *uint256.Int) string { a := common.Address(w.Bytes20()); return hexutil.Encode(a[:]) }
 
-// signed interprets the low `bits` of w as two's complement.
-func signedBits(w *big.Int, bits uint) *big.Int {
-	m := new(big.Int).Lsh(big.NewInt(1), bits)
-	v := new(big.Int).And(w, new(big.Int).Sub(m, big.NewInt(1)))
-	if v.Bit(int(bits-1)) == 1 {
-		v.Sub(v, m)
-	}
-	return v
+// signedBits interprets the low `bits` of w as two's complement.
+func signedBits(w *uint256.Int, bits uint) *int256.Int {
+	v := new(uint256.Int).Lsh(w, 256-bits)
+	return signedOf(v.SRsh(v, 256-bits))
 }
 
-func wordAt(b []byte, i int) *big.Int {
+func wordAt(b []byte, i int) *uint256.Int {
 	if len(b) < 32*(i+1) {
-		return new(big.Int)
+		return new(uint256.Int)
 	}
-	return new(big.Int).SetBytes(b[32*i : 32*(i+1)])
+	return new(uint256.Int).SetBytes(b[32*i : 32*(i+1)])
 }
 
 // ---------------------------------------------------------------- ABI for dynamic returns
@@ -289,20 +282,21 @@ var (
 
 // ---------------------------------------------------------------- Loader
 
-func (l *RPCLoader) Constituents(ctx context.Context, lot string) ([]string, []*big.Int, error) {
+func (l *RPCLoader) Constituents(ctx context.Context, lot string) ([]string, []*uint256.Int, error) {
 	out, err := l.call(ctx, lot, sel("constituents()"))
 	if err != nil {
 		return nil, nil, err
 	}
-	v, err := rpcABI.Methods["constituents"].Outputs.Unpack(out)
-	if err != nil {
+	var addrs []common.Address
+	var units []*uint256.Int
+	if err := ethrpcabi.UnpackArgs(rpcABI.Methods["constituents"].Outputs, &[]any{&addrs, &units}, out); err != nil {
 		return nil, nil, err
 	}
 	var stocks []string
-	for _, a := range v[0].([]common.Address) {
+	for _, a := range addrs {
 		stocks = append(stocks, hexutil.Encode(a[:]))
 	}
-	return stocks, v[1].([]*big.Int), nil
+	return stocks, units, nil
 }
 
 func (l *RPCLoader) HookParams(ctx context.Context) (Params, error) {
@@ -321,44 +315,46 @@ func poolStateSlot(poolID string) common.Hash {
 }
 
 func slotPlus(s common.Hash, n int64) common.Hash {
-	return common.BigToHash(new(big.Int).Add(s.Big(), big.NewInt(n)))
+	return new(uint256.Int).AddUint64(new(uint256.Int).SetBytes32(s[:]), uint64(n)).Bytes32()
 }
 
-func (l *RPCLoader) extsload(ctx context.Context, slot common.Hash) (*big.Int, error) {
+func (l *RPCLoader) extsload(ctx context.Context, slot common.Hash) (*uint256.Int, error) {
 	return l.word(ctx, l.PM, "extsload(bytes32)", slot.Bytes())
 }
 
 // v4Slot0 decodes slot0: sqrtPriceX96 | tick (24) | protocolFee (24) | lpFee (24).
-func (l *RPCLoader) v4Slot0(ctx context.Context, poolID string) (sqrtP *big.Int, tick int, protocolFee, lpFee uint32,
+func (l *RPCLoader) v4Slot0(ctx context.Context, poolID string) (sqrtP *uint256.Int, tick int, protocolFee, lpFee uint32,
 	err error) {
 	w, err := l.extsload(ctx, poolStateSlot(poolID))
 	if err != nil {
 		return nil, 0, 0, 0, err
 	}
-	sqrtP = new(big.Int).And(w, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 160), big.NewInt(1)))
-	tick = int(signedBits(new(big.Int).Rsh(w, 160), 24).Int64())
-	protocolFee = uint32(new(big.Int).And(new(big.Int).Rsh(w, 184), big.NewInt(0xffffff)).Uint64())
-	lpFee = uint32(new(big.Int).And(new(big.Int).Rsh(w, 208), big.NewInt(0xffffff)).Uint64())
+	sqrtP = new(uint256.Int).And(w, maxU160)
+	tick = int(signedBits(new(uint256.Int).Rsh(w, 160), 24).Int64())
+	protocolFee = uint32(new(uint256.Int).Rsh(w, 184).Uint64() & 0xffffff)
+	lpFee = uint32(new(uint256.Int).Rsh(w, 208).Uint64() & 0xffffff)
 	return sqrtP, tick, protocolFee, lpFee, nil
 }
+
+var maxU160 = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(uint256.NewInt(1), 160), 1)
 
 func (l *RPCLoader) Venue(ctx context.Context, lot string) (*VenueSnapshot, error) {
 	id, err := l.word(ctx, l.Hook, "venueOf(address)", encAddr(lot))
 	if err != nil {
 		return nil, err
 	}
-	pid := common.BigToHash(id).Hex()
+	pid := common.Hash(id.Bytes32()).Hex()
 	sqrtP, tick, _, _, err := l.v4Slot0(ctx, pid)
 	if err != nil {
 		return nil, err
 	}
 	vs := &VenueSnapshot{PoolID: pid, UsdgIs0: addrLess(l.Usdg, lot), UsdgDecimals: l.UsdgDec, SqrtPriceX96: sqrtP,
 		Tick: tick}
-	out, err := l.call(ctx, l.Hook, append(sel("standingOf(bytes32)"), common.BigToHash(id).Bytes()...))
+	out, err := l.call(ctx, l.Hook, append(sel("standingOf(bytes32)"), encWord(id)...))
 	if err != nil {
 		return nil, err
 	}
-	if liq := wordAt(out, 0); liq.Sign() != 0 {
+	if liq := wordAt(out, 0); !liq.IsZero() {
 		vs.Standing = &StandingPosition{Liquidity: liq, Lower: int(signedBits(wordAt(out, 1), 24).Int64()),
 			Upper: int(signedBits(wordAt(out, 2), 24).Int64())}
 	}
@@ -383,7 +379,7 @@ func (l *RPCLoader) feedState(ctx context.Context, feed string) (*FeedState, err
 	if err != nil {
 		return nil, err
 	}
-	return &FeedState{Answer: signedBits(wordAt(out, 1), 256), Decimals: int(dec.Int64()),
+	return &FeedState{Answer: signedBits(wordAt(out, 1), 256), Decimals: int(dec.Uint64()),
 		UpdatedAt: wordAt(out, 3).Uint64()}, nil
 }
 
@@ -405,30 +401,32 @@ func (l *RPCLoader) Stock(ctx context.Context, stock string) (*StockSnapshot, er
 	if err != nil {
 		return nil, err
 	}
-	v, err := rpcABI.Methods["getStock"].Outputs.Unpack(out)
-	if err != nil {
+	var res struct {
+		Stock struct {
+			Pools []struct {
+				Currency0   common.Address
+				Currency1   common.Address
+				Fee         uint32
+				TickSpacing int32
+				Hooks       common.Address
+			}
+			PriceIndex       uint8
+			Stable           common.Address
+			StockIsCurrency0 bool
+			StockDecimals    uint8
+			StableDecimals   uint8
+			Enabled          bool
+		}
+	}
+	if err := ethrpcabi.UnpackArgs(rpcABI.Methods["getStock"].Outputs, &res, out); err != nil {
 		return nil, err
 	}
-	s := v[0].(struct {
-		Pools []struct {
-			Currency0   common.Address `json:"currency0"`
-			Currency1   common.Address `json:"currency1"`
-			Fee         *big.Int       `json:"fee"`
-			TickSpacing *big.Int       `json:"tickSpacing"`
-			Hooks       common.Address `json:"hooks"`
-		} `json:"pools"`
-		PriceIndex       uint8          `json:"priceIndex"`
-		Stable           common.Address `json:"stable"`
-		StockIsCurrency0 bool           `json:"stockIsCurrency0"`
-		StockDecimals    uint8          `json:"stockDecimals"`
-		StableDecimals   uint8          `json:"stableDecimals"`
-		Enabled          bool           `json:"enabled"`
-	})
+	s := res.Stock
 	snap := &StockSnapshot{Registry: RegistryEntry{Stable: hexutil.Encode(s.Stable[:]), PriceIndex: int(s.PriceIndex),
 		StockIsCurrency0: s.StockIsCurrency0}, StockDecimals: int(s.StockDecimals), StableDecimals: int(s.StableDecimals)}
 	for _, p := range s.Pools {
-		id := crypto.Keccak256Hash(encAddr(hexutil.Encode(p.Currency0[:])), encAddr(hexutil.Encode(p.Currency1[:])), encWord(p.Fee),
-			encWord(p.TickSpacing), encAddr(hexutil.Encode(p.Hooks[:]))).Hex()
+		id := crypto.Keccak256Hash(encAddr(hexutil.Encode(p.Currency0[:])), encAddr(hexutil.Encode(p.Currency1[:])), encInt(int64(p.Fee)),
+			encInt(int64(p.TickSpacing)), encAddr(hexutil.Encode(p.Hooks[:]))).Hex()
 		sqrtP, _, _, _, err := l.v4Slot0(ctx, id)
 		if err != nil {
 			return nil, err
@@ -439,13 +437,13 @@ func (l *RPCLoader) Stock(ctx context.Context, stock string) (*StockSnapshot, er
 		}
 		liq.And(liq, maxU128)
 		l.mu.Lock()
-		l.keys[lc(id)] = rpcKey{fee: uint32(p.Fee.Uint64()), tickSpacing: int(p.TickSpacing.Int64()), hooks: hexutil.Encode(p.Hooks[:])}
+		l.keys[lc(id)] = rpcKey{fee: p.Fee, tickSpacing: int(p.TickSpacing), hooks: hexutil.Encode(p.Hooks[:])}
 		l.mu.Unlock()
 		snap.Registry.Pools = append(snap.Registry.Pools, RegistryPoolView{PoolID: id, Hooks: hexutil.Encode(p.Hooks[:]),
-			TickSpacing: int(p.TickSpacing.Int64()), SqrtPriceX96: sqrtP, Liquidity: liq})
+			TickSpacing: int(p.TickSpacing), SqrtPriceX96: sqrtP, Liquidity: liq})
 	}
 	if w, err := l.word(ctx, stock, "oraclePaused()"); err == nil {
-		snap.OraclePaused = w.Sign() != 0
+		snap.OraclePaused = !w.IsZero()
 	} else if !readFailed(err) {
 		return nil, err
 	}
@@ -458,24 +456,24 @@ func (l *RPCLoader) Stock(ctx context.Context, stock string) (*StockSnapshot, er
 	} else if err != nil {
 		return nil, err
 	}
-	vv, err := rpcABI.Methods["venuesOf"].Outputs.Unpack(out)
-	if err != nil {
+	var venues []struct {
+		Pool   common.Address
+		Family uint8
+	}
+	if err := ethrpcabi.UnpackArgs(rpcABI.Methods["venuesOf"].Outputs, &venues, out); err != nil {
 		return nil, err
 	}
 	snap.VenuesOK = true
-	for _, ven := range vv[0].([]struct {
-		Pool   common.Address `json:"pool"`
-		Family uint8          `json:"family"`
-	}) {
+	for _, ven := range venues {
 		bv := BookVenueView{Pool: ven.Pool.Hex(), Family: int(ven.Family)}
 		for _, r := range []struct {
 			sig string
-			set func(*big.Int)
+			set func(*uint256.Int)
 		}{
-			{"factory()", func(w *big.Int) { bv.Factory, bv.FactoryOK = wordAddr(w), true }},
-			{"slot0()", func(w *big.Int) { bv.SqrtPriceX96, bv.SqrtOK = w, true }},
-			{"liquidity()", func(w *big.Int) { bv.Liquidity, bv.LiqOK = w, true }},
-			{"tickSpacing()", func(w *big.Int) { bv.TickSpacing, bv.TickSpacingOK = int(signedBits(w, 256).Int64()), true }},
+			{"factory()", func(w *uint256.Int) { bv.Factory, bv.FactoryOK = wordAddr(w), true }},
+			{"slot0()", func(w *uint256.Int) { bv.SqrtPriceX96, bv.SqrtOK = w, true }},
+			{"liquidity()", func(w *uint256.Int) { bv.Liquidity, bv.LiqOK = w, true }},
+			{"tickSpacing()", func(w *uint256.Int) { bv.TickSpacing, bv.TickSpacingOK = int(signedBits(w, 256).Int64()), true }},
 		} {
 			w, err := l.word(ctx, bv.Pool, r.sig)
 			if err == nil {
@@ -490,7 +488,7 @@ func (l *RPCLoader) Stock(ctx context.Context, stock string) (*StockSnapshot, er
 }
 
 // window returns the compressed-tick word range a leg on a pool at sqrtP/tick can touch.
-func (l *RPCLoader) window(sqrtP *big.Int, spacing int) (int, int, error) {
+func (l *RPCLoader) window(sqrtP *uint256.Int, spacing int) (int, int, error) {
 	if spacing <= 0 {
 		return 0, 0, fmt.Errorf("tick spacing %d", spacing)
 	}
@@ -544,10 +542,10 @@ func (l *RPCLoader) v4Pool(ctx context.Context, id string) (*LegPool, error) {
 		return nil, err
 	}
 	bitmapSlot := func(word int) []byte {
-		return append([]byte{}, crypto.Keccak256(encWord(big.NewInt(int64(word))), slotPlus(st, 5).Bytes())...)
+		return append([]byte{}, crypto.Keccak256(encInt(int64(word)), slotPlus(st, 5).Bytes())...)
 	}
 	tickSlot := func(t int) []byte {
-		return append([]byte{}, crypto.Keccak256(encWord(big.NewInt(int64(t))), slotPlus(st, 4).Bytes())...)
+		return append([]byte{}, crypto.Keccak256(encInt(int64(t)), slotPlus(st, 4).Bytes())...)
 	}
 	p.Ticks, err = l.loadTicks(ctx, wlo, whi, k.tickSpacing,
 		func(word int) *callReq {
@@ -556,9 +554,9 @@ func (l *RPCLoader) v4Pool(ctx context.Context, id string) (*LegPool, error) {
 		func(t int) *callReq {
 			return &callReq{to: l.PM, data: append(sel("extsload(bytes32)"), tickSlot(t)...)}
 		},
-		func(out []byte) (*big.Int, *big.Int) {
+		func(out []byte) (*uint256.Int, *int256.Int) {
 			w := wordAt(out, 0)
-			return new(big.Int).And(w, maxU128), signedBits(new(big.Int).Rsh(w, 128), 128)
+			return new(uint256.Int).And(w, maxU128), signedBits(new(uint256.Int).Rsh(w, 128), 128)
 		})
 	return p, err
 }
@@ -590,18 +588,18 @@ func (l *RPCLoader) v3Pool(ctx context.Context, pool string) (*LegPool, error) {
 	}
 	p.Ticks, err = l.loadTicks(ctx, wlo, whi, ts,
 		func(word int) *callReq {
-			return &callReq{to: pool, data: append(sel("tickBitmap(int16)"), encWord(big.NewInt(int64(word)))...)}
+			return &callReq{to: pool, data: append(sel("tickBitmap(int16)"), encInt(int64(word))...)}
 		},
 		func(t int) *callReq {
-			return &callReq{to: pool, data: append(sel("ticks(int24)"), encWord(big.NewInt(int64(t)))...)}
+			return &callReq{to: pool, data: append(sel("ticks(int24)"), encInt(int64(t))...)}
 		},
-		func(out []byte) (*big.Int, *big.Int) { return wordAt(out, 0), signedBits(wordAt(out, 1), 256) })
+		func(out []byte) (*uint256.Int, *int256.Int) { return wordAt(out, 0), signedBits(wordAt(out, 1), 256) })
 	return p, err
 }
 
 // loadTicks reads bitmap words [wlo, whi] and every initialized tick in them.
 func (l *RPCLoader) loadTicks(ctx context.Context, wlo, whi, spacing int, wordReq func(int) *callReq,
-	tickReq func(int) *callReq, decode func([]byte) (*big.Int, *big.Int)) ([]TickU256Alias, error) {
+	tickReq func(int) *callReq, decode func([]byte) (*uint256.Int, *int256.Int)) ([]TickU256Alias, error) {
 	var reqs []*callReq
 	for w := wlo; w <= whi; w++ {
 		reqs = append(reqs, wordReq(w))
@@ -616,7 +614,7 @@ func (l *RPCLoader) loadTicks(ctx context.Context, wlo, whi, spacing int, wordRe
 		}
 		bm := wordAt(r.out, 0)
 		for b := range 256 {
-			if bm.Bit(b) == 1 {
+			if bm[b/64]>>(b%64)&1 == 1 {
 				ticks = append(ticks, ((wlo+i)*256+b)*spacing)
 			}
 		}
@@ -639,7 +637,7 @@ func (l *RPCLoader) loadTicks(ctx context.Context, wlo, whi, spacing int, wordRe
 	return out, nil
 }
 
-func (l *RPCLoader) PoolManagerLotBalance(ctx context.Context, lot string) (*big.Int, error) {
+func (l *RPCLoader) PoolManagerLotBalance(ctx context.Context, lot string) (*uint256.Int, error) {
 	return l.word(ctx, lot, "balanceOf(address)", encAddr(l.PM))
 }
 
@@ -686,8 +684,8 @@ func (l *RPCLoader) twap(ctx context.Context, pool string) (*TwapState, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &TwapState{Tick: int(signedBits(wordAt(out, 1), 256).Int64()), Index: int(wordAt(out, 2).Int64()),
-		Cardinality: int(wordAt(out, 3).Int64()), Obs: map[int]Observation{}}
+	s := &TwapState{Tick: int(signedBits(wordAt(out, 1), 256).Int64()), Index: int(wordAt(out, 2).Uint64()),
+		Cardinality: int(wordAt(out, 3).Uint64()), Obs: map[int]Observation{}}
 	s.Fetch = func(i int) (Observation, error) {
 		r := observationReq(pool, i)
 		o, err := l.call(ctx, r.to, r.data)
@@ -695,7 +693,7 @@ func (l *RPCLoader) twap(ctx context.Context, pool string) (*TwapState, error) {
 			return Observation{}, err
 		}
 		return Observation{Timestamp: wordAt(o, 0).Uint64(), TickCumulative: signedBits(wordAt(o, 1), 256),
-			Initialized: wordAt(o, 3).Sign() != 0}, nil
+			Initialized: !wordAt(o, 3).IsZero()}, nil
 	}
 	return s, nil
 }
@@ -732,7 +730,7 @@ func (l *RPCLoader) MqToken(ctx context.Context, stock string, q *MqMarket) (*Mq
 		return nil, nil, err
 	}
 	pool := wordAddr(wordAt(out, 0))
-	t := &MqToken{Pool: pool, TokenIs0: wordAt(out, 1).Sign() != 0, TokenDecimals: int(wordAt(out, 2).Int64())}
+	t := &MqToken{Pool: pool, TokenIs0: !wordAt(out, 1).IsZero(), TokenDecimals: int(wordAt(out, 2).Uint64())}
 	q.EthUsdFeed, q.UsdgUsdFeed = wordAddr(wordAt(out, 6)), wordAddr(wordAt(out, 7))
 	if q.EthUsd, err = l.feedState(ctx, q.EthUsdFeed); err != nil {
 		return nil, nil, err
@@ -762,6 +760,6 @@ func hexOf(b []byte) string { return "0x" + hex.EncodeToString(b) }
 // TickU256Alias is dex-lib's v3 tick record (the leg engine's input).
 type TickU256Alias = uniswapv3.TickU256
 
-func newTick(t int, gross, net *big.Int) TickU256Alias {
-	return TickU256Alias{Index: t, LiquidityGross: uint256.MustFromBig(gross), LiquidityNet: int256.MustFromBig(net)}
+func newTick(t int, gross *uint256.Int, net *int256.Int) TickU256Alias {
+	return TickU256Alias{Index: t, LiquidityGross: gross, LiquidityNet: net}
 }

@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -15,7 +17,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -119,22 +120,21 @@ func (t *PoolTracker) swapPathOpen(ctx context.Context, blockNum *big.Int) (bool
 	if err != nil {
 		return false, fmt.Errorf("read swap path slots: %w", err)
 	}
-	return isSwapPathOpen(words[0], words[1]), nil
+	return isSwapPathOpen(&words[0], &words[1]), nil
 }
 
 // isSwapPathOpen mirrors ProxyCaller.assertProxy for callpath 1: proxyPaths_[1] must be set
 // and inSafeMode_ must be off.
-func isSwapPathOpen(flags, swapProxy *big.Int) bool {
-	var b [32]byte
-	flags.FillBytes(b[:])
-	return swapProxy.Sign() != 0 && b[31-inSafeModeByte] == 0
+func isSwapPathOpen(flags, swapProxy *uint256.Int) bool {
+	b := flags.Bytes32()
+	return !swapProxy.IsZero() && b[31-inSafeModeByte] == 0
 }
 
 // fetchReserves reads reserves at latest via Multicall's aggregate(), which returns the
 // block it executed at for free — avoids a separate eth_blockNumber round trip just to pin
 // the subsequent tick/curve reads to the same snapshot.
 func (t *PoolTracker) fetchReserves(ctx context.Context, p *entity.Pool, sE *StaticExtra) (*big.Int, error) {
-	reserves := make([]*big.Int, 2)
+	var reserves [2]uint256.Int
 	swapDex := common.HexToAddress(t.cfg.SwapDex)
 
 	req := t.ethrpcClient.R().SetContext(ctx)
@@ -163,7 +163,7 @@ func (t *PoolTracker) fetchReserves(ctx context.Context, p *entity.Pool, sE *Sta
 		return nil, fmt.Errorf("aggregate returned no block number")
 	}
 
-	p.Reserves = bignum.ToStrings(reserves)
+	p.Reserves = entity.PoolReserves{reserves[0].Dec(), reserves[1].Dec()}
 	return resp.BlockNumber, nil
 }
 

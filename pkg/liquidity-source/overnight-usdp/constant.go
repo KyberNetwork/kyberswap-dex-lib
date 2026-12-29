@@ -2,7 +2,8 @@ package overnightusdp
 
 import (
 	"errors"
-	"math/big"
+
+	"github.com/holiman/uint256"
 )
 
 const (
@@ -22,8 +23,8 @@ const (
 )
 
 var (
-	buyFeeDenominator    = big.NewInt(100000)
-	redeemFeeDenominator = big.NewInt(100000)
+	buyFeeDenominator    = uint256.NewInt(100000)
+	redeemFeeDenominator = uint256.NewInt(100000)
 )
 
 var (

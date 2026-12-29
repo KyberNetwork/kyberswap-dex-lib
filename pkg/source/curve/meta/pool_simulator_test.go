@@ -72,8 +72,8 @@ func TestCalcAmountOut(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -124,8 +124,8 @@ func TestCalcAmountOut_Underflow(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -199,8 +199,8 @@ func TestSwappable(t *testing.T) {
 
 	for idx, tc := range errorcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			_, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(100000000)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -249,15 +249,15 @@ func TestUpdateBalance(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			amountIn := pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)}
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: amountIn,
 					TokenOut:      tc.out,
 				})
 			})
 			require.Nil(t, err)
 
-			p.UpdateBalance(pool.UpdateBalanceParams{
+			p.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  amountIn,
 				TokenAmountOut: *out.TokenAmountOut,
 				Fee:            *out.Fee,
@@ -265,7 +265,7 @@ func TestUpdateBalance(t *testing.T) {
 			})
 
 			for i, expBalance := range tc.expectedBalances {
-				assert.Equal(t, bignumber.NewBig10(expBalance), p.Info.Reserves[i])
+				assert.Equal(t, bignumber.NewBig10(expBalance), p.Info.Reserves[i].ToBig())
 			}
 		})
 	}
@@ -320,7 +320,7 @@ func TestBBTCPoolOverquote(t *testing.T) {
 
 	// Swap 1000000000 sbtcCRV -> bBTC: on-chain tx reverts, so expected is error
 	amountIn, _ := new(big.Int).SetString("1000000000", 10)
-	_, err = metaPool.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = metaPool.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0x075b1bb99792c9e1041ba13afef80c91a1e70fb3", // sbtcCRV
 			Amount: amountIn,
@@ -356,7 +356,7 @@ func BenchmarkGetDyUnderlying(b *testing.B) {
 	require.Nil(b, err)
 
 	for i := 0; i < b.N; i++ {
-		_, err = p.CalcAmountOut(pool.CalcAmountOutParams{
+		_, err = p.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: "B", Amount: big.NewInt(10)},
 			TokenOut:      "A",
 			Limit:         nil,
@@ -388,7 +388,7 @@ func TestRAISwap(t *testing.T) {
 	RAI := "0x03ab458634910aad20ef5f1c8ee96f1d6ac54919"
 	amountIn, _ := new(big.Int).SetString("24000000000000000000", 10)
 
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  DAI,
 			Amount: amountIn,
@@ -423,7 +423,7 @@ func TestCloneState(t *testing.T) {
 	}, map[string]pool.IPoolSim{"0xbebc44782c7db0a1a60cb6fe97d0b483032ff1c7": basePool})
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, p, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "Am", Amount: big.NewInt(1000)},
 		TokenOut:      "Bm",
 	}, nil)

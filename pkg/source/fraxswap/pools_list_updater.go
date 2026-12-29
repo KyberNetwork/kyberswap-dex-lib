@@ -2,7 +2,6 @@ package fraxswap
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -45,20 +45,20 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		}
 	}
 
-	var lengthBI *big.Int
+	var length *uint256.Int
 	if _, err := d.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI:    factoryABI,
 		Target: d.config.FactoryAddress,
 		Method: poolFactoryMethodAllPairsLength,
 		Params: nil,
-	}, []any{&lengthBI}).Call(); err != nil {
+	}, []any{&length}).Call(); err != nil {
 		logger.WithFields(logger.Fields{
 			"error": err,
 		}).Errorf("failed to get number of pools from factory")
 
 		return nil, metadataBytes, err
 	}
-	totalNumberOfPools := int(lengthBI.Int64())
+	totalNumberOfPools := int(length.Uint64())
 
 	batchSize := d.config.NewPoolLimit
 	currentOffset := metadata.Offset
@@ -76,7 +76,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			ABI:    factoryABI,
 			Target: d.config.FactoryAddress,
 			Method: poolFactoryMethodAllPairs,
-			Params: []any{big.NewInt(int64(currentOffset + j))},
+			Params: []any{uint256.NewInt(uint64(currentOffset + j))},
 		}, []any{&poolAddresses[j]})
 	}
 	if _, err := getPoolAddressRequest.Aggregate(); err != nil {

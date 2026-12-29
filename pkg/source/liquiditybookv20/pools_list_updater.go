@@ -2,13 +2,13 @@ package liquiditybookv20
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -44,7 +44,7 @@ func (p *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		}
 	}
 
-	var lengthBI *big.Int
+	var lengthBI *uint256.Int
 
 	getNumPoolsRequest := p.ethrpcClient.NewRequest()
 	getNumPoolsRequest.AddCall(&ethrpc.Call{
@@ -58,7 +58,7 @@ func (p *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, err
 	}
 
-	totalNumberOfPools := int(lengthBI.Int64())
+	totalNumberOfPools := int(lengthBI.Uint64())
 
 	currentOffset := metadata.Offset
 	batchSize := p.config.NewPoolLimit
@@ -77,7 +77,7 @@ func (p *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			ABI:    factoryABI,
 			Target: p.config.FactoryAddress,
 			Method: factoryMethodAllLBPairs,
-			Params: []any{big.NewInt(int64(currentOffset + j))},
+			Params: []any{uint256.NewInt(uint64(currentOffset + j))},
 		}, []any{&pairAddresses[j]})
 	}
 	resp, err := getPairAddressRequest.TryAggregate()

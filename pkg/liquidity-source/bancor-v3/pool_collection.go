@@ -244,6 +244,11 @@ func (p *poolCollection) _performTrade(result *tradeIntermediateResult) (*poolLi
 		return nil, err
 	}
 
+	// the contract casts the new trading liquidity to uint128 and reverts above it
+	if result.SourceBalance.BitLen() > 128 || result.TargetBalance.BitLen() > 128 {
+		return nil, ErrInsufficientLiquidity
+	}
+
 	newLiquidity := poolLiquidity{
 		StakedBalance: result.StakedBalance,
 	}
@@ -375,9 +380,12 @@ func (p *poolCollection) _tradeAmountAndFeeBySourceAmount(
 		return nil, ErrInsufficientLiquidity
 	}
 
-	targetAmount, err := math.MathEx.MulDivF(
-		targetBalance, sourceAmount, new(uint256.Int).Add(sourceBalance, sourceAmount),
-	)
+	newSourceBalance, overflow := new(uint256.Int).AddOverflow(sourceBalance, sourceAmount)
+	if overflow {
+		return nil, ErrInsufficientLiquidity
+	}
+
+	targetAmount, err := math.MathEx.MulDivF(targetBalance, sourceAmount, newSourceBalance)
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +422,10 @@ func (p *poolCollection) _tradeAmountAndFeeByTargetAmount(
 		return nil, err
 	}
 
-	fullTargetAmount := new(uint256.Int).Add(targetAmount, tradingFeeAmount)
+	fullTargetAmount, overflow := new(uint256.Int).AddOverflow(targetAmount, tradingFeeAmount)
+	if overflow || !fullTargetAmount.Lt(targetBalance) { // the contract reverts
+		return nil, ErrInsufficientLiquidity
+	}
 
 	sourceAmount, err := math.MathEx.MulDivF(sourceBalance, fullTargetAmount, new(uint256.Int).Sub(targetBalance, fullTargetAmount))
 	if err != nil {

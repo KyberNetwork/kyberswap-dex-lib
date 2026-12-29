@@ -1,8 +1,6 @@
 package reclamm
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/balancer/v3/shared"
@@ -28,19 +26,19 @@ type RpcResult struct {
 
 type DynamicDataRpc struct {
 	Data struct {
-		BalancesLiveScaled18        []*big.Int
-		TokenRates                  []*big.Int
-		StaticSwapFeePercentage     *big.Int
-		TotalSupply                 *big.Int
-		LastTimestamp               *big.Int
-		LastVirtualBalances         []*big.Int
-		DailyPriceShiftExponent     *big.Int
-		DailyPriceShiftBase         *big.Int
-		CenterednessMargin          *big.Int
-		CurrentPriceRatio           *big.Int
-		CurrentFourthRootPriceRatio *big.Int
-		StartFourthRootPriceRatio   *big.Int
-		EndFourthRootPriceRatio     *big.Int
+		BalancesLiveScaled18        []*uint256.Int
+		TokenRates                  []*uint256.Int
+		StaticSwapFeePercentage     *uint256.Int
+		TotalSupply                 *uint256.Int
+		LastTimestamp               *uint256.Int
+		LastVirtualBalances         []*uint256.Int
+		DailyPriceShiftExponent     *uint256.Int
+		DailyPriceShiftBase         *uint256.Int
+		CenterednessMargin          *uint256.Int
+		CurrentPriceRatio           *uint256.Int
+		CurrentFourthRootPriceRatio *uint256.Int
+		StartFourthRootPriceRatio   *uint256.Int
+		EndFourthRootPriceRatio     *uint256.Int
 		PriceRatioUpdateStartTime   uint32
 		PriceRatioUpdateEndTime     uint32
 		IsPoolInitialized           bool

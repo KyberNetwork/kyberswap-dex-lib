@@ -2,18 +2,15 @@ package mento
 
 import (
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // nowFunc is the clock the simulator evaluates oracle staleness, FX market
@@ -21,7 +18,7 @@ import (
 var nowFunc = func() uint64 { return uint64(time.Now().Unix()) }
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	reserves                  [2]uint256.Int
 	rates                     [2]quoteRate // indexed by tokenIn
@@ -84,15 +81,12 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	if totalFee > bps {
 		return nil, ErrInvalidFee
 	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
 	s := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:                sim,
 		protocolFee:        extra.ProtocolFee,
 		totalFee:           totalFee,
 		rateTimestamp:      extra.RateTimestamp,
@@ -134,22 +128,19 @@ func (s *PoolSimulator) now() uint64 {
 	return nowFunc()
 }
 
-// CalcAmountOut ports FPMM.getAmountOut plus every guard FPMM.swap applies
+// CalcAmtOut ports FPMM.getAmountOut plus every guard FPMM.swap applies
 // afterwards, in on-chain order: oracle validity (OracleAdapter.
 // getFXRateIfValid), the conversion, amountOut < reserveOut, and the
 // TradingLimitsV2 update for both tokens.
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
 	}
 
-	if params.TokenAmountIn.Amount.Sign() <= 0 {
+	amountIn := params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrZeroAmountIn
-	}
-	var amountIn uint256.Int
-	if amountIn.SetFromBig(params.TokenAmountIn.Amount) {
-		return nil, ErrOverflow
 	}
 
 	now := s.now()
@@ -180,9 +171,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: amountOut},
 		Gas:            defaultGas,
 		SwapInfo:       swapInfo,
 	}, nil
@@ -207,11 +197,11 @@ func (s *PoolSimulator) validate(now uint64) error {
 	return nil
 }
 
-// UpdateBalance mirrors FPMM.swap's state transition: the input reserve grows
+// UpdateState mirrors FPMM.swap's state transition: the input reserve grows
 // by amountIn minus the protocol fee that leaves the pool, the output reserve
 // shrinks by amountOut, and both tokens' trading-limit states are replaced
-// with the ones CalcAmountOut already computed.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// with the ones CalcAmtOut already computed.
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return
@@ -219,11 +209,11 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	// FPMM._transferProtocolFee: amountIn * protocolFee / BASIS_POINTS_DENOMINATOR leaves the pool.
 	var amount, fee uint256.Int
-	amount.SetFromBig(params.TokenAmountIn.Amount)
+	amount.Set(&params.TokenAmountIn.Amount)
 	big256.MulDivDown(&fee, &amount, fee.SetUint64(s.protocolFee), uBps)
 	s.reserves[indexIn].Add(&s.reserves[indexIn], amount.Sub(&amount, &fee))
 
-	amount.SetFromBig(params.TokenAmountOut.Amount)
+	amount.Set(&params.TokenAmountOut.Amount)
 	if s.reserves[indexOut].Lt(&amount) {
 		s.reserves[indexOut].Clear()
 	} else {
@@ -235,9 +225,9 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-// CloneState is a struct copy: reserves and limits are value arrays, and UpdateBalance
+// CloneState is a struct copy: reserves and limits are value arrays, and UpdateState
 // replaces limit pointers instead of writing through them.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }

@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"errors"
 	"math/big"
 
 	"github.com/holiman/uint256"
@@ -15,24 +16,30 @@ func bigAmt(t *pool.TokenAmt) *pool.TokenAmount {
 	return &pool.TokenAmount{Token: t.Token, Amount: t.Amount.ToBig()}
 }
 
-// CalcAmountOutNative quotes with the native CalcAmtOut and returns big.Int amounts, or with the legacy
-// CalcAmountOut for a pool that has no native method yet. For tests of a pool whose legacy method is gone.
+var errInvalidAmount = errors.New("amount is not a uint256")
+
+func isUint256(b *big.Int) bool { return b != nil && b.Sign() >= 0 && b.BitLen() <= 256 }
+
+func toAmt(t pool.TokenAmount) pool.TokenAmt {
+	return pool.TokenAmt{Token: t.Token, Amount: *uint256.MustFromBig(t.Amount)}
+}
+
+// CalcAmountOutNative quotes with CalcAmtOut and returns big.Int amounts. A LegacyPoolSim that is no ICalcAmtOut, as
+// an old model kept to compare with, quotes with its CalcAmountOut.
 func CalcAmountOutNative(sim any, in pool.TokenAmount, tokenOut string,
-	limit pool.SwapLimit) (*pool.CalcAmountOutResult, error) {
+	limit pool.SwapLimit) (*CalcAmountOutResult, error) {
 	native, ok := sim.(pool.ICalcAmtOut)
 	if !ok {
-		return sim.(pool.ILegacyCalcAmountOut).CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: in, TokenOut: tokenOut, Limit: pool.AsSwapLimitBig(limit)})
+		return sim.(LegacyPoolSim).CalcAmountOut(CalcAmountOutParams{TokenAmountIn: in, TokenOut: tokenOut, Limit: limit})
 	}
-	res, err := native.CalcAmtOut(pool.CalcAmtOutParams{
-		TokenAmountIn: pool.TokenAmt{Token: in.Token, Amount: *uint256.MustFromBig(in.Amount)},
-		TokenOut:      tokenOut,
-		Limit:         limit,
-	})
+	if !isUint256(in.Amount) {
+		return nil, errInvalidAmount
+	}
+	res, err := native.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: toAmt(in), TokenOut: tokenOut, Limit: limit})
 	if err != nil || res == nil {
 		return nil, err
 	}
-	return &pool.CalcAmountOutResult{
+	return &CalcAmountOutResult{
 		TokenAmountOut:         bigAmt(res.TokenAmountOut),
 		Fee:                    &pool.TokenAmount{Token: res.TokenAmountOut.Token, Amount: new(big.Int)}, // native results have no fee
 		RemainingTokenAmountIn: bigAmt(res.RemainingTokenAmountIn),
@@ -41,21 +48,20 @@ func CalcAmountOutNative(sim any, in pool.TokenAmount, tokenOut string,
 	}, nil
 }
 
-// CalcAmountInNative quotes with the native CalcAmtIn and returns big.Int amounts, or with the legacy
-// CalcAmountIn for a pool that has no native method. For tests of a pool whose legacy method is gone.
-func CalcAmountInNative(sim any, param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	native, ok := sim.(pool.ICalcAmtIn)
-	if !ok {
-		return sim.(pool.IPoolExactOutSimulator).CalcAmountIn(param)
+// CalcAmountInNative quotes with CalcAmtIn and returns big.Int amounts.
+func CalcAmountInNative(sim any, param CalcAmountInParams) (*CalcAmountInResult, error) {
+	if l, ok := sim.(LegacySim); ok {
+		sim = l.IPoolSim
 	}
-	res, err := native.CalcAmtIn(pool.CalcAmtInParams{
-		TokenAmountOut: pool.TokenAmt{Token: param.TokenAmountOut.Token, Amount: *uint256.MustFromBig(param.TokenAmountOut.Amount)},
-		TokenIn:        param.TokenIn,
-	})
+	if !isUint256(param.TokenAmountOut.Amount) {
+		return nil, errInvalidAmount
+	}
+	res, err := sim.(pool.ICalcAmtIn).CalcAmtIn(pool.CalcAmtInParams{
+		TokenAmountOut: toAmt(param.TokenAmountOut), TokenIn: param.TokenIn, Limit: param.Limit})
 	if err != nil || res == nil {
 		return nil, err
 	}
-	return &pool.CalcAmountInResult{
+	return &CalcAmountInResult{
 		TokenAmountIn:           bigAmt(res.TokenAmountIn),
 		Fee:                     &pool.TokenAmount{Token: res.TokenAmountIn.Token, Amount: new(big.Int)}, // native results have no fee
 		RemainingTokenAmountOut: bigAmt(res.RemainingTokenAmountOut),
@@ -64,13 +70,6 @@ func CalcAmountInNative(sim any, param pool.CalcAmountInParams) (*pool.CalcAmoun
 	}, nil
 }
 
-// QuoteOut accepts legacy test fixtures for either simulator API.
-func QuoteOut(sim any, params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	if old, ok := sim.(pool.ILegacyCalcAmountOut); ok {
-		return old.CalcAmountOut(params)
-	}
-	if params.Limit != nil {
-		panic("use CalcAmountOutNative for quotes with a uint256 inventory")
-	}
-	return CalcAmountOutNative(sim, params.TokenAmountIn, params.TokenOut, nil)
+func QuoteOut(sim any, params CalcAmountOutParams) (*CalcAmountOutResult, error) {
+	return CalcAmountOutNative(sim, params.TokenAmountIn, params.TokenOut, params.Limit)
 }

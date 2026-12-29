@@ -5,6 +5,10 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -46,8 +50,8 @@ func bscChainState(t *testing.T, ep entity.Pool) *ChainState {
 }
 
 // testSetBits clears the bits outside keep and ORs val in at shift (fixture word construction).
-func testSetBits(w, keep, val *big.Int, shift uint) *big.Int {
-	return new(big.Int).Or(new(big.Int).And(w, keep), new(big.Int).Lsh(val, shift))
+func testSetBits(w *uint256.Int, keep, val *big.Int, shift uint) *uint256.Int {
+	return big256.FromBig(new(big.Int).Or(new(big.Int).And(w.ToBig(), keep), new(big.Int).Lsh(val, shift)))
 }
 
 // bscSetPauseMode clears pause mode bits 254-255 on every non-zero user word and optionally sets a
@@ -57,13 +61,13 @@ func bscSetPauseMode(t *testing.T, ep entity.Pool, mode int64) entity.Pool {
 	t.Helper()
 	var ex PoolExtra
 	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
-	keep := new(big.Int).Not(new(big.Int).Lsh(big.NewInt(3), 254))
-	for _, p := range []*big.Int{ex.ChainState.UserSupplyWord0, ex.ChainState.UserSupplyWord1,
+	keep := new(uint256.Int).Not(new(uint256.Int).Lsh(uint256.NewInt(3), 254))
+	for _, p := range []*uint256.Int{ex.ChainState.UserSupplyWord0, ex.ChainState.UserSupplyWord1,
 		ex.ChainState.UserBorrowWord0, ex.ChainState.UserBorrowWord1} {
-		if p != nil && p.Sign() != 0 {
+		if p != nil && !p.IsZero() {
 			p.And(p, keep)
 			if mode != 0 {
-				p.Or(p, new(big.Int).Lsh(big.NewInt(mode), 254))
+				p.Or(p, new(uint256.Int).Lsh(uint256.NewInt(uint64(mode)), 254))
 			}
 		}
 	}

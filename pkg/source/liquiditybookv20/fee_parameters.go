@@ -2,9 +2,10 @@ package liquiditybookv20
 
 import (
 	"math"
-	"math/big"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/holiman/uint256"
+
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type feeParameters struct {
@@ -46,66 +47,47 @@ func (fp *feeParameters) updateVolatilityAccumulated(activeID uint32) {
 	fp.VolatilityAccumulated = uint32(volatilityAccumulated)
 }
 
-func (fp *feeParameters) getFeeAmount(amount *big.Int) *big.Int {
+func (fp *feeParameters) getFeeAmount(amount *uint256.Int) (*uint256.Int, error) {
 	fee := fp.getTotalFee()
-	denominator := new(big.Int).Sub(precison, fee)
-	result := new(big.Int).Div(
-		new(big.Int).Sub(
-			new(big.Int).Add(new(big.Int).Mul(amount, fee), denominator),
-			bignumber.One,
-		),
-		denominator,
-	)
-	return result
+	if !fee.Lt(precison) {
+		return nil, ErrFeeTooLarge
+	}
+	var denominator uint256.Int
+	denominator.Sub(precison, fee)
+	return big256.MulDivUp(new(uint256.Int), amount, fee, &denominator), nil
 }
 
 // getFeeAmountFrom is the fee within amountWithFees, rounded up, as the pair's FeeHelper takes it when
 // a swap ends inside a bin: the fee rate times the whole amount, not the amount net of the fee.
-func (fp *feeParameters) getFeeAmountFrom(amountWithFees *big.Int) *big.Int {
-	return bignumber.MulDivUp(new(big.Int), amountWithFees, fp.getTotalFee(), precison)
+func (fp *feeParameters) getFeeAmountFrom(amountWithFees *uint256.Int) *uint256.Int {
+	return big256.MulDivUp(new(uint256.Int), amountWithFees, fp.getTotalFee(), precison)
 }
 
-func (fp *feeParameters) getTotalFee() *big.Int {
-	var baseFee, variableFee big.Int
-	baseFee = *fp.getBaseFee(&baseFee)
-	variableFee = *fp.getVariableFee(&variableFee)
-	return new(big.Int).Add(&baseFee, &variableFee)
+func (fp *feeParameters) getTotalFee() *uint256.Int {
+	var baseFee, variableFee uint256.Int
+	fp.getBaseFee(&baseFee)
+	fp.getVariableFee(&variableFee)
+	return new(uint256.Int).Add(&baseFee, &variableFee)
 }
 
-func (fp *feeParameters) getBaseFee(baseFee *big.Int) *big.Int {
-	baseFactor := fp.BaseFactor
-	return baseFee.Mul(
-		new(big.Int).Mul(big.NewInt(int64(baseFactor)), big.NewInt(int64(fp.BinStep))),
-		bignumber.TenPowInt(10), // 1e10
-	)
+func (fp *feeParameters) getBaseFee(baseFee *uint256.Int) *uint256.Int {
+	baseFee.SetUint64(uint64(fp.BaseFactor) * uint64(fp.BinStep))
+	return baseFee.Mul(baseFee, big256.TenPow(10)) // 1e10
 }
 
-func (fp *feeParameters) getVariableFee(variableFee *big.Int) *big.Int {
+func (fp *feeParameters) getVariableFee(variableFee *uint256.Int) *uint256.Int {
 	if fp.VariableFeeControl == 0 {
-		return bignumber.ZeroBI
+		return variableFee.Clear()
 	}
 
-	prod := new(big.Int).Mul(
-		big.NewInt(int64(fp.VolatilityAccumulated)),
-		big.NewInt(int64(fp.BinStep)),
-	)
-	return variableFee.Div(
-		new(big.Int).Add(
-			new(big.Int).Mul(
-				new(big.Int).Mul(prod, prod),
-				big.NewInt(int64(fp.VariableFeeControl)),
-			),
-			big.NewInt(99),
-		),
-		bignumber.TenPowInt(2), // 100
-	)
+	var prod, tmp uint256.Int
+	prod.SetUint64(uint64(fp.VolatilityAccumulated) * uint64(fp.BinStep))
+	variableFee.Mul(variableFee.Mul(&prod, &prod), tmp.SetUint64(uint64(fp.VariableFeeControl)))
+	return variableFee.Div(variableFee.AddUint64(variableFee, 99), big256.TenPow(2)) // 100
 }
 
-func (fp *feeParameters) getFeeAmountDistribution(fees *big.Int) (*big.Int, *big.Int) {
-	total := fees
-	protocol := new(big.Int).Div(
-		new(big.Int).Mul(total, big.NewInt(int64(fp.ProtocolShare))),
-		big.NewInt(basisPointMax),
-	)
-	return total, protocol
+func (fp *feeParameters) getFeeAmountDistribution(fees *uint256.Int) (*uint256.Int, *uint256.Int) {
+	protocol := new(uint256.Int).SetUint64(uint64(fp.ProtocolShare))
+	protocol.Div(protocol.Mul(fees, protocol), uBasisPointMax)
+	return fees, protocol
 }

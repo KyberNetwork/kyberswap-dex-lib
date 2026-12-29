@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +37,7 @@ func TestVenueABI_BoardDecodesIntoRawBoard(t *testing.T) {
 	require.NoError(t, err)
 
 	var rb rawBoard
-	require.NoError(t, venueABI.UnpackIntoInterface(&rb, methodBoard, encoded))
+	require.NoError(t, ethrpcabi.UnpackIntoInterface(&venueABI, &rb, methodBoard, encoded))
 	require.Len(t, rb.Sizes, 2)
 	assert.Equal(t, "3000000000000000000", rb.Sizes[1].String())
 	assert.Equal(t, "1999000000000000000000", rb.Prices[1].String())
@@ -52,11 +54,11 @@ func TestVenueABI_BoardDecodesIntoRawBoard(t *testing.T) {
 func TestToBoard(t *testing.T) {
 	exp := farExpiry()
 	live := toBoard(rawBoard{
-		Sizes:     []*big.Int{bi("10"), bi("30")},
-		Prices:    []*big.Int{bi("2000000000000000000"), bi("1000000000000000000")},
-		Filled:    bi("10"),
-		Remaining: bi("20"),
-		ExpiresAt: new(big.Int).SetUint64(exp),
+		Sizes:     []*uint256.Int{u("10"), u("30")},
+		Prices:    []*uint256.Int{u("2000000000000000000"), u("1000000000000000000")},
+		Filled:    u("10"),
+		Remaining: u("20"),
+		ExpiresAt: uint256.NewInt(exp),
 	})
 	require.Len(t, live.Sizes, 2)
 	require.Len(t, live.Prices, 2)
@@ -68,11 +70,11 @@ func TestToBoard(t *testing.T) {
 	// A dark board comes back with empty arrays, zero meter, zero remaining
 	// and zero expiry.
 	dark := toBoard(rawBoard{
-		Sizes:     []*big.Int{},
-		Prices:    []*big.Int{},
-		Filled:    bi("0"),
-		Remaining: bi("0"),
-		ExpiresAt: bi("0"),
+		Sizes:     []*uint256.Int{},
+		Prices:    []*uint256.Int{},
+		Filled:    u("0"),
+		Remaining: u("0"),
+		ExpiresAt: u("0"),
 	})
 	assert.Empty(t, dark.Sizes)
 	assert.True(t, dark.Remaining.IsZero())

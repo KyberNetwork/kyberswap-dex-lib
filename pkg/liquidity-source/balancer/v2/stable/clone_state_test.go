@@ -79,8 +79,8 @@ func TestCloneStateIsIndependent(t *testing.T) {
 		SwapInfo:       shared.SwapInfo{},
 	})
 
-	require.Equal(t, big.NewInt(1152882153159026494).Cmp(orig.Info.Reserves[0]), 0, "original reserve 0 changed")
-	require.Equal(t, big.NewInt(873225053252443292).Cmp(orig.Info.Reserves[1]), 0, "original reserve 1 changed")
+	require.Equal(t, big.NewInt(1152882153159026494).Cmp(orig.Info.Reserves[0].ToBig()), 0, "original reserve 0 changed")
+	require.Equal(t, big.NewInt(873225053252443292).Cmp(orig.Info.Reserves[1].ToBig()), 0, "original reserve 1 changed")
 	require.Equal(t, before, cloneQuote(t, orig, 1e16), "original quote changed after clone update")
 	require.NotEqual(t, before, cloneQuote(t, clone, 1e16), "clone quote did not change after its update")
 }
@@ -102,7 +102,7 @@ func TestCloneStateBasePoolIsIndependent(t *testing.T) {
 		}}},
 	})
 
-	require.Equal(t, big.NewInt(1000000000000000000).Cmp(base.Info.Reserves[0]), 0, "original base reserve 0 changed")
-	require.Equal(t, big.NewInt(2000000000000000000).Cmp(base.Info.Reserves[1]), 0, "original base reserve 1 changed")
+	require.Equal(t, big.NewInt(1000000000000000000).Cmp(base.Info.Reserves[0].ToBig()), 0, "original base reserve 0 changed")
+	require.Equal(t, big.NewInt(2000000000000000000).Cmp(base.Info.Reserves[1].ToBig()), 0, "original base reserve 1 changed")
 	require.NotSame(t, base, clone.basePools["0xbase"])
 }

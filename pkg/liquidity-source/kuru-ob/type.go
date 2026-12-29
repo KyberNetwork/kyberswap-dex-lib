@@ -1,9 +1,8 @@
 package kuruob
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type MarketInfo struct {
@@ -20,16 +19,16 @@ type TokenInfo struct {
 
 type MarketParamsRPC struct {
 	PricePrecision     uint32
-	SizePrecision      *big.Int
+	SizePrecision      *uint256.Int
 	BaseAssetAddress   common.Address
-	BaseAssetDecimals  *big.Int
+	BaseAssetDecimals  *uint256.Int
 	QuoteAssetAddress  common.Address
-	QuoteAssetDecimals *big.Int
+	QuoteAssetDecimals *uint256.Int
 	TickSize           uint32
-	MinSize            *big.Int
-	MaxSize            *big.Int
-	TakerFeeBps        *big.Int
-	MakerFeeBps        *big.Int
+	MinSize            *uint256.Int
+	MaxSize            *uint256.Int
+	TakerFeeBps        *uint256.Int
+	MakerFeeBps        *uint256.Int
 }
 
 type Metadata struct {
@@ -39,13 +38,13 @@ type Metadata struct {
 
 type VaultParamsRPC struct {
 	KuruAmmVault           common.Address
-	VaultBestBid           *big.Int
-	BidPartiallyFilledSize *big.Int
-	VaultBestAsk           *big.Int
-	AskPartiallyFilledSize *big.Int
-	VaultBidOrderSize      *big.Int
-	VaultAskOrderSize      *big.Int
-	Spread                 *big.Int
+	VaultBestBid           *uint256.Int
+	BidPartiallyFilledSize *uint256.Int
+	VaultBestAsk           *uint256.Int
+	AskPartiallyFilledSize *uint256.Int
+	VaultBidOrderSize      *uint256.Int
+	VaultAskOrderSize      *uint256.Int
+	Spread                 *uint256.Int
 }
 
 type StaticExtra struct {

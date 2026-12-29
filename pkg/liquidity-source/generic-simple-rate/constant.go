@@ -19,6 +19,7 @@ var (
 
 	ErrUnidirectional = errors.New("pool is not bidirectional")
 	ErrZeroAmount     = errors.New("zero amount or rate")
+	ErrStateRead      = errors.New("failed to read pool state")
 
 	supportNativeSwapExchanges = map[string]struct{}{
 		valueobject.ExchangeFrxETH:              {},

@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -117,7 +116,7 @@ func checkLivePool(t *testing.T, chain liveChain, rpcURL, id string) {
 	checked := lo.Map(extra.Ticks, func(tk Tick, _ int) ephemeral.Tick {
 		return ephemeral.Tick{Index: tk.Index, LiquidityNet: tk.LiquidityNet, LiquidityGross: tk.LiquidityGross}
 	})
-	require.NoError(t, ephemeral.CheckTicks(checked, int(extra.Tick.Int64()), extra.Liquidity))
+	require.NoError(t, ephemeral.CheckTicks(checked, *extra.Tick, extra.Liquidity))
 
 	// The price and liquidity against CLPoolManager's own answer, at the lens's block.
 	rpcData, _, _, err := tracker.fetchOnchainState(ctx, &factoryPool, p.BlockNumber)
@@ -210,15 +209,15 @@ func newLivePool(t *testing.T, client *ethrpc.Client, cfg *Config, id string, bl
 		Params: []any{common.HexToHash(id)},
 	}, []any{&slot0}).Aggregate()
 	require.NoError(t, err)
-	p, err := NewPoolFactory(cfg, client).newPool(&abi.PancakeInfinityPoolManagerInitialize{
+	p, err := NewPoolFactory(cfg, client).newPool(&initializeEvent{
 		Id:           common.HexToHash(id),
 		Currency0:    key.Currency0,
 		Currency1:    key.Currency1,
 		Hooks:        key.Hooks,
-		Fee:          key.Fee,
+		Fee:          uint32(key.Fee),
 		Parameters:   key.Parameters,
 		SqrtPriceX96: slot0.SqrtPriceX96,
-		Tick:         slot0.Tick,
+		Tick:         int32(slot0.Tick),
 	}, block)
 	require.NoError(t, err)
 	return *p

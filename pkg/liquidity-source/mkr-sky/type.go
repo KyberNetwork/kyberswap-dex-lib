@@ -1,7 +1,7 @@
 package mkr_sky
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
@@ -14,5 +14,5 @@ type PoolItem struct {
 }
 
 type StaticExtra struct {
-	Rate *big.Int `json:"rate"`
+	Rate *uint256.Int `json:"rate"`
 }

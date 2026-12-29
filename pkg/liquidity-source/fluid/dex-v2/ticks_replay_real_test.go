@@ -1,13 +1,14 @@
 package dexv2
 
 import (
-	"math/big"
 	"os"
 	"testing"
 
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/int256"
 
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 )
@@ -66,8 +67,8 @@ func TestRealDepositLogsMatchOnchainTicks(t *testing.T) {
 	for idx, got := range rebuilt {
 		want, ok := onchain[idx]
 		require.True(t, ok, "tick %d initialized on chain", idx)
-		require.Zero(t, want.LiquidityGross.Cmp(got.LiquidityGross), "tick %d gross", idx)
-		require.Zero(t, want.LiquidityNet.Cmp(got.LiquidityNet), "tick %d net", idx)
+		require.Equal(t, want.LiquidityGross.Dec(), got.LiquidityGross.Dec(), "tick %d gross", idx)
+		require.Equal(t, want.LiquidityNet.Dec(), got.LiquidityNet.Dec(), "tick %d net", idx)
 	}
 }
 
@@ -78,7 +79,7 @@ func TestReplayOfAlreadyIncludedLogsIsDropped(t *testing.T) {
 		current := func() map[int]tickspkg.Tick {
 			m := map[int]tickspkg.Tick{}
 			for _, tk := range fx.EndTicks {
-				m[tk.Index] = tickspkg.Tick{TickIdx: tk.Index, LiquidityGross: new(big.Int).Set(tk.LiquidityGross), LiquidityNet: new(big.Int).Set(tk.LiquidityNet)}
+				m[tk.Index] = tickspkg.Tick{TickIdx: tk.Index, LiquidityGross: tk.LiquidityGross.Clone(), LiquidityNet: new(int256.Int).Add(tk.LiquidityNet, new(int256.Int))}
 			}
 			return m
 		}
@@ -88,7 +89,7 @@ func TestReplayOfAlreadyIncludedLogsIsDropped(t *testing.T) {
 		applyPositionLogs(t, doubled, fx.Logs)
 		changed := false
 		for _, tk := range fx.EndTicks {
-			if doubled[tk.Index].LiquidityGross.Cmp(tk.LiquidityGross) != 0 {
+			if !doubled[tk.Index].LiquidityGross.Eq(tk.LiquidityGross) {
 				changed = true
 			}
 		}
@@ -100,8 +101,8 @@ func TestReplayOfAlreadyIncludedLogsIsDropped(t *testing.T) {
 		same := current()
 		applyPositionLogs(t, same, kept)
 		for _, tk := range fx.EndTicks {
-			require.Zero(t, same[tk.Index].LiquidityGross.Cmp(tk.LiquidityGross), "%s tick %d", fx.Address, tk.Index)
-			require.Zero(t, same[tk.Index].LiquidityNet.Cmp(tk.LiquidityNet), "%s tick %d", fx.Address, tk.Index)
+			require.Equal(t, tk.LiquidityGross.Dec(), same[tk.Index].LiquidityGross.Dec(), "%s tick %d", fx.Address, tk.Index)
+			require.Equal(t, tk.LiquidityNet.Dec(), same[tk.Index].LiquidityNet.Dec(), "%s tick %d", fx.Address, tk.Index)
 		}
 
 		// A log after the snapshot block is still applied.

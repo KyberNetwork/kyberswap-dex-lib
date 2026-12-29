@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -52,7 +53,7 @@ func TestEdgePriceLimitsQuoteLikeTheChain(t *testing.T) {
 		}
 		amountIn, ok := new(big.Int).SetString(q.AmountIn, 10)
 		require.True(t, ok)
-		res, err := sim.CalcAmountOutWithPriceLimit(pool.CalcAmountOutParams{
+		res, err := sim.CalcAmountOutWithPriceLimit(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: in, Amount: amountIn}, TokenOut: out},
 			*uint256.MustFromDecimal(q.SqrtPriceLimitX96))
 		require.NoError(t, err, "zeroForOne %v, limit %s", q.ZeroForOne, q.SqrtPriceLimitX96)

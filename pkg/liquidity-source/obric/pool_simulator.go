@@ -1,7 +1,6 @@
 package obric
 
 import (
-	"math/big"
 	"slices"
 	"time"
 
@@ -16,7 +15,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	decimalsX, decimalsY uint8
 	multYBase            *uint256.Int
@@ -53,15 +52,15 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	// keep the entity's token casing
+	sim.Info.Tokens = lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:             sim,
 		decimalsX:       ep.Tokens[0].Decimals,
 		decimalsY:       ep.Tokens[1].Decimals,
 		multYBase:       bignumber.NewUint256(staticExtra.MultYBase),
@@ -75,7 +74,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = param.TokenAmountIn
 		tokenOut      = param.TokenOut
@@ -86,7 +85,7 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidToken
 	}
 
-	amountIn := uint256.MustFromBig(tokenAmountIn.Amount)
+	amountIn := &tokenAmountIn.Amount
 	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmountIn
 	}
@@ -121,8 +120,8 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 	outputBeforeFee := new(uint256.Int).Sub(currentRK, newRK)
 
-	reserveOut, overflow := uint256.FromBig(s.Info.Reserves[indexOut])
-	if overflow || reserveOut.Sign() <= 0 {
+	reserveOut := &s.Info.Reserves[indexOut]
+	if reserveOut.Sign() <= 0 {
 		return nil, ErrInsufficientLiquidity
 	}
 
@@ -134,14 +133,13 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	amountOut := new(uint256.Int).Sub(outputBeforeFee, fee)
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		Gas:            defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	var (
 		tokenAmountOut = param.TokenAmountOut
 		tokenIn        = param.TokenIn
@@ -152,7 +150,7 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, ErrInvalidToken
 	}
 
-	amountOut := uint256.MustFromBig(tokenAmountOut.Amount)
+	amountOut := &tokenAmountOut.Amount
 	if amountOut.Sign() <= 0 {
 		return nil, ErrInvalidAmountOut
 	}
@@ -179,8 +177,8 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		currentRK = new(uint256.Int).Set(s.currentXK)
 	}
 
-	reserveOut, overflow := uint256.FromBig(s.Info.Reserves[indexOut])
-	if overflow || reserveOut.Sign() <= 0 {
+	reserveOut := &s.Info.Reserves[indexOut]
+	if reserveOut.Sign() <= 0 {
 		return nil, ErrInsufficientLiquidity
 	}
 
@@ -207,11 +205,8 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 
 	amountIn := new(uint256.Int).Sub(newLK, currentLK)
 
-	fee := u256.MulDiv(outputPlusFee, s.feeMillionth, millionth)
-
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: tokenAmountOut.Token, Amount: fee.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
 		Gas:           defaultGas,
 	}, nil
 }
@@ -264,16 +259,18 @@ func (s *PoolSimulator) calculateK() *uint256.Int {
 	return k
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
 
-	s.Info.Reserves[indexIn] = new(big.Int).Add(s.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	s.Info.Reserves[indexOut] = new(big.Int).Sub(s.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
-
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
+	amountIn := &params.TokenAmountIn.Amount
+	s.Info.Reserves[indexIn].Add(&s.Info.Reserves[indexIn], amountIn)
+	// an overdrawn reserve floors at zero, which quotes reject like a negative one
+	if _, underflow := s.Info.Reserves[indexOut].SubOverflow(&s.Info.Reserves[indexOut], &params.TokenAmountOut.Amount); underflow {
+		s.Info.Reserves[indexOut].Clear()
+	}
 
 	k := s.calculateK()
 	if k.IsZero() {
@@ -290,7 +287,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	cloned.currentXK = new(uint256.Int).Set(s.currentXK)

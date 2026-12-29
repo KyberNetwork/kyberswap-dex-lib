@@ -2,7 +2,6 @@ package overnightusdp
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -60,7 +60,7 @@ func (t *PoolTracker) getNewPoolState(
 
 	var (
 		isPaused          bool
-		buyFee, redeemFee *big.Int
+		buyFee, redeemFee *uint256.Int
 	)
 
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)

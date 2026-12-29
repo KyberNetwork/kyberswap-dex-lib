@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -147,7 +148,7 @@ func (ts *PoolTrackerTestSuite) TestGetNewPoolStateAndSimulate() {
 
 		amountIn := new(big.Int).Exp(big.NewInt(10), big.NewInt(15), nil) // 1e15
 
-		result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{
 				Token:  tokenIn,
 				Amount: amountIn,
@@ -162,7 +163,7 @@ func (ts *PoolTrackerTestSuite) TestGetNewPoolStateAndSimulate() {
 				"amountOut should be positive for a live pool swap")
 			t.Logf("swap: in=%s %s → out=%s %s, fee=%s, gas=%d",
 				amountIn.String(), tokenIn, result.TokenAmountOut.Amount.String(), tokenOut,
-				result.Fee.Amount.String(), result.Gas)
+				result.SwapInfo, result.Gas)
 		}
 	}
 }

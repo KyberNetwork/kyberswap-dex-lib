@@ -2,20 +2,19 @@ package v2
 
 import (
 	"fmt"
-	"math/big"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra Extra
 }
 
@@ -27,22 +26,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:   sim,
 		extra: extra,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn, indexOut := s.GetTokenIndex(param.TokenAmountIn.Token), s.GetTokenIndex(param.TokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, fmt.Errorf("invalid token")
@@ -53,23 +48,23 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, fmt.Errorf("mint is paused")
 	}
 
-	var amountOut big.Int
-
-	if isMint {
-		// mint: underlying -> cToken
-		// amountOut = amountIn / exchangeRate
-		amountOut.Mul(param.TokenAmountIn.Amount, bignumber.BONE)
-		amountOut.Div(&amountOut, s.extra.ExchangeRateStored)
-	} else {
-		// redeem: cToken -> underlying
-		// amountOut = amountIn * exchangeRate
-		amountOut.Mul(param.TokenAmountIn.Amount, s.extra.ExchangeRateStored)
-		amountOut.Div(&amountOut, bignumber.BONE)
+	rate := s.extra.ExchangeRateStored
+	if rate == nil || (isMint && rate.IsZero()) {
+		return nil, fmt.Errorf("invalid exchange rate")
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: &amountOut},
-		Fee:            &pool.TokenAmount{Token: param.TokenAmountIn.Token, Amount: integer.Zero()},
+	var amountOut uint256.Int
+	mul, div := rate, big256.BONE // redeem: cToken -> underlying, amountIn * exchangeRate
+	if isMint {
+		mul, div = big256.BONE, rate // mint: underlying -> cToken, amountIn / exchangeRate
+	}
+	if _, overflow := amountOut.MulOverflow(&param.TokenAmountIn.Amount, mul); overflow {
+		return nil, fmt.Errorf("overflow")
+	}
+	amountOut.Div(&amountOut, div)
+
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: amountOut},
 		Gas:            lo.Ternary(isMint, mintGas, redeemGas),
 	}, nil
 }
@@ -80,9 +75,9 @@ func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator { return s }
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return s }
 
-func (s *PoolSimulator) UpdateBalance(_ pool.UpdateBalanceParams) {}
+func (s *PoolSimulator) UpdateState(_ pool.UpdateStateParams) {}
 
 func (s *PoolSimulator) SwapReceiveNativeIn(tokenIn, _ string, chainId valueobject.ChainID) bool {
 	return valueobject.IsWrappedNative(tokenIn, chainId)

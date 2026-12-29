@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 
+	eabi "github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -192,7 +194,7 @@ func m2Base(d0, d1 int, price int64) m2Slots {
 
 // m2Row is the hook's leverage row, params() words 27-34.
 func m2Row(s m2Slots) hookRow {
-	w := func(k uint64) *big.Int { return s.at(m2Params + k) }
+	w := func(k uint64) *uint256.Int { return toU(s.at(m2Params + k)) }
 	return hookRow{spread: w(pmSpread), spreadDn: w(pmSpreadDn), upCap: w(pmUpCap), dnCap: w(pmDnCap),
 		ceiling: w(pmCeiling), band: w(pmBand), feedGate: w(pmFeedGate), upFloor: w(pmUpFloor)}
 }
@@ -388,7 +390,7 @@ func (n *evmNode) preview(t *testing.T, sale bool, a *big.Int) []*big.Int {
 	require.NoError(t, err)
 	if ret, err := n.view(t, data); err == nil {
 		require.Len(t, ret, 96)
-		p = []*big.Int{word(ret, 0), word(ret, 1), word(ret, 2)}
+		p = toBs([]*uint256.Int{word(ret, 0), word(ret, 1), word(ret, 2)})
 	}
 	n.mu.Lock()
 	n.previews[k] = p
@@ -399,14 +401,14 @@ func (n *evmNode) preview(t *testing.T, sale bool, a *big.Int) []*big.Int {
 // m2Ask asks a direction of MaxOfTwoPool at `seeds`, with the pool as its hook and the row's spreads as its tiers.
 func m2Ask(s m2Slots, sale bool, seeds []*big.Int) sampleAsk {
 	in, out := m2Pair(sale)
-	return sampleAsk{TokenIn: in, TokenOut: out, Hook: m2Addr, TierA: s.at(m2Params + pmSpread),
-		TierB: s.at(m2Params + pmSpreadDn), MaxProbes: big.NewInt(maxProbesPerDirection), Seeds: seeds}
+	return sampleAsk{TokenIn: in, TokenOut: out, Hook: m2Addr, TierA: toU(s.at(m2Params + pmSpread)),
+		TierB: toU(s.at(m2Params + pmSpreadDn)), MaxProbes: uint256.NewInt(maxProbesPerDirection), Seeds: toUs(seeds)}
 }
 
 // firstSeeds are the tracker's sizes at a pool's first refresh for an input of d decimals and no notional cap: 32,
 // geometric, from 10^(d-3) to 10^(d+9).
 func firstSeeds(d int) []*big.Int {
-	return seedsOf(d, nil, nil, firstRefreshSeeds, defaultRungs)
+	return toBs(seedsOf(d, nil, nil, firstRefreshSeeds, defaultRungs))
 }
 
 // samplerCall sends one eth_call as a node gets it: to `at`, with the sampler's runtime as a code override there, an
@@ -425,17 +427,17 @@ func (n *evmNode) samplerCall(at common.Address, data []byte, gas uint64) ([]byt
 func (n *evmNode) sample(t *testing.T, at common.Address, gas uint64, lim sampleLimits,
 	asks ...sampleAsk) sampleAnswer {
 	t.Helper()
-	data, err := samplerABI.Pack("sample", m2Addr, asks, lim)
+	data, err := eabi.Pack(&samplerABI, "sample", m2Addr, asks, lim)
 	require.NoError(t, err)
 	ret, err := n.samplerCall(at, data, gas)
 	require.NoError(t, err, "the sampler never reverts")
 	var a sampleAnswer
-	require.NoError(t, samplerABI.UnpackIntoInterface(&a, "sample", ret))
+	require.NoError(t, eabi.UnpackIntoInterface(&samplerABI, &a, "sample", ret))
 	require.Equal(t, samplerTag, a.Tag)
-	require.Zero(t, a.BlockNumber.Cmp(m2Block))
+	require.Zero(t, a.BlockNumber.ToBig().Cmp(m2Block))
 	require.Len(t, a.Walks, len(asks))
 	for k, w := range a.Walks {
-		require.LessOrEqual(t, len(w.Probes), int(asks[k].MaxProbes.Int64())+1)
+		require.LessOrEqual(t, len(w.Probes), int(asks[k].MaxProbes.Uint64())+1)
 		for j := 1; j < len(w.Probes); j++ {
 			require.Positive(t, w.Probes[j].Ask.Cmp(w.Probes[j-1].Ask), "a walk ascends by ask")
 		}
@@ -477,7 +479,7 @@ func topOf(t *testing.T, w sampleWalk, skip *big.Int) sampleProbe {
 	var top sampleProbe
 	for _, p := range w.Probes {
 		if probeStatus(p.Status.Uint64()) == statusPriced && p.Out.Cmp(dust) >= 0 &&
-			(skip == nil || p.Ask.Cmp(skip) != 0) {
+			(skip == nil || p.Ask.ToBig().Cmp(skip) != 0) {
 			top = p
 		}
 	}
@@ -487,12 +489,13 @@ func topOf(t *testing.T, w sampleWalk, skip *big.Int) sampleProbe {
 
 // aboveOf is where the probe above a top at p asks: used + (used >> aboveShift) + 1.
 func aboveOf(p sampleProbe) *big.Int {
-	v := new(big.Int).Rsh(p.Used, aboveShift)
-	return v.Add(v, p.Used).Add(v, one)
+	used := p.Used.ToBig()
+	v := new(big.Int).Rsh(used, aboveShift)
+	return v.Add(v, used).Add(v, bone)
 }
 
-func isTierOf(tiers []*big.Int, f *big.Int) bool {
-	return slices.ContainsFunc(tiers, func(t *big.Int) bool { return t.Cmp(f) == 0 })
+func isTierOf(tiers []*uint256.Int, f *uint256.Int) bool {
+	return slices.ContainsFunc(tiers, func(t *uint256.Int) bool { return t.Cmp(f) == 0 })
 }
 
 // settleOf is what the tracker gives settle for one walk over MaxOfTwoPool: the probes, the request's words where the
@@ -506,7 +509,7 @@ func settleOf(s m2Slots, sale bool, decIn, decOut int, w sampleWalk) settleIn {
 			status: probeStatus(p.Status.Uint64())})
 	}
 	if w.BandWad != 0 {
-		in.words = pairWords{band: new(big.Int).SetUint64(w.BandWad), usdIn: w.UsdIn, usdOut: w.UsdOut, legs: w.Legs,
+		in.words = pairWords{band: uint256.NewInt(w.BandWad), usdIn: w.UsdIn, usdOut: w.UsdOut, legs: w.Legs,
 			bid: w.BidWad}
 	}
 	in.trusted = rowOk(row, in.words.band)
@@ -516,7 +519,7 @@ func settleOf(s m2Slots, sale bool, decIn, decOut int, w sampleWalk) settleIn {
 // withoutAbove is the walk less its probe above: its last preview, where that asked used + (used >> aboveShift) + 1
 // of the walk's top priced probe paying at least dustOut and that probe is tier-labelled. above: the probe above's
 // ask; nil: the walk made none.
-func withoutAbove(in settleIn, frames []evmFrame, sale bool) (rest []sampled, above *big.Int) {
+func withoutAbove(in settleIn, frames []evmFrame, sale bool) (rest []sampled, above *uint256.Int) {
 	previews := callsOf(frames, previewSelector, sale)
 	if len(previews) == 0 {
 		return in.probes, nil
@@ -532,7 +535,7 @@ func withoutAbove(in settleIn, frames []evmFrame, sale bool) (rest []sampled, ab
 	if top == nil || !isTierOf(in.tiers, top.fee) {
 		return in.probes, nil
 	}
-	v := new(big.Int).Rsh(top.used, aboveShift)
+	v := new(uint256.Int).Rsh(top.used, aboveShift)
 	if v.Add(v, top.used).Add(v, one).Cmp(last) != 0 {
 		return in.probes, nil
 	}
@@ -544,7 +547,7 @@ func ladderOf(t *testing.T, s settled) Ladder {
 	require.LessOrEqual(t, len(s.x), maxLadderPoints)
 	l := Ladder{Capped: s.capped, Cells: quoteCells, Second: quoteSecond}
 	for k := range s.x {
-		l.Points = append(l.Points, Point{uint256.MustFromBig(s.x[k]), uint256.MustFromBig(s.y[k])})
+		l.Points = append(l.Points, Point{s.x[k], s.y[k]})
 		if s.flat[k] {
 			l.Flat |= 1 << k
 		}
@@ -639,10 +642,10 @@ func (n *evmNode) switchesOf(t *testing.T, sale bool, w sampleWalk) []*big.Int {
 			p.FeeWad.Cmp(q.FeeWad) == 0 {
 			continue
 		}
-		lo, hi := p.Ask, q.Ask
-		for new(big.Int).Sub(hi, lo).Cmp(one) > 0 {
+		lo, hi := p.Ask.ToBig(), q.Ask.ToBig()
+		for new(big.Int).Sub(hi, lo).Cmp(bone) > 0 {
 			mid := new(big.Int).Rsh(new(big.Int).Add(lo, hi), 1)
-			if f := n.preview(t, sale, mid); f != nil && f[2].Cmp(q.FeeWad) == 0 {
+			if f := n.preview(t, sale, mid); f != nil && f[2].Cmp(q.FeeWad.ToBig()) == 0 {
 				hi = mid
 			} else {
 				lo = mid
@@ -826,8 +829,8 @@ func TestSamplerGasGate(t *testing.T) {
 				i := slices.IndexFunc(whole.Walks[k].Probes, func(q sampleProbe) bool { return q.Ask.Cmp(p.Ask) == 0 })
 				require.GreaterOrEqual(t, i, 0)
 				q := whole.Walks[k].Probes[i]
-				require.Equal(t, []*big.Int{q.Used, q.Out, q.FeeWad, q.Status},
-					[]*big.Int{p.Used, p.Out, p.FeeWad, p.Status})
+				require.Equal(t, []*uint256.Int{q.Used, q.Out, q.FeeWad, q.Status},
+					[]*uint256.Int{p.Used, p.Out, p.FeeWad, p.Status})
 			}
 		}
 	}
@@ -899,7 +902,7 @@ func TestSamplerReadsTheRequestOnce(t *testing.T) {
 		words := request[0].output
 		require.Len(t, words, 32*requestWords)
 		require.Equal(t, common.LeftPadBytes(defaultTaker[:], 32), words[:32], "the request's word 0 is its caller")
-		require.Zero(t, word(words, 3).Cmp(big.NewInt(int64(k))), "word 3 is 1 on a buy")
+		require.Zero(t, word(words, 3).Cmp(uint256.NewInt(uint64(k))), "word 3 is 1 on a buy")
 		require.Equal(t, base.at(m2Band).Uint64(), w.BandWad)
 		require.Equal(t, requestOf(words),
 			pairWords{band: word(words, 10), usdIn: w.UsdIn, usdOut: w.UsdOut, legs: w.Legs})
@@ -914,7 +917,7 @@ func TestSamplerReadsTheRequestOnce(t *testing.T) {
 		require.Len(t, lev, 1)
 		require.Equal(t, append(slices.Clone(levStateSelector), words...), lev[0].input)
 		require.Zero(t, word(lev[0].output, 6).Cmp(w.BidWad))
-		require.Zero(t, base.at(m2Bid).Cmp(w.BidWad))
+		require.Zero(t, base.at(m2Bid).Cmp(w.BidWad.ToBig()))
 	}
 	for _, f := range frames {
 		require.Equal(t, vm.STATICCALL, f.op)
@@ -930,7 +933,7 @@ func TestSamplerReadsTheRequestOnce(t *testing.T) {
 	clear(zeroed[32*13 : 32*14])
 	require.NotEqual(t, zeroed, request[0].output)
 	require.Equal(t, append(slices.Clone(quotePairSelector), zeroed...), quote[0].input)
-	require.Zero(t, base.at(m2CurveFee).Cmp(a.Walks[0].CurveFeeWad))
+	require.Zero(t, base.at(m2CurveFee).Cmp(a.Walks[0].CurveFeeWad.ToBig()))
 
 	// a failed read leaves its words zero
 	for _, tc := range []struct {
@@ -943,7 +946,7 @@ func TestSamplerReadsTheRequestOnce(t *testing.T) {
 		for k, w := range a.Walks {
 			require.Equal(t, tc.request, w.BandWad != 0, tc.name)
 			if !tc.request {
-				for _, v := range append([]*big.Int{w.CurveFeeWad, w.UsdIn, w.UsdOut}, w.Legs[:]...) {
+				for _, v := range append([]*uint256.Int{w.CurveFeeWad, w.UsdIn, w.UsdOut}, w.Legs[:]...) {
 					require.Zero(t, v.Sign(), tc.name)
 				}
 			}
@@ -969,11 +972,11 @@ func TestSamplerReadsTheRequestOnce(t *testing.T) {
 	require.Contains(t, dustLabels, base.at(m2CurveFee).String())
 	require.Equal(t, []string{base.at(m2Params + pmSpreadDn).String()},
 		slices.Compact(slices.Sorted(slices.Values(labels))))
-	require.Zero(t, base.at(m2CurveFee).Cmp(buy.CurveFeeWad))
+	require.Zero(t, base.at(m2CurveFee).Cmp(buy.CurveFeeWad.ToBig()))
 	require.Len(t, callsOf(frames, quotePairSelector, false), 1)
 	require.Len(t, buy.Probes, maxProbesPerDirection+1, "the probe above, past a spent budget")
 	last := buy.Probes[len(buy.Probes)-1]
-	require.Zero(t, aboveOf(topOf(t, buy, last.Ask)).Cmp(last.Ask), "at used + (used >> 10) + 1 of the top")
+	require.Zero(t, aboveOf(topOf(t, buy, last.Ask.ToBig())).Cmp(last.Ask.ToBig()), "at used + (used >> 10) + 1 of the top")
 	t.Logf("the probe above on the buy: %s", last.Ask)
 
 	// a buy whose leverage wins only on dust reads nothing
@@ -1000,7 +1003,7 @@ func TestSamplerWalks(t *testing.T) {
 		head := statusesOf(a.Walks[1])[:4]
 		require.Equal(t, []probeStatus{statusRefused, statusPriced, statusRefused, statusPriced}, head)
 		out := topOf(t, a.Walks[1], nil).Out
-		require.Positive(t, out.Cmp(big.NewInt(1e8)), "the walk reaches past the windows")
+		require.Positive(t, out.Cmp(uint256.NewInt(1e8)), "the walk reaches past the windows")
 		t.Logf("dust windows: the buy walk's top pays %s", out)
 	})
 
@@ -1012,9 +1015,9 @@ func TestSamplerWalks(t *testing.T) {
 		require.Len(t, sale.Probes, maxProbesPerDirection+1)
 		previews := callsOf(frames, previewSelector, true)
 		last := word(previews[len(previews)-1].input[4:], 2)
-		top := topOf(t, sale, last)
-		require.Zero(t, base.at(m2Params+pmSpread).Cmp(top.FeeWad))
-		require.Zero(t, aboveOf(top).Cmp(last), "at used + (used >> 10) + 1 of the top tier price")
+		top := topOf(t, sale, last.ToBig())
+		require.Zero(t, base.at(m2Params+pmSpread).Cmp(top.FeeWad.ToBig()))
+		require.Zero(t, aboveOf(top).Cmp(last.ToBig()), "at used + (used >> 10) + 1 of the top tier price")
 		once := slices.DeleteFunc(previews, func(f evmFrame) bool { return word(f.input[4:], 2).Cmp(last) != 0 })
 		require.Len(t, once, 1, "the probe above runs once")
 		t.Logf("the probe above at %s", last)
@@ -1022,20 +1025,20 @@ func TestSamplerWalks(t *testing.T) {
 		// a curve-labelled top asks no probe above
 		buy := a.Walks[1]
 		bt := topOf(t, buy, nil)
-		require.Zero(t, base.at(m2CurveFee).Cmp(bt.FeeWad))
+		require.Zero(t, base.at(m2CurveFee).Cmp(bt.FeeWad.ToBig()))
 		above := aboveOf(bt)
-		require.False(t, slices.ContainsFunc(buy.Probes, func(p sampleProbe) bool { return p.Ask.Cmp(above) == 0 }))
+		require.False(t, slices.ContainsFunc(buy.Probes, func(p sampleProbe) bool { return p.Ask.ToBig().Cmp(above) == 0 }))
 
 		// never at or past 2^120: a tier-labelled top at 2^120 - 2^100 asks nothing above it
-		topSeed := new(big.Int).Sub(new(big.Int).Lsh(one, 120), new(big.Int).Lsh(one, 100))
-		a, _ = sample(base.with(m2Sale+rtCurveR, 0, m2Sale+rtLevR, new(big.Int).Lsh(one, 119), m2Sale+rtLevX,
-			new(big.Int).Lsh(one, 120)), []*big.Int{big.NewInt(1e6), big.NewInt(1e12), ten(1, 20), ten(1, 30), topSeed},
+		topSeed := new(big.Int).Sub(new(big.Int).Lsh(bone, 120), new(big.Int).Lsh(bone, 100))
+		a, _ = sample(base.with(m2Sale+rtCurveR, 0, m2Sale+rtLevR, new(big.Int).Lsh(bone, 119), m2Sale+rtLevX,
+			new(big.Int).Lsh(bone, 120)), []*big.Int{big.NewInt(1e6), big.NewInt(1e12), ten(1, 20), ten(1, 30), topSeed},
 			firstSeeds(6))
 		sale = a.Walks[0]
 		highest := sale.Probes[len(sale.Probes)-1]
-		require.Zero(t, highest.Ask.Cmp(topSeed))
+		require.Zero(t, highest.Ask.ToBig().Cmp(topSeed))
 		require.Equal(t, statusPriced, probeStatus(highest.Status.Uint64()))
-		require.Zero(t, base.at(m2Params+pmSpread).Cmp(highest.FeeWad))
+		require.Zero(t, base.at(m2Params+pmSpread).Cmp(highest.FeeWad.ToBig()))
 	})
 
 	t.Run("refine splits at the midpoint of the asks", func(t *testing.T) {
@@ -1047,7 +1050,8 @@ func TestSamplerWalks(t *testing.T) {
 		for _, p := range a.Walks[0].Probes {
 			asks[p.Ask.String()] = true
 			if probeStatus(p.Status.Uint64()) == statusPriced {
-				require.Zero(t, new(big.Int).Sub(p.Ask, new(big.Int).Quo(p.Ask, big.NewInt(10_000))).Cmp(p.Used))
+				ask := p.Ask.ToBig()
+				require.Zero(t, new(big.Int).Sub(ask, new(big.Int).Quo(ask, big.NewInt(10_000))).Cmp(p.Used.ToBig()))
 			}
 		}
 		require.True(t, asks["15500000"], "the midpoint of the asks 1e6 and 3e7")
@@ -1068,8 +1072,9 @@ func TestSamplerLadderNeverQuotesMoreThanThePool(t *testing.T) {
 	base := m2Base(8, 6, 75_600)
 	keepAll := func(*room, sampled) bool { return true }
 	needOnly := func(r *room, p sampled) bool {
-		lo, hi := r.limits(p.used)
-		return p.out.Cmp(new(big.Int).Add(lo, r.need)) >= 0 && new(big.Int).Add(p.out, r.need).Cmp(hi) <= 0
+		lo, under, hi, ok := r.limits(p.used)
+		return ok && under.IsZero() && // every case's band is under 100 %
+			!p.out.Lt(new(uint256.Int).Add(lo, r.need)) && !new(uint256.Int).Add(p.out, r.need).Gt(hi)
 	}
 	roomOff := m2Control{"room test off", false, func(in settleIn, _ []sampled) settleIn {
 		in.roomTest = keepAll
@@ -1094,7 +1099,7 @@ func TestSamplerLadderNeverQuotesMoreThanThePool(t *testing.T) {
 		return in
 	}}
 	bidForced := m2Control{"bid word forced positive", true, func(in settleIn, _ []sampled) settleIn {
-		in.words.bid = ten(736, 15)
+		in.words.bid = toU(ten(736, 15))
 		return in
 	}}
 	trustedForced := m2Control{"trusted forced", true, func(in settleIn, _ []sampled) settleIn {
@@ -1129,7 +1134,7 @@ func TestSamplerLadderNeverQuotesMoreThanThePool(t *testing.T) {
 		}
 		end := new(big.Int).Add(b, big.NewInt(400))
 		var zone []*big.Int
-		for v := new(big.Int).Sub(a, big.NewInt(400)); v.Cmp(end) < 0; v = new(big.Int).Add(v, one) {
+		for v := new(big.Int).Sub(a, big.NewInt(400)); v.Cmp(end) < 0; v = new(big.Int).Add(v, bone) {
 			if zone = append(zone, v); isTier(v) {
 				tiered = append(tiered, v)
 			}
@@ -1152,7 +1157,7 @@ func TestSamplerLadderNeverQuotesMoreThanThePool(t *testing.T) {
 	}
 	span := func(lo, hi *big.Int) []*big.Int {
 		var v []*big.Int
-		for a := new(big.Int).Set(lo); a.Cmp(hi) <= 0; a = new(big.Int).Add(a, one) {
+		for a := new(big.Int).Set(lo); a.Cmp(hi) <= 0; a = new(big.Int).Add(a, bone) {
 			v = append(v, a)
 		}
 		return v
@@ -1179,7 +1184,7 @@ func TestSamplerLadderNeverQuotesMoreThanThePool(t *testing.T) {
 		v := firstSeeds(d)
 		for k, a := range v {
 			if new(big.Int).Mod(a, big.NewInt(7)).Int64() == 3 {
-				v[k] = new(big.Int).Add(a, one)
+				v[k] = new(big.Int).Add(a, bone)
 			}
 		}
 		return v
@@ -1188,7 +1193,8 @@ func TestSamplerLadderNeverQuotesMoreThanThePool(t *testing.T) {
 		var v []*big.Int
 		for _, p := range w.Probes {
 			if probeStatus(p.Status.Uint64()) == statusPriced {
-				a := new(big.Int).Sub(p.Ask, new(big.Int).Mod(p.Ask, big.NewInt(7)))
+				ask := p.Ask.ToBig()
+				a := new(big.Int).Sub(ask, new(big.Int).Mod(ask, big.NewInt(7)))
 				for k := int64(0); k < 4; k++ {
 					v = append(v, new(big.Int).Add(a, big.NewInt(3+7*k)))
 				}
@@ -1244,9 +1250,10 @@ func TestSamplerLadderNeverQuotesMoreThanThePool(t *testing.T) {
 				var mid []*big.Int
 				for _, a := range tiered {
 					p := n.preview(t, true, a)
-					lo, hi := r.limits(p[0])
-					room := bignumber.Min(new(big.Int).Sub(p[1], lo), new(big.Int).Sub(hi, p[1]))
-					if room.Cmp(r.need) > 0 && room.Cmp(r.margin(p[0], p[1])) < 0 {
+					lo, under, hi, ok := r.limits(toU(p[0]))
+					require.True(t, ok && under.IsZero())
+					room := bignumber.Min(new(big.Int).Sub(p[1], lo.ToBig()), new(big.Int).Sub(hi.ToBig(), p[1]))
+					if room.Cmp(r.need.ToBig()) > 0 && room.Cmp(r.margin(toU(p[0]), toU(p[1])).ToBig()) < 0 {
 						mid = append(mid, a)
 					}
 				}
@@ -1271,7 +1278,7 @@ func TestSamplerLadderNeverQuotesMoreThanThePool(t *testing.T) {
 			prep:     func(*testing.T) ([]*big.Int, []*big.Int) { return nearSeeds, near },
 			controls: []m2Control{aboveOff(true)}},
 		{name: "token ceiling, sale", slots: base.with(m2Sale+rtFallAt, h, m2Sale+rtFallBy, 1_100, m2Sale+rtTokenCap,
-			new(big.Int).Sub(levAtH, one)), sale: true, d0: 8, d1: 6,
+			new(big.Int).Sub(levAtH, bone)), sale: true, d0: 8, d1: 6,
 			prep:     func(*testing.T) ([]*big.Int, []*big.Int) { return nearSeeds, near },
 			controls: []m2Control{aboveOff(true)}},
 		{name: "join, buy, bid word zero", slots: base.with(m2Buy+rtFallAt, j0, m2Buy+rtFallBy, 500_000, m2Bid, 0),
@@ -1309,7 +1316,7 @@ func TestSamplerLadderNeverQuotesMoreThanThePool(t *testing.T) {
 				extra = append(slices.Clone(extra), tc.extraOf(w)...)
 			}
 			in := settleOf(tc.slots, tc.sale, decIn, decOut, w)
-			require.Equal(t, tc.gated, !rowOk(m2Row(tc.slots), tc.slots.at(m2Band)), "the row's gate")
+			require.Equal(t, tc.gated, !rowOk(m2Row(tc.slots), toU(tc.slots.at(m2Band))), "the row's gate")
 			l := ladderOf(t, settle(in))
 			switches := n.switchesOf(t, tc.sale, w)
 			rule := n.audit(t, tc.sale, l, switches, extra)

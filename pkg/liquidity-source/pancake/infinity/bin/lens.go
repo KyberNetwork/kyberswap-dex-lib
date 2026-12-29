@@ -43,7 +43,7 @@ func (t *PoolTracker) snapshot(ctx context.Context, poolID string, block *big.In
 	}
 	s := lensSnapshot{block: p.Block, activeID: p.ActiveID, bins: make([]Bin, len(p.Bins))}
 	for i, b := range p.Bins {
-		s.bins[i] = Bin{ID: b.ID, ReserveX: uint256.MustFromBig(b.ReserveX), ReserveY: uint256.MustFromBig(b.ReserveY)}
+		s.bins[i] = Bin{ID: b.ID, ReserveX: b.ReserveX, ReserveY: b.ReserveY}
 	}
 	return &s, nil
 }

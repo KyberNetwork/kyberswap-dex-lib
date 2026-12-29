@@ -1,7 +1,6 @@
 package gsm4626
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -74,18 +73,18 @@ func TestCalcAmountOut(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cloned := newPoolSim(t, tc.rate).CloneState()
+			cloned := testutil.LegacySim{IPoolSim: newPoolSim(t, tc.rate)}.CloneState()
 			tokenAmountIn := pool.TokenAmount{
 				Token:  tokens[tc.tokenInIdx].Address,
 				Amount: tc.amountIn,
 			}
-			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmountIn, tokens[tc.tokenOutIdx].Address, nil)
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.CalcAmountOutNative(cloned, tokenAmountIn, tokens[tc.tokenOutIdx].Address, nil)
 			})
 			tc.expectedError(t, err)
 			if err == nil {
 				assert.Equal(t, tc.expectedAmountOut, result.TokenAmountOut.Amount)
-				cloned.UpdateBalance(pool.UpdateBalanceParams{
+				cloned.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  tokenAmountIn,
 					TokenAmountOut: *result.TokenAmountOut,
 					SwapInfo:       result.SwapInfo,
@@ -103,20 +102,21 @@ func TestGhoUsedRoundTrip(t *testing.T) {
 
 	cloned := newPoolSim(t, bignumber.NewBig("1146696576337460102970261542")).
 		CloneState().(*PoolSimulator)
+	legacy := testutil.LegacySim{IPoolSim: cloned}
 
-	buyResult, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
+	buyResult, err := legacy.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokens[0].Address, Amount: big.NewInt(1000000000000000000)},
 		TokenOut:      tokens[1].Address,
 	})
 	assert.NoError(t, err)
-	cloned.UpdateBalance(pool.UpdateBalanceParams{
+	legacy.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokens[0].Address, Amount: big.NewInt(1000000000000000000)},
 		TokenAmountOut: *buyResult.TokenAmountOut,
 		SwapInfo:       buyResult.SwapInfo,
 	})
 	assert.True(t, cloned.GhoUsed.IsZero())
 
-	sellResult, err := cloned.CalcAmountOut(pool.CalcAmountOutParams{
+	sellResult, err := legacy.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokens[1].Address, Amount: big.NewInt(100000000000)},
 		TokenOut:      tokens[0].Address,
 	})
@@ -137,7 +137,7 @@ func TestNewPoolSimulatorMissingGhoUsage(t *testing.T) {
 	assert.NotNil(t, sim.GhoLimit)
 	assert.NotNil(t, sim.GhoUsed)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokens[1].Address, Amount: big.NewInt(100000000000)},
 		TokenOut:      tokens[0].Address,
 	})

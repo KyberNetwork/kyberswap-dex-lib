@@ -55,7 +55,7 @@ var testcases = []struct {
 
 func TestAmountOut(t *testing.T) {
 	for _, testcase := range testcases {
-		delta := calcDelta(
+		delta, _ := calcDelta(
 			testcase.amountIn,
 			testcase.reserveOut,
 			testcase.kappa,
@@ -63,7 +63,7 @@ func TestAmountOut(t *testing.T) {
 			testcase.isSell,
 		)
 		assert.Equal(t, testcase.expectDelta, delta)
-		amountOut := getAmountOut(
+		amountOut, _ := getAmountOut(
 			testcase.amountIn,
 			testcase.reserveOut,
 			testcase.kappa,

@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
@@ -29,12 +32,12 @@ type fakeTable struct {
 func (f *fakeTable) read(_ context.Context, _ string, block *big.Int, raw bool) (*lensSnapshot, error) {
 	f.reads = append(f.reads, raw)
 	f.readBlocks = append(f.readBlocks, block)
-	s := &lensSnapshot{block: 100, tickSpacing: f.spacing, tick: 0, liquidity: new(big.Int)}
+	s := &lensSnapshot{block: 100, tickSpacing: f.spacing, tick: 0, liquidity: new(uint256.Int)}
 	if raw == f.raw || f.spacing == 1 {
 		s.ticks = f.ticks
 		for _, tk := range f.ticks {
 			if tk.TickIdx <= s.tick {
-				s.liquidity.Add(s.liquidity, tk.LiquidityNet)
+				s.liquidity.Add(s.liquidity, (*uint256.Int)(tk.LiquidityNet))
 			}
 		}
 		return s, nil
@@ -48,8 +51,8 @@ func (f *fakeTable) read(_ context.Context, _ string, block *big.Int, raw bool) 
 func ticks(pairs ...int64) []tickspkg.Tick {
 	var out []tickspkg.Tick
 	for i := 0; i < len(pairs); i += 2 {
-		out = append(out, tickspkg.Tick{TickIdx: int(pairs[i]), LiquidityNet: big.NewInt(pairs[i+1]),
-			LiquidityGross: new(big.Int).Abs(big.NewInt(pairs[i+1]))})
+		out = append(out, tickspkg.Tick{TickIdx: int(pairs[i]), LiquidityNet: int256.NewInt(pairs[i+1]),
+			LiquidityGross: uint256.NewInt(uint64(max(pairs[i+1], -pairs[i+1])))})
 	}
 	return out
 }
@@ -213,8 +216,8 @@ func TestTicksFromLensReplacesTheSet(t *testing.T) {
 // TestResetPoolState: a reset drops what the logs built and keeps the rest, so the next update
 // reads the pool whole.
 func TestResetPoolState(t *testing.T) {
-	extra, _ := json.Marshal(Extra{Liquidity: big.NewInt(7), GlobalState: GlobalState{Price: big.NewInt(1),
-		Tick: big.NewInt(3)}, TickSpacing: 60})
+	extra, _ := json.Marshal(Extra{Liquidity: uint256.NewInt(7), GlobalState: GlobalState{Price: uint256.NewInt(1),
+		Tick: 3}, TickSpacing: 60})
 	p := entity.Pool{Address: "0xpool", Extra: string(extra)}
 	if !tickspkg.HasState(p) {
 		t.Fatal("pool without state before the reset")
@@ -229,7 +232,7 @@ func TestResetPoolState(t *testing.T) {
 	}
 	var kept Extra
 	if err := json.Unmarshal([]byte(got.Extra), &kept); err != nil || kept.TickSpacing != 60 ||
-		kept.GlobalState.Tick.Int64() != 3 {
+		kept.GlobalState.Tick != 3 {
 		t.Errorf("kept %s", got.Extra)
 	}
 }
@@ -240,7 +243,7 @@ func TestStatelessPoolsAreScheduled(t *testing.T) {
 	if at := tr.NextBootstrapAt(entity.Pool{Address: "0xpool"}); at == 0 {
 		t.Error("pool without state not scheduled")
 	}
-	extra, _ := json.Marshal(Extra{Liquidity: big.NewInt(7)})
+	extra, _ := json.Marshal(Extra{Liquidity: uint256.NewInt(7)})
 	if at := tr.NextBootstrapAt(entity.Pool{Address: "0xpool", Extra: string(extra)}); at != 0 {
 		t.Error("pool with state scheduled")
 	}

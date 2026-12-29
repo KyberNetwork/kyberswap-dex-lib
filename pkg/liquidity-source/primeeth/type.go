@@ -1,6 +1,8 @@
 package primeeth
 
-import "math/big"
+import (
+	"github.com/holiman/uint256"
+)
 
 type PoolMeta struct {
 	BlockNumber uint64 `json:"blockNumber"`
@@ -9,11 +11,11 @@ type PoolMeta struct {
 }
 
 type PoolExtra struct {
-	Paused              bool     `json:"paused"`
-	TotalAssetDeposit   *big.Int `json:"totalAssetDeposit"`
-	DepositLimitByAsset *big.Int `json:"depositLimitByAsset"`
-	MinAmountToDeposit  *big.Int `json:"minAmountToDeposit"`
-	PrimeETHPrice       *big.Int `json:"primeETHPrice"`
+	Paused              bool         `json:"paused"`
+	TotalAssetDeposit   *uint256.Int `json:"totalAssetDeposit"`
+	DepositLimitByAsset *uint256.Int `json:"depositLimitByAsset"`
+	MinAmountToDeposit  *uint256.Int `json:"minAmountToDeposit"`
+	PrimeETHPrice       *uint256.Int `json:"primeETHPrice"`
 }
 
 type Gas struct {

@@ -9,8 +9,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
@@ -39,7 +42,7 @@ func TestLateLogsReadTicksAtThePoolsBlock(t *testing.T) {
 			if i > 0 {
 				net = -5
 			}
-			out = append(out, tickspkg.Tick{TickIdx: i, LiquidityGross: big.NewInt(5), LiquidityNet: big.NewInt(net)})
+			out = append(out, tickspkg.Tick{TickIdx: i, LiquidityGross: uint256.NewInt(5), LiquidityNet: int256.NewInt(net)})
 		}
 		return out, nil
 	}

@@ -65,7 +65,7 @@ func (t *PoolSimulator) exchangeV3(A, gamma *uint256.Int, j int, dy, fee *uint25
 	s.AdminFee.Mul(&s.AdminFee, e.AdminFee)
 	s.AdminFee.Div(&s.AdminFee, v3FeePrecision2)
 
-	y := number.SafeSub(number.SafeSub(&t.Reserves[j], dy), &s.AdminFee)
+	y := number.SafeSub(number.SafeSub(&t.Info.Reserves[j], dy), &s.AdminFee)
 	y = number.SafeMul(y, &t.precisionMultipliers[j])
 	if j > 0 {
 		y.Div(number.SafeMul(y, &e.PriceScale[j-1]), Precision)

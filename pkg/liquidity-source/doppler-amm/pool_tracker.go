@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -30,9 +32,9 @@ func NewPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, err
 }
 
 type marketReserves struct {
-	ReserveX  *big.Int `abi:"reserveX"`
-	ReserveY  *big.Int `abi:"reserveY"`
-	Liquidity *big.Int `abi:"liquidity"`
+	ReserveX  *uint256.Int `abi:"reserveX"`
+	ReserveY  *uint256.Int `abi:"reserveY"`
+	Liquidity *uint256.Int `abi:"liquidity"`
 }
 
 type protocolFee struct {
@@ -50,10 +52,11 @@ func (t *PoolTracker) GetNewPoolState(
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
 		return p, err
 	}
-	marketID, ok := new(big.Int).SetString(staticExtra.MarketID, 0)
-	if !ok {
+	rawID, err := hexutil.Decode(staticExtra.MarketID)
+	if err != nil || len(rawID) > 32 {
 		return p, ErrUnsupportedMarket
 	}
+	marketID := new(uint256.Int).SetBytes(rawID)
 
 	if staticExtra.Module != "" {
 		return t.getLaunchState(ctx, p, staticExtra, marketID)
@@ -72,7 +75,7 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, ErrCallReverted
 	}
 	if reserves.ReserveX == nil || reserves.ReserveY == nil ||
-		reserves.ReserveX.Sign() <= 0 || reserves.ReserveY.Sign() <= 0 {
+		reserves.ReserveX.IsZero() || reserves.ReserveY.IsZero() {
 		return p, ErrInsufficientLiquidity
 	}
 
@@ -91,7 +94,7 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 	p.Extra = string(extra)
-	p.Reserves = entity.PoolReserves{reserves.ReserveX.String(), reserves.ReserveY.String()}
+	p.Reserves = entity.PoolReserves{reserves.ReserveX.Dec(), reserves.ReserveY.Dec()}
 	if resp.BlockNumber != nil {
 		p.BlockNumber = resp.BlockNumber.Uint64()
 	}
@@ -103,7 +106,7 @@ type marketConfig struct {
 	TokenX        common.Address `abi:"tokenX"`
 	TokenY        common.Address `abi:"tokenY"`
 	Extension     common.Address `abi:"extension"`
-	Unused3       *big.Int       `abi:"unused3"`
+	Unused3       *uint256.Int   `abi:"unused3"`
 	Module        common.Address `abi:"module"`
 	Unused5       [32]byte       `abi:"unused5"`
 	ConfigPointer common.Address `abi:"configPointer"`
@@ -122,7 +125,7 @@ const (
 // On chain a swap pays the protocol its base fee and 7.5% of the LP fee out of the input reserve. The
 // rest of the LP fee stays in the reserve when the recipient is a contract and is paid out to it when
 // it is an EOA (observed on every Base market; the AMM is unverified).
-func (t *PoolTracker) readSpotConfig(ctx context.Context, amm string, marketID, block *big.Int, into *Extra) error {
+func (t *PoolTracker) readSpotConfig(ctx context.Context, amm string, marketID *uint256.Int, block *big.Int, into *Extra) error {
 	var cfg marketConfig
 	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block).
 		AddCall(&ethrpc.Call{ABI: ammABI, Target: amm, Method: "marketConfig", Params: []any{marketID}}, []any{&cfg}).
@@ -138,7 +141,7 @@ func (t *PoolTracker) readSpotConfig(ctx context.Context, amm string, marketID, 
 		return ErrUnsupportedMarket
 	}
 	word := func(i int) []byte { return blob[1+i*32 : 1+(i+1)*32] }
-	lpFee := new(big.Int).SetBytes(word(spotConfigLpFeeIdx))
+	lpFee := new(uint256.Int).SetBytes(word(spotConfigLpFeeIdx))
 	if common.BytesToAddress(word(spotConfigModuleIdx)) != cfg.Module || !lpFee.IsUint64() || lpFee.Uint64() > bpsDenominator {
 		return ErrUnsupportedMarket
 	}

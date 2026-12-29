@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // gasCase is one fork measurement (testdata/gas/measured.json): a swap on a deployed LOTFLOW v1 venue
@@ -88,12 +87,12 @@ func TestGasFeaturesOnRecordedVenue(t *testing.T) {
 	nav, err := checkedNavOf(h.Market)
 	require.NoError(t, err)
 	feat := func(buy bool, usd int64) (GasFeatures, int64) {
-		amt := new(big.Int).Mul(big.NewInt(usd), pow10(h.Market.Venue.UsdgDecimals))
+		amt := new(big.Int).Mul(big.NewInt(usd), pow10(h.Market.Venue.UsdgDecimals).ToBig())
 		if !buy {
-			amt = new(big.Int).Quo(new(big.Int).Mul(big.NewInt(usd), new(big.Int).Exp(big.NewInt(10), big.NewInt(36), nil)), nav)
+			amt = new(big.Int).Quo(new(big.Int).Mul(big.NewInt(usd), new(big.Int).Exp(big.NewInt(10), big.NewInt(36), nil)), nav.ToBig())
 		}
 		r, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: h.Market.Venue.ZeroForOne(buy),
-			AmountSpecified: big256.FromBig(amt)})
+			AmountSpecified: u256b(amt)})
 		require.NoError(t, err, "buy=%v $%d", buy, usd)
 		return gasFeatures(h.Market, buy, r.SwapInfo.(*SwapInfo).res), r.Gas + uniswapv4.DefaultGas.BaseGas
 	}
@@ -142,13 +141,13 @@ func TestGasFeaturesPinnedOnRecordedVenue(t *testing.T) {
 			GasFeatures{Constituents: 2, Legs: 2, Probes: 6, Ticks: 8, ProbeGasHi: 3_625_000, LegGasHi: 800_000,
 				StipendProbes: 1}, 6_900_000},
 	} {
-		amt := new(big.Int).Mul(big.NewInt(c.usd), pow10(h.Market.Venue.UsdgDecimals))
+		amt := new(big.Int).Mul(big.NewInt(c.usd), pow10(h.Market.Venue.UsdgDecimals).ToBig())
 		if !c.buy {
 			amt = new(big.Int).Quo(new(big.Int).Mul(big.NewInt(c.usd), new(big.Int).Exp(big.NewInt(10), big.NewInt(36),
-				nil)), nav)
+				nil)), nav.ToBig())
 		}
 		r, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: h.Market.Venue.ZeroForOne(c.buy),
-			AmountSpecified: big256.FromBig(amt)})
+			AmountSpecified: u256b(amt)})
 		require.NoError(t, err, "buy=%v $%d", c.buy, c.usd)
 		res := r.SwapInfo.(*SwapInfo).res
 		var legs []leg
@@ -240,7 +239,7 @@ func TestGasFeaturesCountStipendExhaustingProbes(t *testing.T) {
 		want := 0
 		for _, p := range c.Probes {
 			for _, k := range p.Candidates {
-				if k.Exec != nil && k.Exec.LegGas.Copy().Int64() >= probeGas {
+				if k.Exec != nil && k.Exec.LegGas.Int64() >= probeGas {
 					want++
 				}
 			}
@@ -254,7 +253,7 @@ func TestGasFeaturesCountStipendExhaustingProbes(t *testing.T) {
 		gf := gasFeatures(m, c.Input.ZeroForOne == m.Venue.UsdgIs0, res)
 		// gasUsed of the fixture's own router call (not Kyber's executor, and gasUsed, not the minimum
 		// passing limit): a floor the reported gas must clear on every fill.
-		used := c.Outcome.GasUsedRouterCall.Copy().Int64()
+		used := c.Outcome.GasUsedRouterCall.Int64()
 		require.GreaterOrEqual(t, SwapGasFor(gf), used, "%s: reported below the fixture's gasUsed", c.ID)
 		if want == 0 {
 			continue

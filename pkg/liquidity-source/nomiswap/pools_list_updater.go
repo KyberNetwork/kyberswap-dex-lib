@@ -2,7 +2,6 @@ package nomiswap
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -41,13 +41,13 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	}
 
 	stableFactoryABI, _ := NomiStableFactoryMetaData.GetAbi()
-	var lengthBI *big.Int
+	var length *uint256.Int
 	if _, err := d.ethrpcClient.NewRequest().AddCall(&ethrpc.Call{
 		ABI:    *stableFactoryABI,
 		Target: d.config.FactoryAddress,
 		Method: "allPairsLength",
 		Params: nil,
-	}, []any{&lengthBI}).Call(); err != nil {
+	}, []any{&length}).Call(); err != nil {
 		logger.WithFields(logger.Fields{
 			"error": err,
 		}).Errorf("failed to get number of pools from master address")
@@ -55,7 +55,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, err
 	}
 
-	totalNumberOfPools := int(lengthBI.Int64())
+	totalNumberOfPools := int(length.Uint64())
 	batchSize := d.config.NewPoolLimit
 	currentOffset := metadata.Offset
 	if currentOffset+batchSize > totalNumberOfPools {
@@ -71,7 +71,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			ABI:    *stableFactoryABI,
 			Target: d.config.FactoryAddress,
 			Method: "allPairs",
-			Params: []any{big.NewInt(int64(currentOffset + i))},
+			Params: []any{uint256.NewInt(uint64(currentOffset + i))},
 		}, []any{&poolAddresses[i]})
 	}
 	if _, err := getPoolAddressRequest.Aggregate(); err != nil {
@@ -115,7 +115,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []common.Address) ([]entity.Pool, error) {
 	var (
 		tokens = make([][2]common.Address, len(poolAddresses))
-		// reserves = make([][2]*big.Int, len(poolAddresses))
+		// reserves = make([][2]*uint256.Int, len(poolAddresses))
 	)
 
 	stablePoolABI, _ := NomiStablePoolMetaData.GetAbi()

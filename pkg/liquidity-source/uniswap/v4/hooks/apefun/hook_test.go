@@ -57,6 +57,19 @@ func pinClock(t testing.TB, now int64) {
 	t.Cleanup(func() { NowFn = orig })
 }
 
+func feesBI(e *Extra, gross *big.Int, buy bool, now int64) *big.Int {
+	total := e.fees(u256.FromBig(gross), buy, now)
+	return total.ToBig()
+}
+
+func grossForBI(e *Extra, net *big.Int, buy bool, now int64) (*big.Int, error) {
+	gross, err := e.grossFor(u256.FromBig(net), buy, now)
+	if err != nil {
+		return nil, err
+	}
+	return gross.ToBig(), nil
+}
+
 func bi(t testing.TB, s string) *big.Int {
 	t.Helper()
 	v, ok := new(big.Int).SetString(s, 10)
@@ -134,7 +147,7 @@ func TestFees_MatchSolidity(t *testing.T) {
 					gross := bi(t, a)
 					fee, taxAmt := solidityFees(gross, tax, elapsed, buy)
 					want := new(big.Int).Add(fee, taxAmt)
-					if got := e.fees(gross, buy, chainSecond(elapsed)); got.Cmp(want) != 0 {
+					if got := feesBI(&e, gross, buy, chainSecond(elapsed)); got.Cmp(want) != 0 {
 						t.Fatalf("tax %d elapsed %d buy %v gross %s: got %s want %s", tax, elapsed, buy, a, got, want)
 					}
 				}
@@ -169,7 +182,7 @@ func TestFees_BoundaryRounding(t *testing.T) {
 		{"10000", 0, chainSecond(1), false, 100},
 	} {
 		e := Extra{TaxBps: c.tax, Launched: launched}
-		assert.Equalf(t, c.want, e.fees(bi(t, c.gross), c.buy, c.now).Int64(), "%+v", c)
+		assert.Equalf(t, c.want, feesBI(&e, bi(t, c.gross), c.buy, c.now).Int64(), "%+v", c)
 	}
 }
 
@@ -246,10 +259,10 @@ func TestBeforeSwap_ExactInputBound(t *testing.T) {
 	pinClock(t, launched+60)
 	h := hookAt(100, true)
 	for _, zeroForOne := range []bool{true, false} {
-		_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zeroForOne, AmountSpecified: u256.FromBig(maxInt128)})
+		_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zeroForOne, AmountSpecified: u256.FromBig(uMaxInt128.ToBig())})
 		require.NoError(t, err)
 		_, err = h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zeroForOne,
-			AmountSpecified: u256.FromBig(new(big.Int).Add(maxInt128, bignumber.One))})
+			AmountSpecified: u256.FromBig(new(big.Int).Lsh(bignumber.One, 127))})
 		assert.ErrorIs(t, err, ErrAmountTooLarge)
 	}
 }
@@ -264,9 +277,9 @@ func TestGrossFor_Minimal(t *testing.T) {
 			for _, buy := range []bool{true, false} {
 				for _, n := range []int64{1, 2, 3, 50, 99, 100, 101, 999, 1000, 4_851, 485_149, 3_327_787, 1_000_000_007} {
 					want := big.NewInt(n)
-					gross, err := e.grossFor(want, buy, now)
+					gross, err := grossForBI(&e, want, buy, now)
 					require.NoError(t, err)
-					net := func(g *big.Int) *big.Int { return new(big.Int).Sub(g, e.fees(g, buy, now)) }
+					net := func(g *big.Int) *big.Int { return new(big.Int).Sub(g, feesBI(&e, g, buy, now)) }
 					assert.GreaterOrEqualf(t, net(gross).Cmp(want), 0, "tax %d el %d buy %v n %d", tax, elapsed, buy, n)
 					assert.Negativef(t, net(new(big.Int).Sub(gross, bignumber.One)).Cmp(want), "tax %d el %d buy %v n %d",
 						tax, elapsed, buy, n)
@@ -285,7 +298,7 @@ func TestCalcIn_GrossUps(t *testing.T) {
 	res, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: false, ZeroForOne: false, AmountSpecified: u256.FromBig(want)})
 	require.NoError(t, err)
 	q := new(big.Int).Add(want, u256.ToBig(res.DeltaSpecified))
-	assert.Equal(t, want.String(), new(big.Int).Sub(q, h.fees(q, false, NowFn())).String())
+	assert.Equal(t, want.String(), new(big.Int).Sub(q, feesBI(&h.Extra, q, false, NowFn())).String())
 	after, err := h.AfterSwap(&uniswapv4.AfterSwapParams{BeforeSwapParams: &uniswapv4.BeforeSwapParams{ZeroForOne: false},
 		AmountIn: u256.FromBig(bignumber.TenPowInt(24)), AmountOut: u256.FromBig(q)})
 	require.NoError(t, err)
@@ -298,7 +311,7 @@ func TestCalcIn_GrossUps(t *testing.T) {
 		AmountIn: u256.FromBig(want), AmountOut: u256.FromBig(bignumber.TenPowInt(24))})
 	require.NoError(t, err)
 	gross := new(big.Int).Add(want, u256.ToBig(after.HookFee))
-	assert.GreaterOrEqual(t, new(big.Int).Sub(gross, h.fees(gross, true, NowFn())).Cmp(want), 0)
+	assert.GreaterOrEqual(t, new(big.Int).Sub(gross, feesBI(&h.Extra, gross, true, NowFn())).Cmp(want), 0)
 }
 
 // A pool Track did not confirm (unregistered, still inside its creation transaction, other chain) is never priced.
@@ -391,13 +404,13 @@ func BenchmarkAfterSwapSell(b *testing.B) {
 	}
 }
 
-// The fee math itself must not touch the heap; only the *big.Int handed to the hook interface does.
-func TestFeesU256NoAlloc(t *testing.T) {
+// The fee math must not touch the heap.
+func TestFeesNoAlloc(t *testing.T) {
 	x := Extra{Live: true, QuoteIsCurrency0: true, TaxBps: 100, Launched: launched}
 	var gross uint256.Int
 	gross.SetUint64(1_000_000_007)
 	var sink uint256.Int
-	allocs := testing.AllocsPerRun(100, func() { sink = x.feesU256(&gross, true, launched+1) })
+	allocs := testing.AllocsPerRun(100, func() { sink = x.fees(&gross, true, launched+1) })
 	assert.Zero(t, allocs)
 	assert.False(t, sink.IsZero())
 }

@@ -5,14 +5,15 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 )
 
 var (
 	// UINT_160_MAX represents the maximum value for a uint160
-	UINT_160_MAX = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 160), big.NewInt(1))
+	UINT_160_MAX = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(uint256.NewInt(1), 160), 1)
 	// UINT_40_MAX represents the maximum value for a uint40
-	UINT_40_MAX = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 40), big.NewInt(1))
+	UINT_40_MAX = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(uint256.NewInt(1), 40), 1)
 )
 
 func TestMakerTraits_NewWithHexValue(t *testing.T) {
@@ -21,14 +22,14 @@ func TestMakerTraits_NewWithHexValue(t *testing.T) {
 	traits := NewMakerTraits(hexValue)
 
 	// Test that the value was correctly parsed
-	assert.Equal(t, hexValue[2:], traits.Build().Text(16))
+	assert.Equal(t, hexValue[2:], traits.Build().Hex()[2:])
 
 	// Test specific bits and values that should be set based on this hex value
 	// The hex value 0x4000... has the following properties:
 	// - Bit 254 (ALLOW_MULTIPLE_FILLS_FLAG) is set to 1
 	assert.True(t, traits.IsMultipleFillsAllowed())
 
-	expectedExpiration := big.NewInt(1735901433)
+	expectedExpiration := uint256.NewInt(1735901433)
 	assert.Equal(t, expectedExpiration, traits.Expiration())
 
 	// Test that other flags are not set
@@ -60,22 +61,22 @@ func TestMakerTraits_Nonce(t *testing.T) {
 	traits := DefaultMakerTraits()
 
 	// Test normal nonce (1 << 10)
-	nonce := new(big.Int).Lsh(big.NewInt(1), 10)
+	nonce := new(uint256.Int).Lsh(uint256.NewInt(1), 10)
 	traits.WithNonce(nonce)
 	assert.Equal(t, nonce, traits.NonceOrEpoch())
 
 	// Test too large nonce (1 << 50)
-	bigNonce := new(big.Int).Lsh(big.NewInt(1), 50)
+	bigNonce := new(uint256.Int).Lsh(uint256.NewInt(1), 50)
 	traits.WithNonce(bigNonce)
 	// In Go, we handle overflow by masking, so we should get the masked value
-	masked := new(big.Int).And(bigNonce, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 40), big.NewInt(1)))
+	masked := new(uint256.Int).And(bigNonce, new(uint256.Int).SubUint64(new(uint256.Int).Lsh(uint256.NewInt(1), 40), 1))
 	assert.Equal(t, masked, traits.NonceOrEpoch())
 }
 
 func TestMakerTraits_Expiration(t *testing.T) {
 	t.Parallel()
 	traits := DefaultMakerTraits()
-	expiration := big.NewInt(1000000)
+	expiration := uint256.NewInt(1000000)
 
 	traits.WithExpiration(expiration)
 	assert.Equal(t, expiration, traits.Expiration())
@@ -84,8 +85,8 @@ func TestMakerTraits_Expiration(t *testing.T) {
 func TestMakerTraits_Epoch(t *testing.T) {
 	t.Parallel()
 	traits := DefaultMakerTraits()
-	series := big.NewInt(100)
-	epoch := big.NewInt(1)
+	series := uint256.NewInt(100)
+	epoch := uint256.NewInt(1)
 
 	traits.AllowPartialFills().AllowMultipleFills().WithEpoch(series, epoch)
 	assert.Equal(t, series, traits.Series())
@@ -183,17 +184,17 @@ func TestMakerTraits_IsExpired(t *testing.T) {
 
 	// Test with future expiration
 	futureTime := int64(1704279454 + 3600) // current time + 1 hour
-	traits.WithExpiration(big.NewInt(futureTime))
+	traits.WithExpiration(uint256.NewInt(uint64(futureTime)))
 	assert.False(t, traits.IsExpired(1704279454))
 
 	// Test with past expiration
 	pastTime := int64(1704279454 - 3600) // current time - 1 hour
-	traits.WithExpiration(big.NewInt(pastTime))
+	traits.WithExpiration(uint256.NewInt(uint64(pastTime)))
 	assert.True(t, traits.IsExpired(1704279454))
 
 	// Test at exact expiration time
 	exactTime := int64(1704279454)
-	traits.WithExpiration(big.NewInt(exactTime))
+	traits.WithExpiration(uint256.NewInt(uint64(exactTime)))
 	assert.False(t, traits.IsExpired(exactTime))  // should not be expired at exact time
 	assert.True(t, traits.IsExpired(exactTime+1)) // should be expired one second later
 }
@@ -201,7 +202,7 @@ func TestMakerTraits_IsExpired(t *testing.T) {
 func TestMakerTraits_All(t *testing.T) {
 	t.Parallel()
 	traits := DefaultMakerTraits().
-		WithAllowedSender(common.BigToAddress(UINT_160_MAX)).
+		WithAllowedSender(common.BigToAddress(UINT_160_MAX.ToBig())).
 		AllowPartialFills().
 		AllowMultipleFills().
 		WithEpoch(UINT_40_MAX, UINT_40_MAX).
@@ -213,5 +214,13 @@ func TestMakerTraits_All(t *testing.T) {
 		EnablePostInteraction()
 
 	expected := "5f800000000000ffffffffffffffffffffffffffffffffffffffffffffffffff"
-	assert.Equal(t, expected, traits.Build().Text(16))
+	assert.Equal(t, expected, traits.Build().Hex()[2:])
+}
+
+// A value wider than its field must not spill into the next one.
+func TestMakerTraits_SetMaskCutsValue(t *testing.T) {
+	t.Parallel()
+	traits := DefaultMakerTraits().WithNonce(new(uint256.Int).Lsh(uint256.NewInt(1), 40))
+
+	assert.True(t, traits.Build().IsZero())
 }

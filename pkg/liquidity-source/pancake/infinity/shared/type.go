@@ -1,9 +1,8 @@
 package shared
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type QuoterConfig struct {
@@ -15,18 +14,18 @@ type PoolKey struct {
 	Currency1   common.Address `abi:"currency1"`
 	Hooks       common.Address `abi:"hooks"`
 	PoolManager common.Address `abi:"poolManager"`
-	Fee         *big.Int       `abi:"fee"`
+	Fee         uint32         `abi:"fee"`
 	Parameters  common.Hash    `abi:"parameters"`
 }
 
 type QuoteExactSingleParams struct {
-	PoolKey     PoolKey  `abi:"poolKey"`
-	ZeroForOne  bool     `abi:"zeroForOne"`
-	ExactAmount *big.Int `abi:"exactAmount"`
-	HookData    []byte   `abi:"hookData"`
+	PoolKey     PoolKey      `abi:"poolKey"`
+	ZeroForOne  bool         `abi:"zeroForOne"`
+	ExactAmount *uint256.Int `abi:"exactAmount"`
+	HookData    []byte       `abi:"hookData"`
 }
 
 type QuoteResult struct {
-	AmountOut   *big.Int `abi:"amountOut"`
-	GasEstimate *big.Int `abi:"gasEstimate"`
+	AmountOut   *uint256.Int `abi:"amountOut"`
+	GasEstimate *uint256.Int `abi:"gasEstimate"`
 }

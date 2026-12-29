@@ -1,8 +1,6 @@
 package printr
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -13,10 +11,10 @@ type GetCurveResult struct {
 	Data struct {
 		BasePair            common.Address
 		TotalCurves         uint16
-		MaxTokenSupply      *big.Int
-		VirtualReserve      *big.Int
-		Reserve             *big.Int
-		CompletionThreshold *big.Int
+		MaxTokenSupply      *uint256.Int
+		VirtualReserve      *uint256.Int
+		Reserve             *uint256.Int
+		CompletionThreshold *uint256.Int
 	}
 }
 
@@ -39,11 +37,11 @@ type Extra struct {
 	Graduated           bool         `json:"g"`
 }
 
-// SwapInfo is attached to CalcAmountOutResult for the executor and UpdateBalance.
+// SwapInfo is attached to CalcAmtOutResult for the executor and UpdateState.
 type SwapInfo struct {
 	IsSell        bool   `json:"iS"`
 	PrintrAddress string `json:"pA"`
-	// Pre-computed state for UpdateBalance (not serialized to executor)
+	// Pre-computed state for UpdateState (not serialized to executor)
 	reserveDelta *uint256.Int // exact amount to add/subtract from reserve
 }
 

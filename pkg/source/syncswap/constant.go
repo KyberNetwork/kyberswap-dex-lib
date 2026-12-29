@@ -23,4 +23,7 @@ var (
 	poolMethodToken1PrecisionMultiplier = "token1PrecisionMultiplier"
 	poolMethodVault                     = "vault"
 	poolMethodBalanceOf                 = "balanceOf"
+
+	vaultMethodWETH     = "wETH"
+	vaultMethodReserves = "reserves"
 )

@@ -47,7 +47,7 @@ func ParseFee(iter *decode.BytesIterator) (Fee, error) {
 		return Fee{}, fmt.Errorf("get whitelist discount: %w", err)
 	}
 
-	whitelistDiscount := int(constants.FeeBase1e2.Int64()) - int(whitelistDiscountSub)
+	whitelistDiscount := int(constants.FeeBase1e2.Uint64()) - int(whitelistDiscountSub)
 	return Fee{
 		IntegratorFee:     bps.FromFraction(int(integratorFee), constants.FeeBase1e5),
 		IntegratorShare:   bps.FromFraction(int(integratorShare), constants.FeeBase1e2),

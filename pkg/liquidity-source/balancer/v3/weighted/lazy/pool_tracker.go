@@ -2,7 +2,6 @@ package lazy
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -181,14 +180,18 @@ func buildPoolState(
 	extra.ShouldCallComputeDynamicSwapFee = rpcRes.HooksConfigData.ShouldCallComputeDynamicSwapFee
 	extra.ShouldCallBeforeSwap = rpcRes.HooksConfigData.ShouldCallBeforeSwap
 	extra.ShouldCallAfterSwap = rpcRes.HooksConfigData.ShouldCallAfterSwap
-	extra.StaticSwapFeePercentage, _ = uint256.FromBig(rpcRes.StaticSwapFeePercentage)
+	extra.StaticSwapFeePercentage = rpcRes.StaticSwapFeePercentage
 	extra.AggregateSwapFeePercentage = rpcRes.AggregateSwapFee()
-	extra.BalancesLiveScaled18 = shared.FromBigs(rpcRes.PoolData.BalancesLiveScaled18)
-	extra.DecimalScalingFactors = shared.FromBigs(rpcRes.PoolData.DecimalScalingFactors)
-	extra.TokenRates = shared.FromBigs(rpcRes.PoolData.TokenRates)
+	extra.BalancesLiveScaled18 = rpcRes.PoolData.BalancesLiveScaled18
+	extra.DecimalScalingFactors = rpcRes.PoolData.DecimalScalingFactors
+	extra.TokenRates = rpcRes.PoolData.TokenRates
 	extra.Buffers = rpcRes.Buffers()
-	extra.NormalizedWeights = shared.FromBigs(rpcRes.NormalizedWeights)
+	extra.NormalizedWeights = rpcRes.NormalizedWeights
 	extra.MinTokenBalances = minTokenBalances
+
+	if extra.NormalizedWeights == nil {
+		extra.NormalizedWeights = []*uint256.Int{} // persisted as [], not null
+	}
 
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
@@ -202,7 +205,7 @@ func buildPoolState(
 	if rpcRes.IsPoolDisabled || !shared.IsHookSupported(staticExtra.HookType) || staticExtra.HasUnreviewedRateProvider {
 		p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
 	} else {
-		p.Reserves = lo.Map(rpcRes.PoolData.BalancesRaw, func(v *big.Int, _ int) string { return v.String() })
+		p.Reserves = lo.Map(rpcRes.PoolData.BalancesRaw, func(v *uint256.Int, _ int) string { return v.Dec() })
 	}
 
 	return p, nil

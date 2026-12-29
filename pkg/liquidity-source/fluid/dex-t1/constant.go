@@ -1,13 +1,10 @@
 package dexT1
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 const (
@@ -44,19 +41,14 @@ const (
 )
 
 var (
-	MaxPriceDiff     = big.NewInt(5)      // 5%
-	MinSwapLiquidity = big.NewInt(0.85e4) // on-chain we use 1e4 but use extra buffer to avoid reverts
+	MaxPriceDiff     = uint256.NewInt(5)      // 5%
+	MinSwapLiquidity = uint256.NewInt(0.85e4) // on-chain we use 1e4 but use extra buffer to avoid reverts
 
-	SixDecimals   = big.NewInt(1e6)
-	TwoDecimals   = big.NewInt(1e2)
-	EightDecimals = big.NewInt(1e8)
+	SixDecimals   = uint256.NewInt(1e6)
+	TwoDecimals   = uint256.NewInt(1e2)
+	EightDecimals = uint256.NewInt(1e8)
 
-	bI1e18 = bignumber.TenPowInt(18)
-	u1e18  = uint256.NewInt(1e18)
-	bI1e27 = bignumber.TenPowInt(27)
-
-	bX96  = new(big.Int).Lsh(big.NewInt(1), 96)
-	bX128 = new(big.Int).Lsh(big.NewInt(1), 128)
+	u1e18 = uint256.NewInt(1e18)
 )
 
 var (

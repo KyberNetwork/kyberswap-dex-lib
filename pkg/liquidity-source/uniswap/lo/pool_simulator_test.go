@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
@@ -48,13 +49,13 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 		poolEntity entity.Pool
 	}
 	type args struct {
-		param pool.CalcAmountOutParams
+		param testutil.CalcAmountOutParams
 	}
 	tests := []struct {
 		name    string
 		fields  fields
 		args    args
-		want    *pool.CalcAmountOutResult
+		want    *testutil.CalcAmountOutResult
 		wantErr error
 	}{
 		{
@@ -103,7 +104,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 				},
 			},
 			args: args{
-				param: pool.CalcAmountOutParams{
+				param: testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 						Amount: uint256.NewInt(101).ToBig(),
@@ -112,7 +113,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 					Limit:    nil,
 				},
 			},
-			want: &pool.CalcAmountOutResult{
+			want: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:     "0xdac17f958d2ee523a2206206994597c13d831ec7",
 					Amount:    uint256.NewInt(10000).ToBig(),
@@ -217,7 +218,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 				},
 			},
 			args: args{
-				param: pool.CalcAmountOutParams{
+				param: testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 						Amount: uint256.NewInt(101).ToBig(),
@@ -226,7 +227,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 					Limit:    nil,
 				},
 			},
-			want: &pool.CalcAmountOutResult{
+			want: &testutil.CalcAmountOutResult{
 				TokenAmountOut: &pool.TokenAmount{
 					Token:     "0xdac17f958d2ee523a2206206994597c13d831ec7",
 					Amount:    uint256.NewInt(10000).ToBig(),
@@ -290,7 +291,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 				},
 			},
 			args: args{
-				param: pool.CalcAmountOutParams{
+				param: testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0x6b175474e89094c44da98b954eedeac495271d0f", // this token is not in pool
 						Amount: big.NewInt(1000000000000000000),
@@ -326,7 +327,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 				},
 			},
 			args: args{
-				param: pool.CalcAmountOutParams{
+				param: testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 						Amount: big.NewInt(101),
@@ -384,7 +385,7 @@ func TestPoolSimulator_CalcAmountOut_RealPool(t *testing.T) {
 				},
 			},
 			args: args{
-				param: pool.CalcAmountOutParams{
+				param: testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 						Amount: big.NewInt(100), // More than what the order can handle
@@ -508,7 +509,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testcases {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := sims[tc.pool].CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  tc.tokenIn,
 					Amount: uint256.MustFromDecimal(tc.amountIn).ToBig(),
@@ -628,7 +629,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 		resetSim()
 		for i, swap := range tc.swaps {
 			t.Run(fmt.Sprintf("%v swap %d", tc.name, i), func(t *testing.T) {
-				res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := sims[tc.pool].CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  swap.tokenIn,
 						Amount: uint256.MustFromDecimal(swap.amountIn).ToBig(),
@@ -659,14 +660,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				assert.JSONEq(t, string(expectedOidJSON), string(oidJSON), fmt.Sprintf("Order hashes don't match.\nGot: %s\nExpected: %s\n%s", oidJSON, expectedOidJSON, oinfo))
 				fmt.Println(oinfo)
 
-				sims[tc.pool].UpdateBalance(pool.UpdateBalanceParams{
-					TokenAmountIn: pool.TokenAmount{
-						Token:  swap.tokenIn,
-						Amount: uint256.MustFromDecimal(swap.amountIn).ToBig(),
-					},
-					TokenAmountOut: *res.TokenAmountOut,
-					SwapInfo:       res.SwapInfo,
-				})
+				sims[tc.pool].UpdateState(pool.UpdateStateParams{SwapInfo: res.SwapInfo})
 			})
 		}
 	}

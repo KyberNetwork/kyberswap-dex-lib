@@ -57,11 +57,11 @@ func testView(pool common.Address) DoorView {
 	v.Scopes = 2 // the fence kind WORD (scopes bits 1-2)
 	v.Token0, v.Token1, v.Pool = testWETH, testUSDC, pool
 	v.BaseIndex, v.QuoteIndex = 0, 1
-	v.PairWord = big.NewInt(1 << 8)
+	v.PairWord = u256(big.NewInt(1 << 8))
 	v.Flags = 1
 	v.Desk = testDesk
 	v.TipCap = 0x8001 // 0.1 gwei
-	v.Word = testWord(time.Now().UnixMilli(), 30)
+	v.Word = u256(testWord(time.Now().UnixMilli(), 30))
 	return v
 }
 

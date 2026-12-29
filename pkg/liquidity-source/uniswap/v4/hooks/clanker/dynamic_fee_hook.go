@@ -2,7 +2,6 @@ package clanker
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -15,7 +14,6 @@ import (
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -23,7 +21,7 @@ type DynamicFeeHook struct {
 	uniswapv4.Hook  `json:"-"`
 	*Fork           `json:"-"`
 	poolSim         *uniswapv3.PoolSimulator
-	ProtocolFee     *big.Int               `json:"p"`
+	ProtocolFee     *uint256.Int           `json:"p"`
 	PoolFVars       *PoolDynamicFeeVars    `json:"f,omitempty"`
 	PoolCVars       *PoolDynamicConfigVars `json:"c,omitempty"`
 	ClankerIsToken0 bool                   `json:"0,omitempty"`
@@ -35,7 +33,7 @@ type DynamicFeeHook struct {
 type dynamicFeeSwapInfo struct {
 	fVars       PoolDynamicFeeVars
 	resetTick   bool
-	protocolFee *big.Int
+	protocolFee *uint256.Int
 }
 
 type PoolDynamicFeeVars struct {
@@ -59,24 +57,24 @@ type PoolDynamicConfigVars struct {
 
 type PoolDynamicConfigVarsRPC struct {
 	Data struct {
-		BaseFee                   *big.Int
-		MaxLpFee                  *big.Int
-		ReferenceTickFilterPeriod *big.Int
-		ResetPeriod               *big.Int
-		ResetTickFilter           *big.Int
-		FeeControlNumerator       *big.Int
-		DecayFilterBps            *big.Int
+		BaseFee                   uint64
+		MaxLpFee                  uint64
+		ReferenceTickFilterPeriod *uint256.Int
+		ResetPeriod               *uint256.Int
+		ResetTickFilter           int64
+		FeeControlNumerator       *uint256.Int
+		DecayFilterBps            *uint256.Int
 	}
 }
 
 type PoolDynamicFeeVarsRPC struct {
 	Data struct {
-		ReferenceTick      *big.Int
-		ResetTick          *big.Int
-		ResetTickTimestamp *big.Int
-		LastSwapTimestamp  *big.Int
-		AppliedVR          *big.Int
-		PrevVA             *big.Int
+		ReferenceTick      int64
+		ResetTick          int64
+		ResetTickTimestamp *uint256.Int
+		LastSwapTimestamp  *uint256.Int
+		AppliedVR          uint64
+		PrevVA             *uint256.Int
 	}
 }
 
@@ -116,7 +114,7 @@ func (h *DynamicFeeHook) CloneState() uniswapv4.Hook {
 		cloned.poolSim, _ = h.poolSim.CloneState().(*uniswapv3.PoolSimulator)
 	}
 	if h.ProtocolFee != nil {
-		cloned.ProtocolFee = new(big.Int).Set(h.ProtocolFee)
+		cloned.ProtocolFee = h.ProtocolFee.Clone()
 	}
 
 	// PoolFVars is a pointer, so the struct copy above shares it with the source while
@@ -181,22 +179,22 @@ func (h *DynamicFeeHook) Track(ctx context.Context, param *uniswapv4.HookParam) 
 	}
 
 	h.PoolCVars = &PoolDynamicConfigVars{
-		BaseFee:                   poolCVars.Data.BaseFee.Uint64(),
-		MaxLpFee:                  poolCVars.Data.MaxLpFee.Uint64(),
-		ResetTickFilter:           poolCVars.Data.ResetTickFilter.Int64(),
-		ReferenceTickFilterPeriod: uint256.MustFromBig(poolCVars.Data.ReferenceTickFilterPeriod),
-		ResetPeriod:               uint256.MustFromBig(poolCVars.Data.ResetPeriod),
-		FeeControlNumerator:       uint256.MustFromBig(poolCVars.Data.FeeControlNumerator),
-		DecayFilterBps:            uint256.MustFromBig(poolCVars.Data.DecayFilterBps),
+		BaseFee:                   poolCVars.Data.BaseFee,
+		MaxLpFee:                  poolCVars.Data.MaxLpFee,
+		ResetTickFilter:           poolCVars.Data.ResetTickFilter,
+		ReferenceTickFilterPeriod: poolCVars.Data.ReferenceTickFilterPeriod,
+		ResetPeriod:               poolCVars.Data.ResetPeriod,
+		FeeControlNumerator:       poolCVars.Data.FeeControlNumerator,
+		DecayFilterBps:            poolCVars.Data.DecayFilterBps,
 	}
 
 	h.PoolFVars = &PoolDynamicFeeVars{
-		ReferenceTick:      poolFVars.Data.ReferenceTick.Int64(),
-		ResetTick:          poolFVars.Data.ResetTick.Int64(),
-		AppliedVR:          poolFVars.Data.AppliedVR.Uint64(),
-		ResetTickTimestamp: uint256.MustFromBig(poolFVars.Data.ResetTickTimestamp),
-		LastSwapTimestamp:  uint256.MustFromBig(poolFVars.Data.LastSwapTimestamp),
-		PrevVA:             uint256.MustFromBig(poolFVars.Data.PrevVA),
+		ReferenceTick:      poolFVars.Data.ReferenceTick,
+		ResetTick:          poolFVars.Data.ResetTick,
+		AppliedVR:          poolFVars.Data.AppliedVR,
+		ResetTickTimestamp: poolFVars.Data.ResetTickTimestamp,
+		LastSwapTimestamp:  poolFVars.Data.LastSwapTimestamp,
+		PrevVA:             poolFVars.Data.PrevVA,
 	}
 
 	if !h.ClankerTracked {
@@ -283,7 +281,7 @@ func (h *DynamicFeeHook) getVolatilityAccumulator(amountSpecified *uint256.Int, 
 
 // setProtocolFee replaces ProtocolFee instead of writing into it, as clones may share the old value.
 func (h *DynamicFeeHook) setProtocolFee(lpFee uint64) {
-	h.ProtocolFee = bignumber.MulDivDown(new(big.Int), big.NewInt(int64(lpFee)), ProtocolFeeNumerator, FeeDenominator)
+	h.ProtocolFee = u256.MulDivDown(new(uint256.Int), uint256.NewInt(lpFee), ProtocolFeeNumerator, FeeDenominator)
 }
 
 func (h *DynamicFeeHook) getLpFee(volAccumulator uint64) uint64 {
@@ -384,8 +382,7 @@ func (h *DynamicFeeHook) simulateSwap(amountSpecified *uint256.Int, zeroForOne, 
 	amountForSim := *amountSpecified
 	if zeroForOne != h.ClankerIsToken0 { // swapping for clanker
 		var fee uint256.Int
-		fee.SetFromBig(scaledProtocolFee(h.ProtocolFee)) // < 1e18, so the conversion cannot overflow
-		u256.MulWadDown(&fee, amountSpecified, &fee)
+		u256.MulWadDown(&fee, amountSpecified, scaledProtocolFee(h.ProtocolFee))
 		if _, overflow := amountForSim.AddOverflow(&amountForSim, &fee); overflow {
 			return uniswapv3.SwapInfo{}, uniswapv3.ErrOverflow
 		}

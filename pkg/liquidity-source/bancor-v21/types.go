@@ -1,7 +1,7 @@
 package bancorv21
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
@@ -28,6 +28,6 @@ type PoolMetaInner struct {
 }
 
 type SwapInfo struct {
-	amounts        []*big.Int
+	amounts        []*uint256.Int
 	ConversionPath []string `json:"conversionPath"`
 }

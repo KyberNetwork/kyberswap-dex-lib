@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -283,7 +283,7 @@ func readSnapshotMulticall(ctx context.Context, client *rpc.Client, proxy common
 		return State{}, 0, nil, refreshFailure("validation", "page decode", err)
 	}
 	// A zero BASEFEE means the node ignored gasPrice; execution friction needs the real one.
-	if page.BlockNumber == nil || !page.BlockNumber.IsUint64() || page.BaseFeePerGas == nil || page.BaseFeePerGas.Sign() == 0 ||
+	if page.BlockNumber == nil || !page.BlockNumber.IsUint64() || page.BaseFeePerGas == nil || page.BaseFeePerGas.IsZero() ||
 		page.TokenCount > maxTokens || len(page.Tokens) != int(page.TokenCount) {
 		return State{}, 0, nil, refreshFailure("validation", "page context", ErrInvalidState)
 	}
@@ -298,8 +298,8 @@ func readSnapshotMulticall(ctx context.Context, client *rpc.Client, proxy common
 	if !stamp.Success || len(stamp.ReturnData) != 32 {
 		return State{}, 0, nil, refreshFailure("validation", "block timestamp", ErrInvalidState)
 	}
-	timestamp := new(big.Int).SetBytes(stamp.ReturnData)
-	if !timestamp.IsUint64() || timestamp.Sign() <= 0 {
+	var timestamp uint256.Int
+	if timestamp.SetBytes32(stamp.ReturnData); !timestamp.IsUint64() || timestamp.IsZero() {
 		return State{}, 0, nil, refreshFailure("validation", "block timestamp", ErrInvalidState)
 	}
 	shares := make(map[string]ShareBalance)

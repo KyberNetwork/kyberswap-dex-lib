@@ -7,14 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/KyberNetwork/msgpack/v5"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -102,7 +101,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 		assert.Equal(t, uint64(1235), c.number)
 		args, err := frontABI.Methods["quoteFrom"].Inputs.Unpack(c.data[4:])
 		require.NoError(t, err)
-		assert.Equal(t, planOnly, args[4].(*big.Int))
+		assert.Equal(t, planOnly.ToBig(), args[4].(*big.Int))
 		assert.Equal(t, door, args[5].(common.Address))
 		assert.Equal(t, int64(1), args[3].(*big.Int).Int64())
 	}
@@ -128,7 +127,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	res, err := calc(sim, usdc, weth, e.Credit.Ladders[1][0][0].ToBig(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, gasCustody, res.Gas, "the quote in, inside the custody")
-	limits := sim.CalculateLimit()
+	limits := limitsBig(sim)
 	assert.Equal(t, bid[from-1][1].ToBig(), limits[sim.limitKey(1)], "the shared limit is the custody's last point")
 
 	// a simulator that reads only the ladders a state held before credit data quotes nothing
@@ -419,10 +418,7 @@ func TestSimulatorCreditState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(610_501), res.Gas)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
-		TokenAmountIn:  pool.TokenAmount{Token: simWETH, Amount: big.NewInt(2e18)},
-		TokenAmountOut: pool.TokenAmount{Token: simUSDC, Amount: res.TokenAmountOut.Amount},
-	})
+	updateBig(sim, pool.TokenAmount{Token: simWETH, Amount: big.NewInt(2e18)}, pool.TokenAmount{Token: simUSDC, Amount: res.TokenAmountOut.Amount}, nil, nil)
 	_, err = calc(sim, simUSDC, simWETH, big.NewInt(300e6), nil)
 	assert.ErrorIs(t, err, ErrSecondFill, "the other side after a route")
 
@@ -457,56 +453,56 @@ func TestCollectClassedRun(t *testing.T) {
 	sizes := []*big.Int{big.NewInt(1), big.NewInt(2), big.NewInt(3), big.NewInt(4), big.NewInt(5)}
 	outs := []*big.Int{big.NewInt(10), big.NewInt(20), big.NewInt(30), big.NewInt(40), big.NewInt(50)}
 	ok := []bool{true, true, true, true, true}
-	run, from := collectClassedRun(sizes, outs, ok, []bool{false, false, true, false, true})
+	run, from := collectClassedRun(u256s(sizes), u256s(outs), ok, []bool{false, false, true, false, true})
 	assert.Len(t, run, 3, "a custody point after a routed one ends the run")
 	assert.Equal(t, 2, from)
-	run, from = collectClassedRun(sizes, outs, ok, nil)
+	run, from = collectClassedRun(u256s(sizes), u256s(outs), ok, nil)
 	assert.Len(t, run, 5)
 	assert.Equal(t, 5, from)
-	run, from = collectClassedRun(sizes, outs, ok, []bool{true, true, true, true, true})
+	run, from = collectClassedRun(u256s(sizes), u256s(outs), ok, []bool{true, true, true, true, true})
 	assert.Len(t, run, 5)
 	assert.Zero(t, from)
 	falling := []*big.Int{big.NewInt(10), big.NewInt(20), big.NewInt(15), big.NewInt(40), big.NewInt(50)}
-	run, from = collectClassedRun(sizes, falling, ok, []bool{false, false, true, true, true})
+	run, from = collectClassedRun(u256s(sizes), u256s(falling), ok, []bool{false, false, true, true, true})
 	require.Len(t, run, 4, "a routed size that pays less than the custody is no point")
 	assert.Equal(t, uint64(4), run[2][0].Uint64())
 	assert.Equal(t, 2, from)
-	run, from = collectClassedRun(sizes[:3], falling, ok, []bool{false, false, true})
+	run, from = collectClassedRun(u256s(sizes[:3]), u256s(falling), ok, []bool{false, false, true})
 	assert.Len(t, run, 2)
 	assert.Equal(t, 2, from)
-	run, _ = collectClassedRun(sizes, falling, ok, []bool{false, true, true, true, true})
+	run, _ = collectClassedRun(u256s(sizes), u256s(falling), ok, []bool{false, true, true, true, true})
 	assert.Len(t, run, 2, "a route's own falling output ends the run")
 	refused := []bool{true, false, true, true, true}
-	run, from = collectClassedRun(sizes, outs, refused, nil)
+	run, from = collectClassedRun(u256s(sizes), u256s(outs), refused, nil)
 	assert.Len(t, run, 1, "a custody size past a refused one is no point")
 	assert.Equal(t, 1, from)
-	run, from = collectClassedRun(sizes, outs, refused, []bool{false, false, false, true, true})
+	run, from = collectClassedRun(u256s(sizes), u256s(outs), refused, []bool{false, false, false, true, true})
 	require.Len(t, run, 3, "the routed sizes past a refused one, and no custody size between them")
 	assert.Equal(t, uint64(4), run[1][0].Uint64())
 	assert.Equal(t, 1, from)
-	run, from = collectClassedRun(sizes, outs, refused, []bool{true, true, true, true, true})
+	run, from = collectClassedRun(u256s(sizes), u256s(outs), refused, []bool{true, true, true, true, true})
 	assert.Len(t, run, 1, "a refused size after a routed one ends the run")
 	assert.Zero(t, from)
 
 	// classify: tagged and nonzero routes; untagged and equal is custody; anything else no point
 	tag := func(v int64) *big.Int { return new(big.Int).Or(big.NewInt(v), routedTagTest) }
-	classed, routed := classify([2][]*big.Int{{big.NewInt(10), big.NewInt(20), big.NewInt(30), big.NewInt(40), nil}},
-		[2][]*big.Int{{big.NewInt(10), tag(25), big.NewInt(31), tag(0), big.NewInt(50)}})
-	assert.Equal(t, []*big.Int{big.NewInt(10), big.NewInt(20), nil, nil, nil}, classed[0])
+	classed, routed := classify([2][]*uint256.Int{u256s([]*big.Int{big.NewInt(10), big.NewInt(20), big.NewInt(30), big.NewInt(40), nil})},
+		[2][]*uint256.Int{u256s([]*big.Int{big.NewInt(10), tag(25), big.NewInt(31), tag(0), big.NewInt(50)})})
+	assert.Equal(t, u256s([]*big.Int{big.NewInt(10), big.NewInt(20), nil, nil, nil}), classed[0])
 	assert.Equal(t, []bool{false, true, false, false, false}, routed[0])
 }
 
-func invFromBig(limits map[string]*big.Int) pool.SwapLimitBig {
-	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(limits)))
+func invFromBig(limits map[string]*big.Int) pool.SwapLimit {
+	return swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(limits))
 }
 
 // sharedLimit is the route's shared limits of sims, merged as route finding merges them.
-func sharedLimit(sims ...*PoolSimulator) pool.SwapLimitBig {
+func sharedLimit(sims ...*PoolSimulator) pool.SwapLimit {
 	limits := map[string]*uint256.Int{}
 	for _, sim := range sims {
-		pool.MergeSwapLimits(limits, pool.AsIPoolSim(sim))
+		pool.MergeSwapLimits(limits, sim)
 	}
-	return pool.AsSwapLimitBig(swaplimit.NewInventory(DexType, limits))
+	return swaplimit.NewInventory(DexType, limits)
 }
 
 // A credit route is quoted only on a pool no fill of the route has touched, past the pool's balance, and once taken
@@ -521,7 +517,7 @@ func TestCreditRoutePaysPastTheCustody(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
 	inv := sharedLimit(sim)
-	assert.Equal(t, big.NewInt(3_000e6), inv.GetLimit(sim.limitKey(1)), "the custody, never the route's reach")
+	assert.Equal(t, big.NewInt(3_000e6), inv.GetLimit(sim.limitKey(1)).ToBig(), "the custody, never the route's reach")
 
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)
@@ -563,7 +559,7 @@ func TestCreditLadderExceedingLeftsIsDropped(t *testing.T) {
 	l := chain.listings[1]
 	// Bid pays USDC with explicit boardExp=4 (non-zero so fakeListing keeps it): m=100, x=0 -> total=100 * 10^4 =
 	// 1,000,000 wei (1 USDC), far below creditChain's 14,967 USDC top quote; ask m=511, x=15 stays well within left.
-	l.view.PairWord = qhPairWord(24, 12, 4)
+	l.view.PairWord = u256(qhPairWord(24, 12, 4))
 	l.high = qhHigh(qhSide{m: 100, x: 0, tier: 7, rungs: 1}, qhSide{m: 511, x: 15, tier: 7, rungs: 1})
 	got, _, _ := creditTrack(t, chain, false)
 	e := extraOf(t, got)
@@ -862,7 +858,7 @@ func TestCreditListingAsksNothingPastItsSide(t *testing.T) {
 		chain := trackedChain()
 		lentBy(chain, fakeLender{0, 1, 0})
 		l := chain.listings[1]
-		l.view.PairWord = qhPairWord(12, 12, 4)
+		l.view.PairWord = u256(qhPairWord(12, 12, 4))
 		l.high = qhHigh(qhSide{m: 366, x: 6, tier: 7, rungs: 1}, qhSide{m: 511, x: 15, tier: 7, rungs: 1})
 		l.settings = shl(5|7<<18, 160)
 		l.sides[0] = fakeSide{rungs: []fakeRung{{whole, 3000, 1e12}}, minOut: 50e6}

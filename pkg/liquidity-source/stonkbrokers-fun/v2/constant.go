@@ -98,6 +98,6 @@ var (
 	ErrInvalidPoolTokens = errors.New("pool must have exactly 2 tokens")
 
 	// ErrSellNotSupported documents the buy-only scope decision above for
-	// any future caller that tries CalcAmountIn or a token->quote direction.
+	// any future caller that tries CalcAmtIn or a token->quote direction.
 	ErrSellNotSupported = errors.New("sell not supported by this integration: requires a caller-owned boughtOf credit or a pre-granted per-launch operator approval, unreachable from a generic aggregator swap")
 )

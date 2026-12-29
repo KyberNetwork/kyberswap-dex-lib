@@ -13,7 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/holiman/uint256"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 )
 
@@ -137,11 +137,11 @@ func Track(ctx context.Context, caller ephemeral.Caller, r Request) *TaxInfo {
 			caller = originCaller{caller, from}
 		}
 	}
-	measure := func(res *probeResult, gas uint64, amount *big.Int, tokens ...common.Address) error {
+	measure := func(res *probeResult, gas uint64, amount *uint256.Int, tokens ...common.Address) error {
 		return ephemeral.Call(ctx, caller, tokenTaxProbe, res, gas, r.Block, uint8(r.Kind), r.Venue, tokens, amount,
 			quoteSource)
 	}
-	amount := big.NewInt(probeAmount)
+	amount := uint256.NewInt(probeAmount)
 	err := measure(&res, r.Config.gas(), amount, r.Tokens...)
 	if err == nil && len(res.Taxes) == len(r.Tokens) {
 		for i, tax := range res.Taxes {
@@ -178,12 +178,12 @@ func doubtful(tax taxEntry) bool {
 // observed, which stands; and tax stands when the token was not answered. (A doubtful tax holds no
 // sell rate to keep: its sell is none, or one on a few wei that coarse dropped.)
 func (r Request) retry(ctx context.Context, caller ephemeral.Caller,
-	measure func(*probeResult, uint64, *big.Int, ...common.Address) error, token common.Address, tax taxEntry) taxEntry {
-	amount := big.NewInt(probeAmount)
+	measure func(*probeResult, uint64, *uint256.Int, ...common.Address) error, token common.Address, tax taxEntry) taxEntry {
+	amount := uint256.NewInt(probeAmount)
 	data := append(slices.Clone(balanceOfSelector), common.LeftPadBytes(r.Venue[:], 32)...)
 	if ret, err := caller.CallContract(ctx, ethereum.CallMsg{To: &token, Data: data}, r.Block); err == nil && len(ret) >= 32 {
-		held := new(big.Int).SetBytes(ret[:32])
-		if share := held.Quo(held, big.NewInt(retryShare)); share.Cmp(amount) > 0 {
+		held := new(uint256.Int).SetBytes(ret[:32])
+		if share := held.Div(held, uint256.NewInt(retryShare)); share.Gt(amount) {
 			amount = share
 		}
 	}
@@ -208,14 +208,23 @@ func (r Request) retry(ctx context.Context, caller ephemeral.Caller,
 // that it sold back at least (sellKeep-1)/sellKeep. A dropped sell reads as one that delivered
 // nothing: untaxed, and the token doubtful, measured again with a larger amount (see retry). A rate
 // on sellRounding wei or more is within a bps of the token's.
-func coarse(tax taxEntry, amount *big.Int) taxEntry {
+func coarse(tax taxEntry, amount *uint256.Int) taxEntry {
 	if !sold(tax) {
 		return tax
 	}
-	least := new(big.Int).Sub(bignumber.BasisPoint, tax.BuyBps) // 2*amount*(1-buy) - amount, in bps
-	least.Lsh(least, 1).Sub(least, bignumber.One).Mul(least, amount).Mul(least, big.NewInt(sellKeep-1))
-	if least.Cmp(big.NewInt(2*sellRounding*10_000*sellKeep)) < 0 {
-		tax.SellBps = new(big.Int).Set(bignumber.BasisPoint)
+	drop := !belowFull(tax.BuyBps) // the buy left nothing to sell
+	if !drop {
+		var least uint256.Int // 2*amount*(1-buy) - amount, in bps
+		least.Sub(big256.UBasisPoint, tax.BuyBps)
+		least.SubUint64(least.Lsh(&least, 1), 1) // buy < 10000 bps, so no wrap
+		_, overflow := least.MulOverflow(&least, amount)
+		if !overflow {
+			_, overflow = least.MulOverflow(&least, uint256.NewInt(sellKeep-1))
+		}
+		drop = !overflow && least.LtUint64(2*sellRounding*10_000*sellKeep)
+	}
+	if drop {
+		tax.SellBps = big256.UBasisPoint.Clone()
 	}
 	return tax
 }
@@ -229,7 +238,7 @@ func answered(tax taxEntry) bool {
 func sold(tax taxEntry) bool { return tax.Status == statusMeasured && belowFull(tax.SellBps) }
 
 // belowFull reports a rate below 10000 bps, one that a swap can be priced with.
-func belowFull(bps *big.Int) bool { return bps.Cmp(bignumber.BasisPoint) < 0 }
+func belowFull(bps *uint256.Int) bool { return bps.Lt(big256.UBasisPoint) }
 
 // statuses is the probe's status per token, for a log: ints, as bytes would log as base64.
 func statuses(res probeResult) []int {
@@ -290,8 +299,8 @@ func (r Request) measuredAt(info *TaxInfo) *TaxInfo {
 // taxEntry is one token's entry of the probe's result.
 type taxEntry = struct {
 	Status  uint8
-	BuyBps  *big.Int
-	SellBps *big.Int
+	BuyBps  *uint256.Int
+	SellBps *uint256.Int
 }
 
 // probeResult is the probe's result, one entry per token probed.
@@ -331,7 +340,7 @@ func resolve(tokens []common.Address, res probeResult, stored *TaxInfo) (*TaxInf
 			allMeasured, soon = false, soon || tax.Status == statusVenueShort
 			continue
 		}
-		buy, sell := uint256.MustFromBig(tax.BuyBps), uint256.MustFromBig(tax.SellBps) // ABI uint256
+		buy, sell := tax.BuyBps.Clone(), tax.SellBps.Clone()
 		token := hexutil.Encode(tokens[i][:])
 		isStored := storedTaxed && stored.Token == token
 		if !sold(tax) {

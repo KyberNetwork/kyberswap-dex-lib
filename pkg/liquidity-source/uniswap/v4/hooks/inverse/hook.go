@@ -2,7 +2,6 @@ package inverse
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -45,32 +44,38 @@ func (h *Hook) BeforeSwap(p *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapR
 	if !p.CalcOut {
 		return h.calcIn(p)
 	}
-	out, next, err := quote(h.State, p.ZeroForOne, big256.ToBig(p.AmountSpecified))
+	out, next, err := quote(h.State, p.ZeroForOne, p.AmountSpecified)
 	if err != nil {
 		return nil, err
 	}
-	return &uniswapv4.BeforeSwapResult{DeltaSpecified: new(uint256.Int).Set(p.AmountSpecified), DeltaUnspecified: new(uint256.Int).Neg(big256.FromBig(out)), SwapFee: 3000, Gas: 900_000, SwapInfo: SwapInfo{Before: h.State, After: next}}, nil
+	return &uniswapv4.BeforeSwapResult{DeltaSpecified: new(uint256.Int).Set(p.AmountSpecified), DeltaUnspecified: new(uint256.Int).Neg(out), SwapFee: 3000, Gas: 900_000, SwapInfo: SwapInfo{Before: h.State, After: next}}, nil
 }
 
 // calcIn reverses exact-in: the hook only prices exact-in, so it searches the min amountIn whose exact-in quote
 // gives AmountSpecified out, and takes the whole swap off the pool.
 func (h *Hook) calcIn(p *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
-	if p.AmountSpecified == nil || !positiveBound(big256.ToBig(p.AmountSpecified), maxDelta) {
+	if p.AmountSpecified == nil || !positiveBound(p.AmountSpecified, maxDelta) {
 		return nil, ErrBounds
 	} else if err := h.State.validate(); err != nil {
 		return nil, err
 	}
-	amountOut := big256.ToBig(p.AmountSpecified)
+	amountOut := p.AmountSpecified
 	r := h.PoolState().Reserves // spot price guess
-	rIn, rOut := r[0], r[1]
+	rIn, rOut := &r[0], &r[1]
 	if !p.ZeroForOne {
 		rIn, rOut = rOut, rIn
 	}
-	var guess *big.Int
-	if rOut.Sign() > 0 {
-		guess = up(amountOut, rIn, rOut)
+	var guess *uint256.Int
+	if !rOut.IsZero() {
+		var g uint256.Int
+		if _, overflow := g.MulDivOverflow(amountOut, rIn, rOut); overflow {
+			g.Set(big256.UMax)
+		} else if !new(uint256.Int).MulMod(amountOut, rIn, rOut).IsZero() && !g.Eq(big256.UMax) {
+			g.AddUint64(&g, 1)
+		}
+		guess = &g
 	}
-	in, err := uniswapv4.MinAmountIn(amountOut, guess, func(amountIn *big.Int) (*big.Int, error) {
+	in, err := uniswapv4.MinAmountIn(amountOut, guess, func(amountIn *uint256.Int) (*uint256.Int, error) {
 		out, _, err := quote(h.State, p.ZeroForOne, amountIn)
 		return out, err
 	})
@@ -81,7 +86,7 @@ func (h *Hook) calcIn(p *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResul
 	if err != nil {
 		return nil, err
 	}
-	return &uniswapv4.BeforeSwapResult{DeltaSpecified: new(uint256.Int).Neg(p.AmountSpecified), DeltaUnspecified: big256.FromBig(in), SwapFee: 3000, Gas: 900_000, SwapInfo: SwapInfo{Before: h.State, After: next}}, nil
+	return &uniswapv4.BeforeSwapResult{DeltaSpecified: new(uint256.Int).Neg(p.AmountSpecified), DeltaUnspecified: in, SwapFee: 3000, Gas: 900_000, SwapInfo: SwapInfo{Before: h.State, After: next}}, nil
 }
 func (h *Hook) CloneState() uniswapv4.Hook { c := *h; return &c }
 func (h *Hook) UpdateBalance(info any) {
@@ -98,7 +103,7 @@ func (h *Hook) GetReserves(context.Context, *uniswapv4.HookParam) (entity.PoolRe
 	if err := h.State.validate(); err != nil {
 		return nil, err
 	}
-	inv := md(h.State.ReserveShares.ToBig(), h.State.Index.ToBig(), ray).String()
+	inv := md(&h.State.ReserveShares, &h.State.Index, ray).Dec()
 	q := h.State.ReserveQuote.Dec()
 	if h.State.Inverse0 {
 		return entity.PoolReserves{inv, q}, nil
@@ -110,8 +115,8 @@ func (h *Hook) GetReserves(context.Context, *uniswapv4.HookParam) (entity.PoolRe
 // rebase and refreshes native state used for pool metadata.
 func (h *Hook) PoolState() uniswapv4.HookPoolState {
 	s := h.State
-	inv := md(s.ReserveShares.ToBig(), s.Index.ToBig(), ray)
-	r := [2]*big.Int{inv, s.ReserveQuote.ToBig()}
+	inv := md(&s.ReserveShares, &s.Index, ray)
+	r := [2]uint256.Int{*inv, s.ReserveQuote}
 	if !s.Inverse0 {
 		r[0], r[1] = r[1], r[0]
 	}

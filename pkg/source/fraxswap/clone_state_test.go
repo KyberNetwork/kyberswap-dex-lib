@@ -11,7 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
-// CloneState gives a typed copy whose reserves a swap on the clone does not reach: UpdateBalance stores new
+// CloneState gives a typed copy whose reserves a swap on the clone does not reach: UpdateState stores new
 // reserve values into Info.Reserves, so the clone needs a slice of its own. Without CloneState, the generic
 // clone fallback uses go-clone's Slowly, which stores the clone's pointers without GC write barriers.
 func TestCloneStateIsTypedAndIsolated(t *testing.T) {
@@ -25,7 +25,7 @@ func TestCloneStateIsTypedAndIsolated(t *testing.T) {
 	cloned := sim.CloneState()
 	require.NotNil(t, cloned, "CloneState must not leave the clone to go-clone")
 	require.IsType(t, sim, cloned)
-	testutil.TestCloneState(t, sim, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: sim}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "a", Amount: big.NewInt(1000)},
 		TokenOut:      "b",
 	}, nil)

@@ -2,7 +2,6 @@ package hyperamm
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -59,7 +59,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 	for {
 		// Resolve the per-pool HyperAMM address for this pool ID.
-		poolIDBig := big.NewInt(poolID)
+		poolIDBig := uint256.NewInt(uint64(poolID))
 		var hyperAMM common.Address
 		if _, err := u.ethrpcClient.NewRequest().
 			SetContext(ctx).

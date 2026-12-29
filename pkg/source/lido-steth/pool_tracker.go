@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 
@@ -59,8 +61,7 @@ func (d *PoolTracker) getPoolReserves(ctx context.Context, p entity.Pool) (entit
 	rpcRequest := d.ethrpcClient.NewRequest()
 	rpcRequest.SetContext(ctx)
 
-	var totalPooledEther *big.Int
-	var totalShares *big.Int
+	var totalPooledEther, totalShares uint256.Int
 
 	rpcRequest.AddCall(&ethrpc.Call{
 		ABI:    stEthABI,

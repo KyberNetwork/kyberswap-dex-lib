@@ -2,7 +2,6 @@ package aegis
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/daoleno/uniswapv3-sdk/constants"
@@ -18,8 +17,7 @@ import (
 )
 
 var (
-	FeeMax = big.NewInt(int64(constants.FeeMax))
-	feeMax = uint256.NewInt(uint64(constants.FeeMax))
+	FeeMax = uint256.NewInt(uint64(constants.FeeMax))
 )
 
 type Hook struct {
@@ -27,7 +25,7 @@ type Hook struct {
 	DynamicFeeManagerAddress common.Address `json:"dFM"`
 	PolicyManagerAddress     common.Address `json:"pM"`
 	DynamicFee               uint64         `json:"dF"`
-	ProtocolFee              *big.Int       `json:"pPS"`
+	ProtocolFee              *uint256.Int   `json:"pPS"`
 }
 
 type DynamicFeeStateRPC struct {
@@ -70,7 +68,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	poolId := common.HexToHash(param.Pool.Address)
 	var dynamicFeeState DynamicFeeStateRPC
 	var manualFee ManualFeeRPC
-	var poolPOLShare *big.Int
+	var poolPOLShare *uint256.Int
 	req := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).SetOverrides(param.Overrides)
 	newVersion := valueobject.IsZeroAddress(h.PolicyManagerAddress)
 	if newVersion {
@@ -117,8 +115,8 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	var dynamicFee uint256.Int
-	hookFeeAmt := u256.MulDivDown(new(uint256.Int), params.AmountSpecified, dynamicFee.SetUint64(h.DynamicFee), feeMax)
-	u256.MulDivDown(hookFeeAmt, hookFeeAmt, u256.FromBig(h.ProtocolFee), feeMax)
+	hookFeeAmt := u256.MulDivDown(new(uint256.Int), params.AmountSpecified, dynamicFee.SetUint64(h.DynamicFee), FeeMax)
+	u256.MulDivDown(hookFeeAmt, hookFeeAmt, h.ProtocolFee, FeeMax)
 	return &uniswapv4.BeforeSwapResult{
 		SwapFee:          uniswapv4.FeeAmount(h.DynamicFee),
 		DeltaSpecified:   hookFeeAmt,

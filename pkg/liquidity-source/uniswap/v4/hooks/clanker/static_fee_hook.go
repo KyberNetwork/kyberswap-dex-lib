@@ -2,7 +2,6 @@ package clanker
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -18,7 +17,7 @@ import (
 type StaticFeeHook struct {
 	uniswapv4.Hook  `json:"-"`
 	*Fork           `json:"-"`
-	ProtocolFee     *big.Int            `json:"p,omitempty"`
+	ProtocolFee     *uint256.Int        `json:"p,omitempty"`
 	ClankerFee      uniswapv4.FeeAmount `json:"c,omitempty"`
 	PairedFee       uniswapv4.FeeAmount `json:"f,omitempty"`
 	ClankerIsToken0 bool                `json:"0,omitempty"`

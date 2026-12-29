@@ -2,7 +2,6 @@ package uniswapv4
 
 import (
 	"context"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -108,9 +107,9 @@ func TestStateBlock_FollowsEveryRead(t *testing.T) {
 func TestBuildExtra_ReadBlockAloneIsNotAChange(t *testing.T) {
 	res := func(block uint64) *FetchRPCResult {
 		return &FetchRPCResult{
-			Liquidity:            big.NewInt(1e18),
+			Liquidity:            uint256.NewInt(1e18),
 			TickSpacing:          60,
-			Slot0:                Slot0Data{SqrtPriceX96: big.NewInt(1e9), Tick: big.NewInt(0)},
+			Slot0:                Slot0Data{SqrtPriceX96: uint256.NewInt(1e9), Tick: new(int32)},
 			TicksBasedStateBlock: tickspkg.TicksBasedStateBlock{StateBlock: block},
 		}
 	}
@@ -142,9 +141,9 @@ func TestBuildExtra_ReadBlockAloneIsNotAChange(t *testing.T) {
 func TestBuildExtra_OnlyTaxRatesAreAChange(t *testing.T) {
 	res := func(info *tokentax.TaxInfo) *FetchRPCResult {
 		return &FetchRPCResult{
-			Liquidity:   big.NewInt(1e18),
+			Liquidity:   uint256.NewInt(1e18),
 			TickSpacing: 60,
-			Slot0:       Slot0Data{SqrtPriceX96: big.NewInt(1e9), Tick: big.NewInt(0)},
+			Slot0:       Slot0Data{SqrtPriceX96: uint256.NewInt(1e9), Tick: new(int32)},
 			TaxInfo:     info,
 		}
 	}
@@ -194,9 +193,9 @@ func TestBuildExtra_OnlyTaxRatesAreAChange(t *testing.T) {
 func TestBuildExtra_FeeAndReservesChanges(t *testing.T) {
 	res := func(swapFee uint32, reserves entity.PoolReserves) *FetchRPCResult {
 		return &FetchRPCResult{
-			Liquidity:            big.NewInt(1e18),
+			Liquidity:            uint256.NewInt(1e18),
 			TickSpacing:          60,
-			Slot0:                Slot0Data{SqrtPriceX96: big.NewInt(1e9), Tick: big.NewInt(0)},
+			Slot0:                Slot0Data{SqrtPriceX96: uint256.NewInt(1e9), Tick: new(int32)},
 			SwapFee:              swapFee,
 			Reserves:             reserves,
 			TicksBasedStateBlock: tickspkg.TicksBasedStateBlock{StateBlock: 130},
@@ -343,18 +342,23 @@ const (
 		`"ticks":[],"hX":{"a":1}}`
 	oldLiveExtra = `{"liquidity":79228162514264337593543950336,"sqrtPriceX96":1000000000000000000,"tickSpacing":0,"tick":0,` +
 		`"ticks":[],"hX":{"a":1},"lv":1000}`
+	// the same, with the big numbers as strings, as uint256 writes them
+	newPlainExtra = `{"liquidity":"79228162514264337593543950336","sqrtPriceX96":"1000000000000000000","tickSpacing":0,"tick":0,` +
+		`"ticks":[],"hX":{"a":1}}`
+	newLiveExtra = `{"liquidity":"79228162514264337593543950336","sqrtPriceX96":"1000000000000000000","tickSpacing":0,"tick":0,` +
+		`"ticks":[],"hX":{"a":1},"lv":1000}`
 )
 
 // The Extra of an unchanged pool is the one the release before wrote, byte for byte, except the sB
 // key, and so are its swap fee and reserves.
 func TestStateBlock_UnchangedStateIdenticalToOldExtraExceptStateBlock(t *testing.T) {
 	for name, tc := range map[string]struct {
-		hook  common.Address
-		now   int64
-		extra string
+		hook           common.Address
+		now            int64
+		extra, written string
 	}{
-		"plain hook":    {plainHookAddr, 1, oldPlainExtra},
-		"liveness hook": {liveActiveHookAddr, 1_000, oldLiveExtra},
+		"plain hook":    {plainHookAddr, 1, oldPlainExtra, newPlainExtra},
+		"liveness hook": {liveActiveHookAddr, 1_000, oldLiveExtra, newLiveExtra},
 	} {
 		t.Run(name, func(t *testing.T) {
 			block := new(atomic.Uint64)
@@ -363,12 +367,12 @@ func TestStateBlock_UnchangedStateIdenticalToOldExtraExceptStateBlock(t *testing
 
 			// the state of an old pool, on a chain that has not changed
 			fresh := tr.refresh(t, schedulePool(t, tc.hook, 0), tc.now, `{"a":1}`, nil, nil, nil)
-			assert.Equal(t, tc.extra, stripStateBlock(fresh.Extra), "the old Extra and the sB key, no other change")
+			assert.Equal(t, tc.written, stripStateBlock(fresh.Extra), "the old Extra and the sB key, no other change")
 
 			old := fresh
 			old.Extra = tc.extra
 			got := tr.refresh(t, old, tc.now, `{"a":1}`, nil, nil, nil)
-			assert.Equal(t, old.Extra, stripStateBlock(got.Extra))
+			assert.Equal(t, tc.written, stripStateBlock(got.Extra))
 			assert.Equal(t, uint64(100), stateBlockOf(t, got.Extra))
 			assert.Equal(t, old.SwapFee, got.SwapFee)
 			assert.Equal(t, old.Reserves, got.Reserves)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // deepFullRangePool is a spacing-1 pool at tick 0 holding a 1e21 full-range position plus a 1e23
@@ -74,7 +75,7 @@ func BenchmarkSwapZeroLiquidityGap(b *testing.B) {
 // TestCalcAmountOutResultsDoNotAlias guards the single-allocation result backing: callers may mutate
 // a returned amount, which must not reach another quote or the pool state.
 func TestCalcAmountOutResultsDoNotAlias(t *testing.T) {
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			Amount: bignumber.NewBig10("10000000000000000000")},
 		TokenOut: "0xf1b99e3e573a1a9c5e6b2ce818b617f0e664e86b",

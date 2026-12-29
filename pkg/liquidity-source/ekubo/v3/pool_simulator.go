@@ -2,7 +2,6 @@ package ekubov3
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -11,12 +10,9 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/pools"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/quoting"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -26,78 +22,58 @@ type (
 	EkuboPool = pools.Pool
 
 	PoolSimulator struct {
-		pool.Pool
+		pool.Sim
 		EkuboPool
 		Core common.Address
 	}
 )
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn := params.TokenAmountIn.Token
 
-	quote, err := p.quoteWithZeroChecksAndBaseGasCost(
-		params.TokenAmountIn.Amount,
-		strings.EqualFold(tokenIn, p.GetTokens()[1]),
-	)
+	amount := params.TokenAmountIn.Amount
+	quote, err := p.quoteWithZeroChecksAndBaseGasCost(&amount, strings.EqualFold(tokenIn, p.GetTokens()[1]))
 	if err != nil {
 		return nil, fmt.Errorf("ekubo quoting: %w", err)
 	}
 
-	consumedAmount := quote.ConsumedAmount.ToBig()
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  params.TokenOut,
-			Amount: quote.CalculatedAmount.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  params.TokenAmountIn.Token,
-			Amount: quote.FeesPaid.ToBig(),
-		},
-		RemainingTokenAmountIn: &pool.TokenAmount{
-			Token:  params.TokenAmountIn.Token,
-			Amount: consumedAmount.Sub(params.TokenAmountIn.Amount, consumedAmount),
-		},
-		Gas:      quote.Gas,
-		SwapInfo: quote.SwapInfo,
+	remaining := &pool.TokenAmt{Token: tokenIn}
+	if _, underflow := remaining.Amount.SubOverflow(&params.TokenAmountIn.Amount, quote.ConsumedAmount); underflow {
+		return nil, ErrOverConsumed
+	}
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: params.TokenOut, Amount: *quote.CalculatedAmount},
+		RemainingTokenAmountIn: remaining,
+		Gas:                    quote.Gas,
+		SwapInfo:               quote.SwapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenOut := params.TokenAmountOut.Token
-	input := new(big.Int).Neg(params.TokenAmountOut.Amount)
 
-	quote, err := p.quoteWithZeroChecksAndBaseGasCost(
-		input,
-		strings.EqualFold(tokenOut, p.GetTokens()[1]),
-	)
+	// exact out quotes a negative amount
+	quote, err := p.quoteWithZeroChecksAndBaseGasCost(new(uint256.Int).Neg(&params.TokenAmountOut.Amount),
+		strings.EqualFold(tokenOut, p.GetTokens()[1]))
 	if err != nil {
 		return nil, fmt.Errorf("ekubo quoting: %w", err)
 	}
 
-	consumedAmount := big256.ToBig(quote.ConsumedAmount)
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  params.TokenIn,
-			Amount: quote.CalculatedAmount.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  params.TokenIn,
-			Amount: quote.FeesPaid.ToBig(),
-		},
-		RemainingTokenAmountOut: &pool.TokenAmount{
-			Token:  params.TokenAmountOut.Token,
-			Amount: consumedAmount.Add(params.TokenAmountOut.Amount, consumedAmount),
-		},
-		Gas:      quote.Gas,
-		SwapInfo: quote.SwapInfo,
+	remaining := &pool.TokenAmt{Token: tokenOut}
+	remaining.Amount.Add(&params.TokenAmountOut.Amount, quote.ConsumedAmount)
+	if remaining.Amount.Sign() < 0 {
+		return nil, ErrOverConsumed
+	}
+	return &pool.CalcAmtInResult{
+		TokenAmountIn:           &pool.TokenAmt{Token: params.TokenIn, Amount: *quote.CalculatedAmount},
+		RemainingTokenAmountOut: remaining,
+		Gas:                     quote.Gas,
+		SwapInfo:                quote.SwapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) quoteWithZeroChecksAndBaseGasCost(amountBig *big.Int, isToken1 bool) (*quoting.Quote, error) {
-	amount, overflow := uint256.FromBig(amountBig)
-	if overflow {
-		return nil, math.ErrOverflow
-	} else if amount.IsZero() {
+func (p *PoolSimulator) quoteWithZeroChecksAndBaseGasCost(amount *uint256.Int, isToken1 bool) (*quoting.Quote, error) {
+	if amount.IsZero() {
 		return nil, ErrZeroAmount
 	}
 
@@ -112,13 +88,13 @@ func (p *PoolSimulator) quoteWithZeroChecksAndBaseGasCost(amountBig *big.Int, is
 	return quote, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.EkuboPool = p.CloneSwapStateOnly()
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	p.SetSwapState(params.SwapInfo.(quoting.SwapInfo).SwapStateAfter)
 }
 
@@ -163,19 +139,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return item.Address
 	})
 
-	reserves := lo.Map(entityPool.Reserves, func(item string, _ int) *big.Int {
-		return bignumber.NewBig(item)
-	})
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = tokens // token casing as stored
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:       sim,
 		EkuboPool: ekuboPool,
 		Core:      staticExtra.Core,
 	}, nil

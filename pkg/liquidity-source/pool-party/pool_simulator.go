@@ -2,19 +2,19 @@ package poolparty
 
 import (
 	"errors"
-	"math/big"
 	"strings"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 }
 
@@ -24,17 +24,15 @@ var (
 	ErrPoolNotAvailable      = errors.New("pool is currently not available")
 	ErrInsufficientLiquidity = errors.New("amount exceeds available tokens")
 	ErrInvalidRateToETH      = errors.New("invalid rate to ETH")
+	ErrBalanceCallFailed     = errors.New("balanceOf call failed")
 )
 
 func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
-	info := pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address},
-		Reserves:    []*big.Int{bignumber.NewBig10(entityPool.Reserves[0]), bignumber.NewBig10(entityPool.Reserves[1])},
-		BlockNumber: entityPool.BlockNumber,
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	var extra Extra
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
@@ -42,7 +40,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	return &PoolSimulator{
-		Info:  info,
+		Sim:   sim,
 		Extra: extra,
 	}, nil
 }
@@ -64,49 +62,61 @@ func (s *PoolSimulator) CanSwapTo(token string) []string {
 	return nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if !s.IsVisible || s.PoolStatus != poolStatusActive {
 		return nil, ErrPoolNotAvailable
 	}
 
-	if s.RateToETH.Sign() == 0 {
+	if s.RateToETH.IsZero() {
 		return nil, ErrInvalidRateToETH
 	}
 
-	amountOut := new(big.Int).Set(param.TokenAmountIn.Amount)
-	amountOut.Mul(amountOut, bignumber.BONE)
-	amountOut.Div(amountOut, s.RateToETH)
-
-	var boostPrice big.Int
-	boostPrice.Mul(amountOut, big.NewInt(int64(s.BoostPriceBps)))
-	boostPrice.Div(&boostPrice, bignumber.BasisPoint)
-
-	amountOut.Add(amountOut, &boostPrice)
-
-	if amountOut.Cmp(s.PublicAmountAvailable) > 0 {
+	// An overflow of either step is far above PublicAmountAvailable.
+	var amountOut, boostPrice uint256.Int
+	if _, overflow := amountOut.MulDivOverflow(&param.TokenAmountIn.Amount, big256.BONE, s.RateToETH); overflow {
 		return nil, ErrInsufficientLiquidity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	if s.BoostPriceBps >= 0 {
+		boostPrice.SetUint64(uint64(s.BoostPriceBps))
+		big256.MulDivDown(&boostPrice, &amountOut, &boostPrice, big256.UBasisPoint)
+		if _, overflow := amountOut.AddOverflow(&amountOut, &boostPrice); overflow {
+			return nil, ErrInsufficientLiquidity
+		}
+	} else { // floor of a negative boost rounds its magnitude up
+		boostPrice.SetUint64(uint64(-s.BoostPriceBps))
+		big256.MulDivUp(&boostPrice, &amountOut, &boostPrice, big256.UBasisPoint)
+		if _, underflow := amountOut.SubOverflow(&amountOut, &boostPrice); underflow {
+			return nil, ErrInsufficientLiquidity
+		}
+	}
+
+	if amountOut.Gt(s.PublicAmountAvailable) {
+		return nil, ErrInsufficientLiquidity
+	}
+
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  s.Info.Tokens[1],
 			Amount: amountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  s.Info.Tokens[0],
-			Amount: nil,
 		},
 		Gas: defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	s.PublicAmountAvailable = new(big.Int).Sub(s.PublicAmountAvailable, params.TokenAmountOut.Amount)
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	// Reassigned, not written in place: clones share the pointer. A quoted amountOut never exceeds it;
+	// floor at zero for any other.
+	available := new(uint256.Int)
+	if params.TokenAmountOut.Amount.Lt(s.PublicAmountAvailable) {
+		available.Sub(s.PublicAmountAvailable, &params.TokenAmountOut.Amount)
+	}
+	s.PublicAmountAvailable = available
 }
 
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {

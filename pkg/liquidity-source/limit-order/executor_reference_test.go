@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -147,11 +148,11 @@ func TestCalcAmountOut_MatchesExecutor(t *testing.T) {
 			filledMaking := new(big.Int).Sub(making, remaining)
 			orders[i] = &order{
 				ID: int64(i + 1), Maker: fmt.Sprintf("0xmaker%d", i), MakerAsset: "m", TakerAsset: "t",
-				MakingAmount: making, TakingAmount: taking,
-				FilledMakingAmount:    filledMaking,
-				FilledTakingAmount:    new(big.Int).Quo(new(big.Int).Mul(filledMaking, taking), making),
-				AvailableMakingAmount: bigMin(remaining, balance),
-				MakerBalanceAllowance: balance,
+				MakingAmount: uint256.MustFromBig(making), TakingAmount: uint256.MustFromBig(taking),
+				FilledMakingAmount:    uint256.MustFromBig(filledMaking),
+				FilledTakingAmount:    uint256.MustFromBig(new(big.Int).Quo(new(big.Int).Mul(filledMaking, taking), making)),
+				AvailableMakingAmount: uint256.MustFromBig(bigMin(remaining, balance)),
+				MakerBalanceAllowance: uint256.MustFromBig(balance),
 				MakerTokenFeePercent:  uint32(p), IsTakerAssetFee: r.takerAssetFee,
 			}
 		}
@@ -160,8 +161,8 @@ func TestCalcAmountOut_MatchesExecutor(t *testing.T) {
 			Reserves: entity.PoolReserves{"0", "0"}, StaticExtra: `{"ContractAddress":""}`, Extra: string(extra)})
 		require.NoError(t, err)
 		amountIn := refRandAmount(rng)
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "a", Amount: amountIn},
-			TokenOut: "b", Limit: pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sim.CalculateLimit())))})
+		res, err := sim.CalcAmountOut(amountOutParams{TokenAmountIn: pool.TokenAmount{Token: "a", Amount: amountIn},
+			TokenOut: "b", Limit: swaplimit.NewInventory("", swaplimit.ToU256Balances(sim.CalculateLimit()))})
 		if err != nil {
 			continue // the simulator only quotes when it can place all of amountIn
 		}
@@ -264,7 +265,7 @@ func refExecutorFillShared(orders []refMakerOrder, balances map[string]*big.Int,
 // refEffectiveRate is the maker asset a taker gets per taker asset paid, fees included.
 func refEffectiveRate(o *order) *big.Rat {
 	pct := int64(o.MakerTokenFeePercent)
-	making, taking := new(big.Int).Set(o.MakingAmount), new(big.Int).Set(o.TakingAmount)
+	making, taking := o.MakingAmount.ToBig(), o.TakingAmount.ToBig()
 	if o.IsTakerAssetFee {
 		taking.Mul(taking, big.NewInt(10_000+pct))
 		making.Mul(making, big.NewInt(10_000))
@@ -316,11 +317,11 @@ func testRefillNeverAboveExecutor(t *testing.T, sorted bool) {
 			filledMaking := new(big.Int).Sub(making, remaining)
 			orders[i] = &order{
 				ID: id, Maker: maker, MakerAsset: "m", TakerAsset: "t",
-				MakingAmount: making, TakingAmount: taking,
-				FilledMakingAmount:    filledMaking,
-				FilledTakingAmount:    new(big.Int).Quo(new(big.Int).Mul(filledMaking, taking), making),
-				AvailableMakingAmount: remaining,
-				MakerBalanceAllowance: balances[maker],
+				MakingAmount: uint256.MustFromBig(making), TakingAmount: uint256.MustFromBig(taking),
+				FilledMakingAmount:    uint256.MustFromBig(filledMaking),
+				FilledTakingAmount:    uint256.MustFromBig(new(big.Int).Quo(new(big.Int).Mul(filledMaking, taking), making)),
+				AvailableMakingAmount: uint256.MustFromBig(remaining),
+				MakerBalanceAllowance: uint256.MustFromBig(balances[maker]),
 				MakerTokenFeePercent:  uint32(p), IsTakerAssetFee: r.takerAssetFee,
 			}
 		}
@@ -332,8 +333,8 @@ func testRefillNeverAboveExecutor(t *testing.T, sorted bool) {
 			Reserves: entity.PoolReserves{"0", "0"}, StaticExtra: `{"ContractAddress":""}`, Extra: string(extra)})
 		require.NoError(t, err)
 		amountIn := refRandAmount(rng)
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: "a", Amount: amountIn},
-			TokenOut: "b", Limit: pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sim.CalculateLimit())))})
+		res, err := sim.CalcAmountOut(amountOutParams{TokenAmountIn: pool.TokenAmount{Token: "a", Amount: amountIn},
+			TokenOut: "b", Limit: swaplimit.NewInventory("", swaplimit.ToU256Balances(sim.CalculateLimit()))})
 		if err != nil {
 			continue
 		}

@@ -2,22 +2,19 @@ package bancorv21
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
-	"github.com/samber/lo"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	gas                       Gas
 	innerPoolByAnchor         map[string]*entity.Pool
 	anchorsByConvertibleToken map[string][]string
@@ -35,41 +32,26 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	wrappedNative := strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDEthereum])
-	nativeAddr := strings.ToLower(valueobject.NativeAddress)
-
 	// Rely on PoolTracker-populated entityPool.Tokens so stale pre-filter Redis snapshots
 	// (with Tokens == nil and unfiltered legacy converters) are never routed prematurely.
-	tokens := lo.Map(entityPool.Tokens, func(item *entity.PoolToken, _ int) string {
-		if item == nil {
-			return ""
-		}
-		return strings.ToLower(item.Address)
-	})
-	reserves := lo.Map(entityPool.Reserves, func(item string, _ int) *big.Int { return bignumber.NewBig(item) })
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Pool: pool.Pool{
-			Info: pool.PoolInfo{
-				Address:     entityPool.Address,
-				Exchange:    entityPool.Exchange,
-				Type:        entityPool.Type,
-				Tokens:      tokens,
-				Reserves:    reserves,
-				BlockNumber: entityPool.BlockNumber,
-			},
-		},
+		Sim:                       sim,
 		gas:                       defaultGas,
 		innerPoolByAnchor:         extra.InnerPoolByAnchor,
 		anchorsByConvertibleToken: extra.AnchorsByConvertibleToken,
 		tokensByLpAddress:         extra.TokensByLpAddress,
 		anchorTokenPathFinder:     BancorTokenAddress,
-		wrappedNative:             wrappedNative,
-		nativeAddr:                nativeAddr,
+		wrappedNative:             strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDEthereum]),
+		nativeAddr:                strings.ToLower(valueobject.NativeAddress),
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	if s.innerPoolByAnchor != nil {
 		cloned.innerPoolByAnchor = make(map[string]*entity.Pool, len(s.innerPoolByAnchor))
@@ -88,57 +70,58 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-// crossReserveTargetAmount calculates the target amount in a cross-reserve operation
-// using big integers for arbitrary precision arithmetic.
+// crossReserveTargetAmount calculates the target amount in a cross-reserve operation.
 // reference: https://github.com/bancorprotocol/contracts-solidity/blob/dc378ab9d57d1b4a41dfa95fc5142fac2f4ee307/contracts/converter/types/standard-pool/StandardPoolConverter.sol#L1082
-func crossReserveTargetAmount(sourceReserveBalance, targetReserveBalance, sourceAmount *big.Int) (*big.Int, error) {
+func crossReserveTargetAmount(sourceReserveBalance, targetReserveBalance, sourceAmount *uint256.Int) (*uint256.Int, error) {
 	// Ensure that both source and target reserve balances are greater than 0
-	if sourceReserveBalance.Cmp(bignumber.ZeroBI) != 1 || targetReserveBalance.Cmp(bignumber.ZeroBI) != 1 {
+	if sourceReserveBalance.IsZero() || targetReserveBalance.IsZero() {
 		return nil, ErrInvalidReserve
 	}
 
-	// Perform the calculation: targetReserveBalance * sourceAmount / (sourceReserveBalance + sourceAmount)
-	numerator := new(big.Int).Mul(targetReserveBalance, sourceAmount)
-	denominator := new(big.Int).Add(sourceReserveBalance, sourceAmount)
-	result := new(big.Int).Div(numerator, denominator)
+	// targetReserveBalance * sourceAmount / (sourceReserveBalance + sourceAmount), reverting like SafeMath
+	var numerator, denominator uint256.Int
+	_, mulOverflow := numerator.MulOverflow(targetReserveBalance, sourceAmount)
+	_, addOverflow := denominator.AddOverflow(sourceReserveBalance, sourceAmount)
+	if mulOverflow || addOverflow {
+		return nil, ErrMathOverflow
+	}
 
-	return result, nil
+	return new(uint256.Int).Div(&numerator, &denominator), nil
 }
 
-// getAmountOut calculates the amount of tokenOut to receive for a given amount of tokenIn
+// calculateFee returns targetAmount * conversionFee / PPM_RESOLUTION
 // ref: https://github.com/bancorprotocol/contracts-solidity/blob/dc378ab9d57d1b4a41dfa95fc5142fac2f4ee307/contracts/converter/types/standard-pool/StandardPoolConverter.sol#L450
-func calculateFee(targetAmount *big.Int, conversionFee *big.Int) *big.Int {
-	// Assuming PPM_RESOLUTION is a constant
-
-	// Convert PPM_RESOLUTION to big.Int
-	ppmResolution := big.NewInt(PPM_RESOLUTION)
-
-	// Calculate targetAmount * ConversionFee
-	numerator := new(big.Int).Mul(targetAmount, conversionFee)
-
-	// Calculate the fee: (targetAmount * ConversionFee) / PPM_RESOLUTION
-	fee := new(big.Int).Div(numerator, ppmResolution)
-
-	return fee
+func calculateFee(targetAmount *uint256.Int, conversionFee uint64) (*uint256.Int, error) {
+	var fee uint256.Int
+	if _, overflow := fee.MulOverflow(targetAmount, fee.SetUint64(conversionFee)); overflow {
+		return nil, ErrMathOverflow
+	}
+	return fee.Div(&fee, ppmResolution), nil
 }
 
-func targetAmountAndFee(sourceToken, targetToken string, sourceBalance, targetBalance, sourceAmount, conversionFee *big.Int) (*big.Int, *big.Int, error) {
+func targetAmountAndFee(sourceBalance, targetBalance, sourceAmount *uint256.Int,
+	conversionFee uint64) (*uint256.Int, *uint256.Int, error) {
 	targetAmount, err := crossReserveTargetAmount(sourceBalance, targetBalance, sourceAmount)
 	if err != nil {
 		return nil, nil, err
 	}
-	fee := calculateFee(targetAmount, conversionFee)
-	targetAmount = targetAmount.Sub(targetAmount, fee)
+	fee, err := calculateFee(targetAmount, conversionFee)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, underflow := targetAmount.SubOverflow(targetAmount, fee); underflow {
+		return nil, nil, ErrMathOverflow
+	}
 	return targetAmount, fee, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = param.TokenAmountIn
 		tokenOut      = param.TokenOut
 	)
 
-	if tokenAmountIn.Amount == nil || tokenAmountIn.Amount.Sign() <= 0 {
+	if tokenAmountIn.Amount.IsZero() {
 		return nil, ErrInvalidAmount
 	}
 	if strings.EqualFold(tokenAmountIn.Token, tokenOut) {
@@ -149,25 +132,23 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if len(path) == 0 {
 		return nil, ErrInvalidPath
 	}
-	amounts, err := s.rateByPath(path, tokenAmountIn.Amount)
+	amounts, err := s.rateByPath(path, tokenAmountIn.Amount.Clone())
 	if err != nil {
 		return nil, err
 	}
 	outAmount := amounts[len(amounts)-1]
-	if outAmount == nil || outAmount.Sign() <= 0 {
+	if outAmount.IsZero() {
 		return nil, ErrInvalidAmount
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: outAmount},
-		// NOTE: we don't use fee to update balance so that we don't need to calculate it. I put it number.Zero to avoid null pointer exception
-		Fee:      &pool.TokenAmount{Token: tokenAmountIn.Token, Amount: integer.Zero()},
-		Gas:      s.gas.Swap,
-		SwapInfo: SwapInfo{ConversionPath: path, amounts: amounts},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *outAmount},
+		Gas:            s.gas.Swap,
+		SwapInfo:       SwapInfo{ConversionPath: path, amounts: amounts},
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok || len(info.ConversionPath) != 2*len(info.amounts)-1 {
 		logger.Errorf("invalid Bancor swap info for %s", s.Info.Address)
@@ -191,7 +172,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		p, exist := s.innerPoolByAnchor[anchor]
 		if !exist || p == nil {
 			logger.WithFields(logger.Fields{
-				"poolAddress": s.Pool.Info.Address,
+				"poolAddress": s.Info.Address,
 			}).Errorf("path contains invalid anchor")
 			return
 		}
@@ -211,28 +192,22 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		}
 		if indexIn < 0 || indexOut < 0 || indexIn >= len(p.Reserves) || indexOut >= len(p.Reserves) {
 			logger.WithFields(logger.Fields{
-				"poolAddress": s.Pool.Info.Address,
+				"poolAddress": s.Info.Address,
 			}).Errorf("path contains invalid token")
 			return
 		}
 
-		oldReserveIn, ok := new(big.Int).SetString(p.Reserves[indexIn], 10)
-		if !ok {
+		var oldReserveIn, oldReserveOut uint256.Int
+		if oldReserveIn.SetFromDecimal(p.Reserves[indexIn]) != nil ||
+			oldReserveOut.SetFromDecimal(p.Reserves[indexOut]) != nil {
 			logger.WithFields(logger.Fields{
-				"poolAddress": s.Pool.Info.Address,
-			}).Errorf("failed to parse reserve")
-			return
-		}
-		oldReserveOut, ok := new(big.Int).SetString(p.Reserves[indexOut], 10)
-		if !ok {
-			logger.WithFields(logger.Fields{
-				"poolAddress": s.Pool.Info.Address,
+				"poolAddress": s.Info.Address,
 			}).Errorf("failed to parse reserve")
 			return
 		}
 		if oldReserveOut.Cmp(info.amounts[i/2]) < 0 {
 			logger.WithFields(logger.Fields{
-				"poolAddress": s.Pool.Info.Address,
+				"poolAddress": s.Info.Address,
 			}).Errorf("insufficient reserve for swap output")
 			return
 		}
@@ -241,8 +216,8 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			pool:     p,
 			indexIn:  indexIn,
 			indexOut: indexOut,
-			newIn:    new(big.Int).Add(oldReserveIn, info.amounts[i/2-1]).String(),
-			newOut:   new(big.Int).Sub(oldReserveOut, info.amounts[i/2]).String(),
+			newIn:    oldReserveIn.Add(&oldReserveIn, info.amounts[i/2-1]).Dec(),
+			newOut:   oldReserveOut.Sub(&oldReserveOut, info.amounts[i/2]).Dec(),
 		})
 	}
 
@@ -268,8 +243,8 @@ func (s *PoolSimulator) SwapReturnNativeOut(tokenIn, tokenOut string, _ valueobj
 	return len(path) > 0 && strings.EqualFold(path[len(path)-1], valueobject.NativeAddress)
 }
 
-func (s *PoolSimulator) totalTokenReserve(token string) *big.Int {
-	total := new(big.Int)
+func (s *PoolSimulator) totalTokenReserve(token string) *uint256.Int {
+	var total, r uint256.Int
 	for _, anc := range s.anchorsByConvertibleToken[token] {
 		p := s.innerPoolByAnchor[anc]
 		if p == nil {
@@ -277,13 +252,13 @@ func (s *PoolSimulator) totalTokenReserve(token string) *big.Int {
 		}
 		for i, tok := range p.Tokens {
 			if tok != nil && tok.Address == token && i < len(p.Reserves) {
-				if r, ok := new(big.Int).SetString(p.Reserves[i], 10); ok {
-					total.Add(total, r)
+				if r.SetFromDecimal(p.Reserves[i]) == nil {
+					total.Add(&total, &r)
 				}
 			}
 		}
 	}
-	return total
+	return &total
 }
 
 func (s *PoolSimulator) toBancorToken(token string) string {
@@ -415,10 +390,9 @@ func getShortestPath(sourcePath []string, targetPath []string) []string {
 
 // getReturn calculates the amount of tokenOut to receive for a given amount of tokenIn
 // https://github.com/bancorprotocol/contracts-solidity/blob/dc378ab9d57d1b4a41dfa95fc5142fac2f4ee307/contracts/converter/types/standard-pool/StandardPoolConverter.sol#L1255
-func (s *PoolSimulator) getReturn(anchor, sourceToken, targetToken string, sourceAmount *big.Int) (*big.Int, *big.Int, error) {
+func (s *PoolSimulator) getReturn(anchor, sourceToken, targetToken string, sourceAmount *uint256.Int) (*uint256.Int, *uint256.Int, error) {
 	var (
-		ok                           bool
-		sourceReserve, targetReserve *big.Int
+		sourceReserve, targetReserve uint256.Int
 	)
 
 	p, exist := s.innerPoolByAnchor[anchor]
@@ -430,8 +404,7 @@ func (s *PoolSimulator) getReturn(anchor, sourceToken, targetToken string, sourc
 	for i, token := range p.Tokens {
 		if token.Address == sourceToken {
 			tokenIndexFrom = i
-			sourceReserve, ok = new(big.Int).SetString(p.Reserves[i], 10)
-			if !ok {
+			if sourceReserve.SetFromDecimal(p.Reserves[i]) != nil {
 				return nil, nil, ErrInvalidReserve
 			}
 			break
@@ -445,8 +418,7 @@ func (s *PoolSimulator) getReturn(anchor, sourceToken, targetToken string, sourc
 	for i, token := range p.Tokens {
 		if token.Address == targetToken {
 			tokenIndexTo = i
-			targetReserve, ok = new(big.Int).SetString(p.Reserves[i], 10)
-			if !ok {
+			if targetReserve.SetFromDecimal(p.Reserves[i]) != nil {
 				return nil, nil, ErrInvalidReserve
 			}
 			break
@@ -456,9 +428,7 @@ func (s *PoolSimulator) getReturn(anchor, sourceToken, targetToken string, sourc
 		return nil, nil, ErrInvalidToken
 	}
 
-	conversionFee := new(big.Int).SetInt64(int64(p.SwapFee))
-
-	amountOut, fee, err := targetAmountAndFee(sourceToken, targetToken, sourceReserve, targetReserve, sourceAmount, conversionFee)
+	amountOut, fee, err := targetAmountAndFee(&sourceReserve, &targetReserve, sourceAmount, uint64(p.SwapFee))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -468,15 +438,15 @@ func (s *PoolSimulator) getReturn(anchor, sourceToken, targetToken string, sourc
 
 // rateByPath retains the input and each hop output for reserve updates.
 // https://github.com/bancorprotocol/contracts-solidity/blob/c6e79a330a1c3f97df3fb3d02925886eba98259d/contracts/BancorNetwork.sol#L100
-func (s *PoolSimulator) rateByPath(path []string, sourceAmount *big.Int) ([]*big.Int, error) {
+func (s *PoolSimulator) rateByPath(path []string, sourceAmount *uint256.Int) ([]*uint256.Int, error) {
 	var err error
 	// Verify that the number of elements is larger than 2 and odd.
 	if len(path) <= 2 || len(path)%2 != 1 {
 		return nil, fmt.Errorf("ERR_INVALID_PATH")
 	}
 
-	amounts := make([]*big.Int, len(path)/2+1)
-	amounts[0] = new(big.Int).Set(sourceAmount)
+	amounts := make([]*uint256.Int, len(path)/2+1)
+	amounts[0] = sourceAmount
 
 	// Iterate over the conversion path.
 	for i := 2; i < len(path); i += 2 {

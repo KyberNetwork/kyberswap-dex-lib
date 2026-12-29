@@ -12,11 +12,12 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -127,7 +128,7 @@ var errPinnedRead = errors.New("pinned read failed")
 // RPCData holds the result targets of one refresh batch (also used by the lazy tracker).
 type RPCData struct {
 	PoolReserves    *PoolWithReserves
-	DexVariables2   *big.Int
+	DexVariables2   *uint256.Int
 	ChainState      *ChainState
 	Fetch           *ChainStateFetch
 	ConstantsReader PoolConstantsReader
@@ -136,7 +137,7 @@ type RPCData struct {
 func NewRPCData() *RPCData {
 	return &RPCData{
 		PoolReserves:  &PoolWithReserves{},
-		DexVariables2: new(big.Int),
+		DexVariables2: new(uint256.Int),
 		Fetch:         NewChainStateFetch(),
 	}
 }
@@ -181,7 +182,7 @@ func BuildPoolState(p entity.Pool, d *RPCData, blockNumber *big.Int) (entity.Poo
 	extra := PoolExtra{
 		CollateralReserves:       poolReserves.CollateralReserves,
 		DebtReserves:             poolReserves.DebtReserves,
-		IsSwapAndArbitragePaused: d.DexVariables2.Bit(255) == 1,
+		IsSwapAndArbitragePaused: new(uint256.Int).Rsh(d.DexVariables2, 255).Uint64() == 1,
 		DexLimits:                poolReserves.Limits,
 		CenterPrice:              poolReserves.CenterPrice,
 		ChainState:               d.ChainState,
@@ -193,7 +194,7 @@ func BuildPoolState(p entity.Pool, d *RPCData, blockNumber *big.Int) (entity.Poo
 		return p, err
 	}
 
-	p.SwapFee = float64(poolReserves.Fee.Int64()) / FeePercentPrecision
+	p.SwapFee = float64(int64(poolReserves.Fee.Uint64())) / FeePercentPrecision
 	p.Extra = string(extraBytes)
 	if blockNumber != nil {
 		p.BlockNumber = blockNumber.Uint64()
@@ -205,13 +206,13 @@ func BuildPoolState(p entity.Pool, d *RPCData, blockNumber *big.Int) (entity.Poo
 			poolReserves.Limits.WithdrawableToken0,
 			poolReserves.Limits.BorrowableToken0,
 			poolReserves.CollateralReserves.Token0RealReserves,
-			poolReserves.DebtReserves.Token0RealReserves).String(),
+			poolReserves.DebtReserves.Token0RealReserves).Dec(),
 		GetMaxReserves(
 			p.Tokens[1].Decimals,
 			poolReserves.Limits.WithdrawableToken1,
 			poolReserves.Limits.BorrowableToken1,
 			poolReserves.CollateralReserves.Token1RealReserves,
-			poolReserves.DebtReserves.Token1RealReserves).String(),
+			poolReserves.DebtReserves.Token1RealReserves).Dec(),
 	}
 
 	return p, nil
@@ -245,25 +246,25 @@ func GetMaxReserves(
 	decimals uint8,
 	withdrawableLimit TokenLimit,
 	borrowableLimit TokenLimit,
-	realColReserves *big.Int,
-	realDebtReserves *big.Int,
-) *big.Int {
+	realColReserves *uint256.Int,
+	realDebtReserves *uint256.Int,
+) *uint256.Int {
 	// max available reserves: the smaller possible value between real reserves and the expandTo limits
 	// the expandTo limits include liquidity layer balances, utilization limits, withdrawable and borrowable limits
 
 	// if expandTo for borrowable and withdrawable match, that means they are a hard limit like liquidity layer balance
 	// or utilization limit. In that case expandTo can not be summed up. Otherwise it's the case of expanding withdrawal
 	// and borrow limits, for which we must sum up the max available reserve amount.
-	maxLimitReserves := new(big.Int).Set(borrowableLimit.ExpandsTo)
+	maxLimitReserves := new(uint256.Int).Set(borrowableLimit.ExpandsTo)
 	if borrowableLimit.ExpandsTo.Cmp(withdrawableLimit.ExpandsTo) != 0 {
 		maxLimitReserves.Add(maxLimitReserves, withdrawableLimit.ExpandsTo)
 	}
 
-	maxRealReserves := new(big.Int).Add(realColReserves, realDebtReserves)
+	maxRealReserves := new(uint256.Int).Add(realColReserves, realDebtReserves)
 	if decimals > DexAmountsDecimals {
-		maxRealReserves.Mul(maxRealReserves, bignumber.TenPowInt(int8(decimals)-DexAmountsDecimals))
+		maxRealReserves.Mul(maxRealReserves, big256.TenPow(decimals-DexAmountsDecimals))
 	} else if decimals < DexAmountsDecimals {
-		maxRealReserves.Div(maxRealReserves, bignumber.TenPowInt(DexAmountsDecimals-int8(decimals)))
+		maxRealReserves.Div(maxRealReserves, big256.TenPow(DexAmountsDecimals-decimals))
 	}
 
 	if maxRealReserves.Cmp(maxLimitReserves) < 0 {

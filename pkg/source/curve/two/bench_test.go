@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // Benchmarks compare the legacy math/big implementation (legacy_test.go) with the uint256 one on the CVX/ETH pool's
@@ -22,14 +23,14 @@ var benchSwaps = []struct {
 
 // benchQuoter is the CalcAmountOut both benchmark implementations share.
 type benchQuoter interface {
-	CalcAmountOut(pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error)
+	CalcAmountOut(testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error)
 	CloneState() benchQuoter
-	UpdateBalance(pool.UpdateBalanceParams)
+	UpdateBalance(testutil.UpdateBalanceParams)
 }
 
 type nativeBench struct{ *PoolSimulator }
 
-func (n nativeBench) CalcAmountOut(p pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (n nativeBench) CalcAmountOut(p testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	return legacyCalcAmountOut(n.PoolSimulator, p)
 }
 
@@ -54,8 +55,8 @@ func benchImpls(b *testing.B) []struct {
 	}{{"legacy", legacyBench{old}}, {"uint256", nativeBench{nw}}}
 }
 
-func benchParams(i, j int, amount *big.Int) pool.CalcAmountOutParams {
-	return pool.CalcAmountOutParams{
+func benchParams(i, j int, amount *big.Int) testutil.CalcAmountOutParams {
+	return testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: cvxETH.coins[i], Amount: amount}, TokenOut: cvxETH.coins[j]}
 }
 
@@ -99,7 +100,7 @@ func BenchmarkUpdateBalance(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			update := pool.UpdateBalanceParams{TokenAmountIn: benchParams(s.i, s.j, s.amount).TokenAmountIn,
+			update := testutil.UpdateBalanceParams{TokenAmountIn: benchParams(s.i, s.j, s.amount).TokenAmountIn,
 				TokenAmountOut: *res.TokenAmountOut}
 			b.Run(s.name+"/"+impl.name, func(b *testing.B) {
 				b.ReportAllocs()
@@ -126,7 +127,7 @@ func BenchmarkRouteStep(b *testing.B) {
 					if err != nil {
 						b.Fatal(err)
 					}
-					p.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
+					p.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn,
 						TokenAmountOut: *res.TokenAmountOut})
 					if _, err = p.CalcAmountOut(params); err != nil {
 						b.Fatal(err)

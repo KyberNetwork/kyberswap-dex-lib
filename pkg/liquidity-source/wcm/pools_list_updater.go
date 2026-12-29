@@ -2,17 +2,19 @@ package wcm
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
 )
 
 type PoolsListUpdater struct {
@@ -117,7 +119,7 @@ type tokenInfo struct {
 }
 
 func (u *PoolsListUpdater) fetchTokenConfigs(ctx context.Context) (tokenMap map[uint32]tokenInfo, err error) {
-	var raw []*big.Int
+	var raw []*uint256.Int
 	req := u.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{
 			ABI:    compositeExchangeABI,
@@ -132,7 +134,7 @@ func (u *PoolsListUpdater) fetchTokenConfigs(ctx context.Context) (tokenMap map[
 	tokenMap = make(map[uint32]tokenInfo)
 	for i := 0; i+2 < len(raw); i += 3 {
 		vault := raw[i]
-		if vault == nil || vault.Sign() == 0 {
+		if vault == nil || vault.IsZero() {
 			break
 		}
 		tokenId, posDec, _, addr := UnpackVaultTokenConfig(vault)

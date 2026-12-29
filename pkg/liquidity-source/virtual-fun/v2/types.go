@@ -1,8 +1,6 @@
 package v2
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -13,19 +11,19 @@ type StaticExtra struct {
 }
 
 type Extra struct {
-	Trading                    bool     `json:"t"`
-	LaunchExecuted             bool     `json:"lE"`
-	GradThreshold              *big.Int `json:"gT"`
-	KLast                      *big.Int `json:"kL"`
-	BuyTax                     *big.Int `json:"bTx"`
-	SellTax                    *big.Int `json:"sTx"`
-	ReserveA                   *big.Int `json:"rA"`
-	ReserveB                   *big.Int `json:"rB"`
-	AntiSniperBuyTaxStartValue *big.Int `json:"aV"`
-	TaxStartTime               *big.Int `json:"tST"`
-	StartTime                  *big.Int `json:"sT"`
-	Graduated                  bool     `json:"g,omitempty"`
-	IsXLaunch                  bool     `json:"xL,omitempty"`
+	Trading                    bool         `json:"t"`
+	LaunchExecuted             bool         `json:"lE"`
+	GradThreshold              *uint256.Int `json:"gT"`
+	KLast                      *uint256.Int `json:"kL"`
+	BuyTax                     *uint256.Int `json:"bTx"`
+	SellTax                    *uint256.Int `json:"sTx"`
+	ReserveA                   *uint256.Int `json:"rA"`
+	ReserveB                   *uint256.Int `json:"rB"`
+	AntiSniperBuyTaxStartValue *uint256.Int `json:"aV"`
+	TaxStartTime               *uint256.Int `json:"tST"`
+	StartTime                  *uint256.Int `json:"sT"`
+	Graduated                  bool         `json:"g,omitempty"`
+	IsXLaunch                  bool         `json:"xL,omitempty"`
 }
 
 type SwapInfo struct {
@@ -47,14 +45,14 @@ type BondingTokenInfoData struct {
 	Name         string
 	InternalName string
 	Ticker       string
-	Supply       *big.Int
-	Price        *big.Int
-	MarketCap    *big.Int
-	Liquidity    *big.Int
-	Volume       *big.Int
-	Volume24H    *big.Int
-	PrevPrice    *big.Int
-	LastUpdated  *big.Int
+	Supply       *uint256.Int
+	Price        *uint256.Int
+	MarketCap    *uint256.Int
+	Liquidity    *uint256.Int
+	Volume       *uint256.Int
+	Volume24H    *uint256.Int
+	PrevPrice    *uint256.Int
+	LastUpdated  *uint256.Int
 }
 
 type BondingTokenInfo struct {
@@ -71,8 +69,8 @@ type BondingTokenInfo struct {
 	Website          string
 	Trading          bool
 	TradingOnUniswap bool
-	ApplicationId    *big.Int
-	InitialPurchase  *big.Int
-	VirtualId        *big.Int
+	ApplicationId    *uint256.Int
+	InitialPurchase  *uint256.Int
+	VirtualId        *uint256.Int
 	LaunchExecuted   bool
 }

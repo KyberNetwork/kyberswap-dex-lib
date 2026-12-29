@@ -2,7 +2,6 @@ package btrprop
 
 import (
 	"math"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -29,9 +28,9 @@ const (
 
 // rpcLegMark mirrors Pool.getLegMark's three outputs.
 type rpcLegMark struct {
-	Word   *big.Int `abi:"word"`
-	Priced bool     `abi:"priced"`
-	PxWad  *big.Int `abi:"pxWad"`
+	Word   *uint256.Int `abi:"word"`
+	Priced bool         `abi:"priced"`
+	PxWad  *uint256.Int `abi:"pxWad"`
 }
 
 // markLeg is a decoded leg word.
@@ -55,20 +54,19 @@ func field(w *uint256.Int, shift uint, width uint) uint64 {
 }
 
 // decodeMark decodes a leg word; false when the read failed or is empty.
-func decodeMark(word *big.Int) (*markLeg, bool) {
-	var w uint256.Int
-	if word == nil || w.SetFromBig(word) || w.IsZero() {
+func decodeMark(w *uint256.Int) (*markLeg, bool) {
+	if w == nil || w.IsZero() {
 		return nil, false
 	}
-	f := field(&w, 0, 32) // the lane float: mant u25 | exp7, mark = (mant << exp) >> 16
+	f := field(w, 0, 32) // the lane float: mant u25 | exp7, mark = (mant << exp) >> 16
 	l := &markLeg{
-		obs:      field(&w, 32, 32),
-		sigma:    field(&w, 64, 27),
-		conf:     field(&w, 91, 16),
-		ttl:      field(&w, 107, 16),
-		halted:   field(&w, 134, 1) != 0,
-		internal: field(&w, 232, 1) != 0,
-		depegBps: field(&w, 234, 4) * depegStepBps,
+		obs:      field(w, 32, 32),
+		sigma:    field(w, 64, 27),
+		conf:     field(w, 91, 16),
+		ttl:      field(w, 107, 16),
+		halted:   field(w, 134, 1) != 0,
+		internal: field(w, 232, 1) != 0,
+		depegBps: field(w, 234, 4) * depegStepBps,
 	}
 	l.mark.Lsh(uint256.NewInt(f&(1<<25-1)), uint(f>>25&0x7f)).Rsh(&l.mark, 16)
 	// pegTested: INTERNAL or a depeg code; INTERNAL without a code reads the first step.
@@ -198,15 +196,14 @@ func containsInt(s []int, v int) bool {
 
 // liquidRoom is the most the pool can pay out of a token at settle: liquid reserves less the
 // asset's minLiquidity floor (settle needs liquid >= out + minLiquidity).
-func liquidRoom(liquid *big.Int, a *rpcAsset) *uint256.Int {
-	var liq, floor uint256.Int
-	if liquid == nil || a == nil || a.MinLiquidity == nil || liq.SetFromBig(liquid) || floor.SetFromBig(a.MinLiquidity) {
+func liquidRoom(liquid *uint256.Int, a *rpcAsset) *uint256.Int {
+	if liquid == nil || a == nil || a.MinLiquidity == nil {
 		return nil
 	}
-	if !liq.Gt(&floor) {
+	if !liquid.Gt(a.MinLiquidity) {
 		return new(uint256.Int)
 	}
-	return liq.Sub(&liq, &floor)
+	return new(uint256.Int).Sub(liquid, a.MinLiquidity)
 }
 
 // cutAbove drops the trailing samples whose output exceeds room.

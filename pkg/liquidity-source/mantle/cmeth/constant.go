@@ -23,8 +23,8 @@ var (
 )
 
 const (
-	tellerMethodIsPaused  = "isPaused"
-	tellerMethodIsSupported = "isSupported"
+	tellerMethodIsPaused             = "isPaused"
+	tellerMethodIsSupported          = "isSupported"
 	accountantMethodAccountantState  = "accountantState"
 	accountantMethodRateProviderData = "rateProviderData"
 )

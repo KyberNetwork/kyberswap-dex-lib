@@ -2,6 +2,7 @@ package balancerv1
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"time"
 
@@ -20,6 +21,9 @@ import (
 type PoolTracker struct {
 	ethrpcClient *ethrpc.Client
 }
+
+// ErrPoolRecordsNotRead: a swap fee, balance or weight read failed.
+var ErrPoolRecordsNotRead = errors.New("pool records not read")
 
 var _ = pooltrack.RegisterFactoryE(DexType, NewPoolTracker)
 
@@ -65,7 +69,7 @@ func (t *PoolTracker) GetNewPoolState(
 func (t *PoolTracker) getPoolData(ctx context.Context, address string) (PoolData, *big.Int, error) {
 	var (
 		tokenAddresses []common.Address
-		swapFee        *big.Int
+		swapFee        *uint256.Int
 		isPublicSwap   bool
 	)
 
@@ -97,8 +101,8 @@ func (t *PoolTracker) getPoolData(ctx context.Context, address string) (PoolData
 
 	tokensLen := len(tokenAddresses)
 	boundList := make([]bool, tokensLen)
-	balanceList := make([]*big.Int, tokensLen)
-	denormList := make([]*big.Int, tokensLen)
+	balanceList := make([]*uint256.Int, tokensLen)
+	denormList := make([]*uint256.Int, tokensLen)
 
 	getPoolRecordsRequest := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(resp.BlockNumber)
 	for i, token := range tokenAddresses {
@@ -131,22 +135,25 @@ func (t *PoolTracker) getPoolData(ctx context.Context, address string) (PoolData
 	records := make(map[string]Record, tokensLen)
 	for i, token := range tokenAddresses {
 		tokenAddressStr := hexutil.Encode(token[:])
-		balance, _ := uint256.FromBig(balanceList[i])
-		denorm, _ := uint256.FromBig(denormList[i])
+		if balanceList[i] == nil || denormList[i] == nil {
+			return PoolData{}, nil, ErrPoolRecordsNotRead
+		}
 
 		records[tokenAddressStr] = Record{
 			Bound:   boundList[i],
-			Balance: balance,
-			Denorm:  denorm,
+			Balance: balanceList[i],
+			Denorm:  denormList[i],
 		}
 		tokens = append(tokens, tokenAddressStr)
 	}
 
-	swapFeeUint256, _ := uint256.FromBig(swapFee)
+	if swapFee == nil {
+		return PoolData{}, nil, ErrPoolRecordsNotRead
+	}
 
 	return PoolData{
 		Tokens:       tokens,
-		SwapFee:      swapFeeUint256,
+		SwapFee:      swapFee,
 		IsPublicSwap: isPublicSwap,
 		Records:      records,
 	}, resp.BlockNumber, nil
@@ -167,7 +174,7 @@ func (t *PoolTracker) updatePool(p entity.Pool, poolData PoolData, blockNumber *
 	reserves := make([]string, 0, len(poolData.Tokens))
 	for _, token := range poolData.Tokens {
 		poolTokens = append(poolTokens, &entity.PoolToken{Address: token, Swappable: true})
-		reserves = append(reserves, poolData.Records[token].Balance.ToBig().String())
+		reserves = append(reserves, poolData.Records[token].Balance.String())
 	}
 
 	p.Tokens = poolTokens

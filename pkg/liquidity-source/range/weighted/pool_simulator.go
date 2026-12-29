@@ -76,7 +76,7 @@ func (p *PoolSimulator) BaseGas() int64 {
 //
 // factOut is the fact (live) out balance, which the vault supplies as
 // param.BalancesScaled18[IndexOut]. We deliberately do NOT mutate the virtual balances
-// here: CalcAmountOut/CalcAmountIn must be pure, and Strategy A re-reads authoritative
+// here: CalcAmtOut/CalcAmtIn must be pure, and Strategy A re-reads authoritative
 // virtual balances every tracker cycle.
 func (p *PoolSimulator) OnSwap(param shared.PoolSwapParams) (*uint256.Int, error) {
 	if param.IndexIn >= len(p.virtualBalances) || param.IndexOut >= len(p.virtualBalances) {

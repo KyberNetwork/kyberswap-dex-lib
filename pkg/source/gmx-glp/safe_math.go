@@ -1,35 +1,28 @@
 package gmxglp
 
-import (
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
-	"math/big"
-)
+import "github.com/holiman/uint256"
 
-func mul(a, b *big.Int) (*big.Int, error) {
-	if a.Cmp(bignumber.ZeroBI) == 0 {
-		return new(big.Int).Set(bignumber.ZeroBI), nil
-	}
-	c := new(big.Int).Mul(a, b)
-	if new(big.Int).Div(c, a).Cmp(b) != 0 {
+func mul(a, b *uint256.Int) (*uint256.Int, error) {
+	c, overflow := new(uint256.Int).MulOverflow(a, b)
+	if overflow {
 		return nil, ErrSafeMathMulOverflow
 	}
 
 	return c, nil
 }
 
-func div(a, b *big.Int) (*big.Int, error) {
-	if b.Cmp(bignumber.ZeroBI) <= 0 {
+func div(a, b *uint256.Int) (*uint256.Int, error) {
+	if b.IsZero() {
 		return nil, ErrSafeMathDivZero
 	}
-	c := new(big.Int).Div(a, b)
 
-	return c, nil
+	return new(uint256.Int).Div(a, b), nil
 }
 
-func sub(a, b *big.Int) (*big.Int, error) {
-	if b.Cmp(a) > 0 {
+func sub(a, b *uint256.Int) (*uint256.Int, error) {
+	if b.Gt(a) {
 		return nil, ErrSafeMathSubOverflow
 	}
 
-	return new(big.Int).Sub(a, b), nil
+	return new(uint256.Int).Sub(a, b), nil
 }

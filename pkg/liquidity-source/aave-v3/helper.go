@@ -1,18 +1,18 @@
 package aavev3
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 )
 
-func ParseConfiguration(configuration *big.Int) Extra {
+func ParseConfiguration(configuration *uint256.Int) Extra {
 	// Bit 56: reserve is active
-	isActive := configuration.Bit(56) == 1
+	isActive := configuration[0]>>56&1 == 1
 
 	// Bit 57: reserve is frozen
-	isFrozen := configuration.Bit(57) == 1
+	isFrozen := configuration[0]>>57&1 == 1
 
 	// Bit 60: asset is paused
-	isPaused := configuration.Bit(60) == 1
+	isPaused := configuration[0]>>60&1 == 1
 
 	return Extra{
 		IsActive: isActive,
@@ -21,15 +21,10 @@ func ParseConfiguration(configuration *big.Int) Extra {
 	}
 }
 
-func ParseSupplyCap(configuration *big.Int) uint64 {
+func ParseSupplyCap(configuration *uint256.Int) uint64 {
 	// Bits 116-151: supply cap (36 bits)
 	// Supply cap is in whole tokens (not scaled)
 	// supplyCap == 0 means no cap
-	var supplyCap uint64
-	for i := 116; i <= 151; i++ {
-		if configuration.Bit(i) == 1 {
-			supplyCap |= 1 << (i - 116)
-		}
-	}
-	return supplyCap
+	var supplyCap uint256.Int
+	return supplyCap.Rsh(configuration, 116).Uint64() & (1<<36 - 1)
 }

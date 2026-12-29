@@ -1,7 +1,5 @@
 package iziswap
 
-import "math/big"
-
 const (
 	DexTypeiZiSwap = "iziswap"
 
@@ -18,10 +16,6 @@ const (
 
 	gasBase            = 83901
 	gasPerCrossedLiqPt = 28675
-)
-
-var (
-	zeroBI = big.NewInt(0)
 )
 
 var pointDeltas = map[int]int{

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/goccy/go-json"
 
@@ -77,8 +79,8 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte)
 func (u *PoolListUpdater) getExtra(ctx context.Context) (PoolExtra, uint64, error) {
 	var (
 		paused         bool
-		totalSupply    *big.Int
-		currentReserve *big.Int
+		totalSupply    *uint256.Int
+		currentReserve *uint256.Int
 	)
 
 	getPoolStateRequest := u.ethrpcClient.NewRequest().SetContext(ctx)

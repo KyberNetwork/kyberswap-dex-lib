@@ -1,7 +1,6 @@
 package llamma
 
 import (
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
@@ -14,11 +13,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	UseDynamicFee bool
 
@@ -75,15 +73,22 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 
 	logARatio := lnInt(ARatio)
 
+	reserves := make([]uint256.Int, len(ep.Reserves))
+	for i, reserve := range ep.Reserves {
+		if err := reserves[i].SetFromDecimal(reserve); err != nil {
+			return nil, ErrInvalidReserve
+		}
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     ep.Address,
 			Exchange:    ep.Exchange,
 			Type:        ep.Type,
 			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
+			Reserves:    reserves,
 			BlockNumber: ep.BlockNumber,
-		},
+		}},
 		UseDynamicFee:  staticExtra.UseDynamicFee,
 		A:              staticExtra.A,
 		Aminus1:        Aminus1,
@@ -109,7 +114,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (t *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *t
 	cloned.Info.Reserves = slices.Clone(t.Info.Reserves)
 	cloned.AdminFeesX = new(uint256.Int).Set(t.AdminFeesX)
@@ -125,29 +130,28 @@ func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (t *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 
 	tokenInIdx, tokenToIdx := t.GetTokenIndex(tokenIn), t.GetTokenIndex(tokenOut)
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
+	amountIn := &params.TokenAmountIn.Amount
 
 	out, err := t.exchange(tokenInIdx, tokenToIdx, amountIn, true)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: out.OutAmount.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenIn, Amount: out.AdminFee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: out.OutAmount},
 		SwapInfo:       out,
 		Gas:            t.gas.Exchange,
 	}, nil
 }
 
-func (t *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (t *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenIn, tokenOut := params.TokenIn, params.TokenAmountOut.Token
 	tokenInIdx, tokenOutIdx := t.GetTokenIndex(tokenIn), t.GetTokenIndex(tokenOut)
-	amountOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
+	amountOut := &params.TokenAmountOut.Amount
 
 	out, err := t.exchange(tokenInIdx, tokenOutIdx, amountOut, false)
 	if err != nil {
@@ -158,9 +162,8 @@ func (t *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, ErrInsufficientBalance
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: out.InAmount.ToBig()},
-		Fee:           &pool.TokenAmount{Token: tokenIn, Amount: out.AdminFee.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: out.InAmount},
 		SwapInfo:      out,
 		Gas:           t.gas.Exchange,
 	}, nil
@@ -613,16 +616,17 @@ func (t *PoolSimulator) getDynamicFee(po, poUp *uint256.Int) *uint256.Int {
 	return &ret
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	out := params.SwapInfo.(*DetailedTrade)
 	tokenInIndex := t.GetTokenIndex(params.TokenAmountIn.Token)
 	inPrecision := t.getTokenPrecision(tokenInIndex)
 
-	out.AdminFee.Div(&out.AdminFee, inPrecision)
+	var adminFee uint256.Int
+	adminFee.Div(&out.AdminFee, inPrecision) // keep SwapInfo intact, it can be applied again
 	if tokenInIndex == 0 {
-		t.AdminFeesX.Add(t.AdminFeesX, &out.AdminFee)
+		t.AdminFeesX.Add(t.AdminFeesX, &adminFee)
 	} else {
-		t.AdminFeesY.Add(t.AdminFeesY, &out.AdminFee)
+		t.AdminFeesY.Add(t.AdminFeesY, &adminFee)
 	}
 
 	n := kutils.Min(out.N1, out.N2)

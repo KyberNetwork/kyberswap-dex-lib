@@ -18,6 +18,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type PoolSimulatorTestSuite struct {
@@ -243,7 +244,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 		ts.T().Run(tc.pool, func(t *testing.T) {
 			sim := ts.sims[tc.pool].CloneState().(*PoolSimulator)
 
-			res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+			res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  tc.tokenIn,
 					Amount: bignum.NewBig(tc.amountIn),
@@ -306,7 +307,7 @@ func TestCalcAmountOutWETHToUSDC(t *testing.T) {
 	t.Parallel()
 	sim := mustNewSim(t, wethUSDCPool)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			Amount: bignum.NewBig("70000000100000000"),
@@ -324,7 +325,7 @@ func TestCalcAmountOutUSDCToWETH(t *testing.T) {
 	t.Parallel()
 	sim := mustNewSim(t, wethUSDCPool)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
 			Amount: bignum.NewBig("100000000"),
@@ -362,7 +363,7 @@ func TestCalcAmountOutETHToGVNR(t *testing.T) {
 	t.Parallel()
 	sim := mustNewSim(t, gvnrETHPool)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "",
 			Amount: bignum.NewBig("1000000000000000000"),
@@ -400,7 +401,7 @@ func TestUpdateBalanceWETHToUSDC(t *testing.T) {
 	t.Parallel()
 	sim := mustNewSim(t, wethUSDCPool)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			Amount: bignum.NewBig("70000000100000000"),
@@ -409,7 +410,7 @@ func TestUpdateBalanceWETHToUSDC(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	sim.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			Amount: bignum.NewBig("70000000100000000"),
@@ -421,7 +422,7 @@ func TestUpdateBalanceWETHToUSDC(t *testing.T) {
 
 	// After the swap, the USDC liquidity should be reduced — a second quote for the
 	// same amount must not exceed what's left in the pool.
-	res2, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res2, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
 			Amount: bignum.NewBig("70000000100000000"),

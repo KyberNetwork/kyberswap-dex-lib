@@ -1,11 +1,11 @@
 package wildcard
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type Extra struct {
-	Rates    []*big.Int      `json:"rates"`
-	IsNative []bool          `json:"isNative"`
-	Samples  [][][2]*big.Int `json:"samples"` // [2]*big.Int = [amountIn, amountOut]
+	Rates    []*uint256.Int      `json:"rates"`
+	IsNative []bool              `json:"isNative"`
+	Samples  [][][2]*uint256.Int `json:"samples"` // [2]*uint256.Int = [amountIn, amountOut]
 }
 
 type PoolExtra struct {

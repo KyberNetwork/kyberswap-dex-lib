@@ -3,9 +3,10 @@ package everlongflamm
 import (
 	"bytes"
 	"context"
-	"math/big"
 	"strings"
 	"time"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -45,9 +46,9 @@ const (
 )
 
 type legacyPreview struct {
-	AmountInUsed *big.Int `abi:"amountInUsed"`
-	AmountOut    *big.Int `abi:"amountOut"`
-	FeeWad       *big.Int `abi:"feeWad"`
+	AmountInUsed *uint256.Int `abi:"amountInUsed"`
+	AmountOut    *uint256.Int `abi:"amountOut"`
+	FeeWad       *uint256.Int `abi:"feeWad"`
 }
 
 // legacyTokens reads a legacy pool's asset and loan asset; an error where the pool is not one.
@@ -68,14 +69,14 @@ func (u *PoolsListUpdater) legacyTokens(ctx context.Context, pool string) ([]*en
 
 // legacyGrid is the probe sizes of a token of `decimals`: 1, 2 and 5 times each power of ten from 10^(decimals-3)
 // to 10^(decimals+6). A size the pool refuses (price band, minimum) drops out of the ladder.
-func legacyGrid(decimals uint8) []*big.Int {
+func legacyGrid(decimals uint8) []*uint256.Int {
 	if decimals == 0 {
 		decimals = 6
 	}
-	var grid []*big.Int
+	var grid []*uint256.Int
 	for e := max(int(decimals)-3, 0); e <= int(decimals)+6; e++ {
-		for _, m := range []int64{1, 2, 5} {
-			grid = append(grid, new(big.Int).Mul(big.NewInt(m), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(e)), nil)))
+		for _, m := range []uint64{1, 2, 5} {
+			grid = append(grid, new(uint256.Int).Mul(uint256.NewInt(m), big256.TenPow(e)))
 		}
 	}
 	return grid
@@ -100,7 +101,7 @@ func (t *PoolTracker) trackLegacy(ctx context.Context, p entity.Pool, se StaticE
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: se.Factory, Method: "isPool", Params: []any{common.HexToAddress(p.Address)}},
 			[]any{&isPool}).
 		AddCall(&ethrpc.Call{ABI: legacyPoolABI, Target: p.Address, Method: "paused"}, []any{&paused})
-	grids := [2][]*big.Int{legacyGrid(p.Tokens[0].Decimals), legacyGrid(p.Tokens[1].Decimals)}
+	grids := [2][]*uint256.Int{legacyGrid(p.Tokens[0].Decimals), legacyGrid(p.Tokens[1].Decimals)}
 	var probes [2][]legacyPreview
 	for d := range probes {
 		probes[d] = make([]legacyPreview, len(grids[d]))
@@ -130,15 +131,15 @@ func (t *PoolTracker) trackLegacy(ctx context.Context, p entity.Pool, se StaticE
 			if !res.Result[at+k] || pr.AmountInUsed == nil || pr.AmountOut == nil {
 				continue
 			}
-			var used, out uint256.Int
-			if used.SetFromBig(pr.AmountInUsed) || out.SetFromBig(pr.AmountOut) || used.IsZero() || out.IsZero() ||
-				used.BitLen() > maxPointBits || out.BitLen() > maxPointBits || !used.Gt(&prevIn) || out.Lt(&prevOut) {
+			used, out := pr.AmountInUsed, pr.AmountOut
+			if used.IsZero() || out.IsZero() || used.BitLen() > maxPointBits || out.BitLen() > maxPointBits ||
+				!used.Gt(&prevIn) || out.Lt(&prevOut) {
 				continue
 			}
-			prevIn.Set(&used)
-			prevOut.Set(&out)
-			l.Points = append(l.Points, Point{new(uint256.Int).Set(&used), new(uint256.Int).Set(&out)})
-			if pr.AmountInUsed.Cmp(grids[d][k]) < 0 { // the pool clipped the input: its ceiling
+			prevIn.Set(used)
+			prevOut.Set(out)
+			l.Points = append(l.Points, Point{new(uint256.Int).Set(used), new(uint256.Int).Set(out)})
+			if used.Lt(grids[d][k]) { // the pool clipped the input: its ceiling
 				l.Capped = true
 				break
 			}

@@ -2,7 +2,6 @@ package prop
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -11,13 +10,14 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/titan"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -76,7 +76,7 @@ func (t *PoolTracker) GetNewPoolState(
 		outs := snap.AmountsOut[dir]
 		trimAtWalletCap(outs, snap.Balances[1-dir])
 		t.applyBuffer(outs)
-		ladders[dir] = ladder.CollectLadder(amountsIn[dir], outs)
+		ladders[dir] = ladder.CollectLadderU256(amountsIn[dir], outs)
 	}
 
 	// Without a fresh override the pAMM quoter reverts every quote, so the
@@ -105,14 +105,14 @@ func (t *PoolTracker) GetNewPoolState(
 // samplePoints builds each direction's probe grid from the previous cycle's
 // ladder and output-side reserve. The input side is left unbounded: probes
 // past the venue's cap revert and are dropped, and the ladder tracks that edge.
-func samplePoints(p entity.Pool) [2][]*big.Int {
-	var points [2][]*big.Int
+func samplePoints(p entity.Pool) [2][]*uint256.Int {
+	var points [2][]*uint256.Int
 	for dir := range 2 {
-		var prevOut *big.Int
+		var prevOut *uint256.Int
 		if 1-dir < len(p.Reserves) {
-			prevOut = bignumber.NewBig10(p.Reserves[1-dir])
+			prevOut, _ = uint256.FromDecimal(p.Reserves[1-dir]) // nil on a malformed reserve
 		}
-		points[dir] = ladder.SamplePoints(p, dir, nil, prevOut)
+		points[dir], _ = ladder.SamplePointsU256(p, dir, nil, prevOut)
 	}
 	return points
 }
@@ -120,26 +120,26 @@ func samplePoints(p entity.Pool) [2][]*big.Int {
 // trimAtWalletCap zeroes every probe after the first whose output reached the
 // wallet's tokenOut balance: SwapImpl caps quotes there, so the rest is a flat
 // plateau the simulator would otherwise price as a real (terrible) rate.
-func trimAtWalletCap(outs []*big.Int, walletBalanceOut *big.Int) {
-	if walletBalanceOut == nil || walletBalanceOut.Sign() <= 0 {
+func trimAtWalletCap(outs []*uint256.Int, walletBalanceOut *uint256.Int) {
+	if walletBalanceOut == nil || walletBalanceOut.IsZero() {
 		return
 	}
 	for j, out := range outs {
-		if out != nil && out.Cmp(walletBalanceOut) >= 0 {
+		if out != nil && !out.Lt(walletBalanceOut) {
 			clear(outs[j+1:])
 			return
 		}
 	}
 }
 
-func (t *PoolTracker) applyBuffer(results []*big.Int) {
+func (t *PoolTracker) applyBuffer(results []*uint256.Int) {
 	if t.cfg.Buffer <= 0 {
 		return
 	}
-	buf := big.NewInt(t.cfg.Buffer)
+	buf := uint256.NewInt(uint64(t.cfg.Buffer))
 	for _, r := range results {
 		if r != nil {
-			bignumber.MulDivDown(r, r, buf, bignumber.BasisPoint)
+			big256.MulDivDown(r, r, buf, big256.UBasisPoint)
 		}
 	}
 }
@@ -148,9 +148,9 @@ func allEmpty(ladders [2][]ladder.Point) bool {
 	return len(ladders[0]) == 0 && len(ladders[1]) == 0
 }
 
-func balStr(v *big.Int) string {
+func balStr(v *uint256.Int) string {
 	if v == nil {
 		return "0"
 	}
-	return v.String()
+	return v.Dec()
 }

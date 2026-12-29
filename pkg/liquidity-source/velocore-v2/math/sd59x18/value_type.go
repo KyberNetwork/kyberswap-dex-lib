@@ -1,7 +1,8 @@
 package sd59x18
 
-import "math/big"
+import "github.com/holiman/uint256"
 
+// SD59x18 is a signed 59.18 fixed-point number, stored as two's complement.
 type SD59x18 struct {
-	value *big.Int
+	value uint256.Int
 }

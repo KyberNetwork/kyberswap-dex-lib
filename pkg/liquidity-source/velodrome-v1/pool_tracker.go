@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -72,12 +74,22 @@ func (d *PoolTracker) GetNewPoolState(
 	reserveData := d.getReserves(req, p.Address, &params)
 
 	// balanceOf(pair) of both tokens, in the same multicall (same block) as the reserves
-	var balances [2]*big.Int
+	var balances [2]*uint256.Int
 	d.addBalanceCalls(req, p, balances[:])
 
 	fee := d.config.Fee
 	if d.feeTracker != nil {
 		req = d.feeTracker.AddGetFeeCall(req, d.config.FactoryAddress, p.Address, staticExtra.Stable, &fee)
+	}
+
+	var feeVault, poolFeeVault common.Address
+	var feeSplit *uint256.Int
+	for method, out := range map[string]any{
+		pairMethodFees:     &feeVault,
+		pairMethodPoolFees: &poolFeeVault,
+		pairMethodFeeSplit: &feeSplit,
+	} {
+		req.AddCall(&ethrpc.Call{ABI: pairABI, Target: p.Address, Method: method}, []any{out})
 	}
 
 	resp, err := req.TryBlockAndAggregate()
@@ -89,14 +101,53 @@ func (d *PoolTracker) GetNewPoolState(
 		// the multicall succeeded but a balanceOf did not: the pool is stored without balances, so it is not
 		// checked against them
 		logger.WithFields(logger.Fields{"pool_id": p.Address}).Debug("pool token balances could not be read")
-		balances = [2]*big.Int{}
+		balances = [2]*uint256.Int{}
 	}
 
-	return d.updatePool(p, *reserveData, isPaused, fee, resp.BlockNumber, balances)
+	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil {
+		return p, uniswapv2.ErrGetReservesUndecoded
+	}
+
+	feeKept := d.feeKept(ctx, p.Address, feeVault, poolFeeVault, feeSplit)
+	return d.updatePool(p, *reserveData, isPaused, fee, feeKept, resp.BlockNumber, balances)
+}
+
+// feeKept is the percentage of the swap fee that stays in the pair's reserves. A pair without a fee vault (fees or
+// poolFees) keeps all of it. One with a vault keeps none, unless it has a feeSplit: that packs, in steps of 5%, the
+// part sent to the treasury (high 4 bits) and the part sent to the vault while the pair has a gauge (low 4 bits).
+func (d *PoolTracker) feeKept(ctx context.Context, pair string, feeVault, poolFeeVault common.Address,
+	feeSplit *uint256.Int) uint8 {
+	if feeVault == (common.Address{}) && poolFeeVault == (common.Address{}) {
+		return 100
+	}
+	if feeSplit == nil || !feeSplit.LtUint64(1<<8) {
+		return 0
+	}
+	split := uint8(feeSplit.Uint64())
+	left := split >> 4
+	if toVault := split % 16; toVault > 0 && d.hasActiveGauge(ctx, pair, split) {
+		left += toVault
+	}
+	return 100 - 5*min(left, 20)
+}
+
+// hasActiveGauge reads the pair's flag from storage. It is true when the flag cannot be read.
+func (d *PoolTracker) hasActiveGauge(ctx context.Context, pair string, feeSplit uint8) bool {
+	flag, ok := gaugeFlagByExchange[d.config.DexID]
+	if !ok {
+		return true
+	}
+	word, err := d.ethrpcClient.GetETHClient().StorageAt(ctx, common.HexToAddress(pair),
+		common.BigToHash(big.NewInt(flag.slot)), nil)
+	if err != nil || len(word) != common.HashLength || word[common.HashLength-1] != feeSplit {
+		logger.WithFields(logger.Fields{"pool_id": pair, "error": err}).Warn("could not read the gauge flag")
+		return true
+	}
+	return word[common.HashLength-1-flag.byteIdx] != 0
 }
 
 // addBalanceCalls appends a balanceOf(pair) call per pool token to req, filling bals after the aggregate.
-func (d *PoolTracker) addBalanceCalls(req *ethrpc.Request, p entity.Pool, bals []*big.Int) {
+func (d *PoolTracker) addBalanceCalls(req *ethrpc.Request, p entity.Pool, bals []*uint256.Int) {
 	if len(p.Tokens) != len(bals) {
 		return
 	}
@@ -126,8 +177,9 @@ func (d *PoolTracker) updatePool(
 	reserveData ReserveData,
 	isPaused bool,
 	fee uint64,
+	feeKept uint8,
 	blockNumber *big.Int,
-	balances [2]*big.Int,
+	balances [2]*uint256.Int,
 ) (entity.Pool, error) {
 	if p.BlockNumber > blockNumber.Uint64() {
 		return p, nil
@@ -136,6 +188,7 @@ func (d *PoolTracker) updatePool(
 	poolExtra := PoolExtra{
 		IsPaused: isPaused,
 		Fee:      fee,
+		FeeKept:  feeKept,
 		Balance0: balances[0],
 		Balance1: balances[1],
 	}

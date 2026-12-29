@@ -1,20 +1,16 @@
 package ethervista
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	chainID valueobject.ChainID
 	gas     Gas
 	extra   Extra
@@ -28,24 +24,20 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:     sim,
 		chainID: chainID,
 		gas:     defaultGas,
 		extra:   extra,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = param.TokenAmountIn
 		tokenOut      = param.TokenOut
@@ -55,30 +47,18 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &tokenAmountIn.Amount // a copy: param is by value
 
 	// Take Router fee if swap from ETH -> Token
 	if valueobject.IsWrappedNative(param.TokenAmountIn.Token, s.chainID) {
-		fee, _ := uint256.FromBig(s.extra.USDCToETHBuyTotalFee)
-		amountIn.Sub(amountIn, fee)
+		amountIn.Sub(amountIn, s.extra.USDCToETHBuyTotalFee) // a wrap sets bit 255, refused below
 	}
 
 	if amountIn.Sign() < 0 {
 		return nil, ErrInsufficientInputAmount
 	}
 
-	reserveIn, overflow := uint256.FromBig(s.Info.Reserves[indexIn])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-
-	reserveOut, overflow := uint256.FromBig(s.Info.Reserves[indexOut])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
+	reserveIn, reserveOut := &s.Info.Reserves[indexIn], &s.Info.Reserves[indexOut]
 
 	if reserveIn.Sign() <= 0 || reserveOut.Sign() <= 0 {
 		return nil, ErrInsufficientLiquidity
@@ -86,8 +66,7 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 
 	amountOut := s.getAmountOut(amountIn, reserveIn, reserveOut)
 	if valueobject.IsWrappedNative(param.TokenOut, s.chainID) {
-		fee, _ := uint256.FromBig(s.extra.USDCToETHSellTotalFee)
-		amountOut.Sub(amountOut, fee)
+		amountOut.Sub(amountOut, s.extra.USDCToETHSellTotalFee) // a wrap sets bit 255, refused below
 	}
 
 	if amountOut.Sign() <= 0 {
@@ -96,22 +75,24 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInsufficientLiquidity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-		// NOTE: we don't use fee to update balance so that we don't need to calculate it. I put it number.Zero to avoid null pointer exception
-		Fee: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
-		Gas: s.gas.Swap,
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[indexOut], Amount: *amountOut},
+		Gas:            s.gas.Swap,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// CloneState returns nil: the pool has never been cloneable.
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
 
-	s.Info.Reserves[indexIn] = new(big.Int).Add(s.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	s.Info.Reserves[indexOut] = new(big.Int).Sub(s.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
+	s.Info.Reserves[indexIn].Add(&s.Info.Reserves[indexIn], &params.TokenAmountIn.Amount)
+	// amountOut < reserveOut: the quote refuses any output that is not.
+	s.Info.Reserves[indexOut].Sub(&s.Info.Reserves[indexOut], &params.TokenAmountOut.Amount)
 }
 
 func (s *PoolSimulator) GetMetaInfo(tokenIn, tokenOut string) any {

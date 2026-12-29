@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -48,7 +49,7 @@ func newTestPoolSimulator(t *testing.T) *PoolSimulator {
 func TestPoolSimulator_CalcAmountOut_XtoY_NotCapped(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: poeTokenX, Amount: mustBig("10000000000")},
 		TokenOut:      poeTokenY,
 	})
@@ -64,7 +65,7 @@ func TestPoolSimulator_CalcAmountOut_XtoY_Capped_PartialFill(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 
 	amountIn := mustBig("100000000000000000")
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: poeTokenX, Amount: amountIn},
 		TokenOut:      poeTokenY,
 	})
@@ -83,7 +84,7 @@ func TestPoolSimulator_CalcAmountOut_XtoY_Capped_PartialFill(t *testing.T) {
 func TestPoolSimulator_CalcAmountOut_YtoX_FeeInTokenY(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: poeTokenY, Amount: mustBig("5000000000")},
 		TokenOut:      poeTokenX,
 	})
@@ -98,7 +99,7 @@ func TestPoolSimulator_UpdateBalance_ConsumesActualIn(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 
 	amountIn := mustBig("100000000000000000")
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: poeTokenX, Amount: amountIn},
 		TokenOut:      poeTokenY,
 	})
@@ -106,27 +107,26 @@ func TestPoolSimulator_UpdateBalance_ConsumesActualIn(t *testing.T) {
 
 	consumed := new(big.Int).Sub(amountIn, res.RemainingTokenAmountIn.Amount)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: poeTokenX, Amount: consumed},
 		TokenAmountOut: pool.TokenAmount{Token: poeTokenY, Amount: res.TokenAmountOut.Amount},
-		Fee:            *res.Fee,
 	})
 
-	require.Equal(t, new(big.Int).Add(mustBig("10000000000000000000"), consumed), sim.Info.Reserves[0])
-	require.Equal(t, new(big.Int).Sub(mustBig("20000000000"), res.TokenAmountOut.Amount), sim.Info.Reserves[1])
+	require.Equal(t, new(big.Int).Add(mustBig("10000000000000000000"), consumed), sim.Info.Reserves[0].ToBig())
+	require.Equal(t, new(big.Int).Sub(mustBig("20000000000"), res.TokenAmountOut.Amount), sim.Info.Reserves[1].ToBig())
 }
 
 func TestPoolSimulator_CalcAmountIn_MatchesCalcAmountOut(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 
 	desiredOut := mustBig("18991")
-	inRes, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	inRes, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: poeTokenY, Amount: desiredOut},
 		TokenIn:        poeTokenX,
 	})
 	require.NoError(t, err)
 
-	outRes, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	outRes, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: poeTokenX, Amount: inRes.TokenAmountIn.Amount},
 		TokenOut:      poeTokenY,
 	})
@@ -139,9 +139,36 @@ func TestPoolSimulator_ExpiredOracle(t *testing.T) {
 	sim := newTestPoolSimulator(t)
 	sim.expiry = uint64(time.Now().Unix()) - 1
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := newFeeSim(sim).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: poeTokenX, Amount: mustBig("1000000")},
 		TokenOut:      poeTokenY,
 	})
 	require.ErrorIs(t, err, ErrExpiredOracle)
+}
+
+// feeSim is LegacySim plus the fee, which native results do not carry: always in tokenY.
+type feeSim struct {
+	testutil.LegacySim
+	sim *PoolSimulator
+}
+
+func newFeeSim(sim *PoolSimulator) feeSim { return feeSim{testutil.LegacySim{IPoolSim: sim}, sim} }
+
+func (s feeSim) CalcAmountOut(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
+	res, err := s.LegacySim.CalcAmountOut(params)
+	if err != nil {
+		return nil, err
+	}
+	isXtoY := s.sim.GetTokenIndex(params.TokenAmountIn.Token) == 0
+	q, err := getQuote(s.sim.reserveX, s.sim.reserveY, uint256.MustFromBig(params.TokenAmountIn.Amount), isXtoY,
+		s.sim.price, s.sim.feeHbps, s.sim.alpha)
+	if err != nil {
+		return nil, err
+	}
+	fee := q.feeOut
+	if !isXtoY {
+		fee = q.feeIn
+	}
+	res.Fee = &pool.TokenAmount{Token: s.sim.Info.Tokens[1], Amount: fee.ToBig()}
+	return res, nil
 }

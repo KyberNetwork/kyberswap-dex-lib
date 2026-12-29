@@ -1,8 +1,6 @@
 package uniswapv3
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/pkg/errors"
@@ -55,7 +53,6 @@ const CrossEmptyWordGas = 2500
 const AeroCLGasHeadroom = 300_000
 
 var (
-	zeroBI     = big.NewInt(0)
 	defaultGas = Gas{BaseGas: 109334, CrossInitTickGas: 21492, CrossEmptyWordGas: CrossEmptyWordGas}
 
 	// gasByExchange overrides defaultGas for forks whose pool costs far more than a Uniswap V3 pool.

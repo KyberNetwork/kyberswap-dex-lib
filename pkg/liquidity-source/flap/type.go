@@ -14,7 +14,7 @@ type StaticExtra struct {
 }
 
 // Extra is refreshed by the tracker on every cycle from Portal.getTokenV8(token), Portal.getFeeRate()
-// and Portal.enableTaxOnBondingCurve(). CirculatingSupply is the only field UpdateBalance mutates.
+// and Portal.enableTaxOnBondingCurve(). CirculatingSupply is the only field UpdateState mutates.
 // JSON tags are abbreviated - this is stored per-pool in Redis.
 type Extra struct {
 	Status TokenStatus `json:"st"`
@@ -43,7 +43,7 @@ type Extra struct {
 	NFTGated bool `json:"ng,omitempty"`
 }
 
-// SwapInfo is produced by CalcAmountOut and consumed by UpdateBalance.
+// SwapInfo is produced by CalcAmtOut and consumed by UpdateState.
 type SwapInfo struct {
 	NewCirculatingSupply *uint256.Int `json:"-"`
 	NewStatus            TokenStatus  `json:"-"`

@@ -1,29 +1,30 @@
 package platypus
 
 import (
+	"fmt"
 	"maps"
-	"math/big"
 	"strings"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type (
 	PoolSimulator struct {
-		pool.Pool
+		pool.Sim
 
-		C1             *big.Int
-		RetentionRatio *big.Int
-		SlippageParamK *big.Int
-		SlippageParamN *big.Int
-		XThreshold     *big.Int
-		HaircutRate    *big.Int
-		SAvaxRate      *big.Int
+		C1             *uint256.Int
+		RetentionRatio *uint256.Int
+		SlippageParamK *uint256.Int
+		SlippageParamN *uint256.Int
+		XThreshold     *uint256.Int
+		HaircutRate    *uint256.Int
+		SAvaxRate      *uint256.Int
 		AssetByToken   map[string]Asset
 		ChainID        valueobject.ChainID
 		gas            Gas
@@ -50,7 +51,7 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 		tokens = append(tokens, modelPoolToken.Address)
 	}
 
-	info := pool.PoolInfo{
+	info := pool.SimInfo{
 		Address:     entityPool.Address,
 		Exchange:    entityPool.Exchange,
 		Type:        entityPool.Type,
@@ -59,7 +60,7 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 	}
 
 	return &PoolSimulator{
-		Info:           info,
+		Sim:            pool.Sim{Info: info},
 		C1:             extra.C1,
 		RetentionRatio: extra.RetentionRatio,
 		SlippageParamK: extra.SlippageParamK,
@@ -73,15 +74,15 @@ func NewPoolSimulator(entityPool entity.Pool, chainID valueobject.ChainID) (*Poo
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	if tokenAmountIn.Token == tokenOut {
-		return &pool.CalcAmountOutResult{}, ErrSameAddress
+		return nil, ErrSameAddress
 	}
 
-	if tokenAmountIn.Amount.Cmp(bignumber.ZeroBI) <= 0 {
-		return &pool.CalcAmountOutResult{}, ErrZeroFromAmount
+	if tokenAmountIn.Amount.IsZero() {
+		return nil, ErrZeroFromAmount
 	}
 
 	fromAsset, err := p._assetOf(tokenAmountIn.Token)
@@ -95,40 +96,30 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	if fromAsset.AggregateAccount != toAsset.AggregateAccount {
-		return &pool.CalcAmountOutResult{}, ErrDiffAggAcc
+		return nil, ErrDiffAggAcc
 	}
 
-	actualToAmount, hairCut, err := p._quoteFrom(fromAsset, toAsset, tokenAmountIn.Amount)
+	actualToAmount, hairCut, err := p._quoteFrom(fromAsset, toAsset, &tokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: actualToAmount,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: hairCut,
-		},
-		SwapInfo: pool.FeeSwapInfo{Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: hairCut,
-		}}, Gas: p.gas.Swap}, nil
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *actualToAmount},
+		SwapInfo:       SwapInfo{haircut: *hairCut},
+		Gas:            p.gas.Swap,
+	}, nil
 }
 
-// CloneState copies the asset map: UpdateBalance stores new Asset values into it, and every big.Int it holds is
+// CloneState copies the asset map: UpdateState stores new Asset values into it, and every number it holds is
 // replaced, never changed in place.
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.AssetByToken = maps.Clone(p.AssetByToken)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(
-	params pool.UpdateBalanceParams,
-) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	fromAsset, err := p._assetOf(params.TokenAmountIn.Token)
 	if err != nil {
 		return
@@ -139,58 +130,16 @@ func (p *PoolSimulator) UpdateBalance(
 		return
 	}
 
-	fromAsset.addCash(params.TokenAmountIn.Amount)
-	toAsset.removeCash(params.TokenAmountOut.Amount)
-	toAsset.addLiability(_dividend(pool.SwapInfoFee(params.SwapInfo).Amount, p.RetentionRatio))
+	swapInfo, _ := params.SwapInfo.(SwapInfo)
+	fromAsset.addCash(&params.TokenAmountIn.Amount)
+	toAsset.removeCash(&params.TokenAmountOut.Amount)
+	// the contract reverts the swap if retentionRatio is above WAD: add no dividend then
+	if !p.RetentionRatio.Gt(WAD) {
+		toAsset.addLiability(_dividend(&swapInfo.haircut, p.RetentionRatio))
+	}
 
 	p.AssetByToken[params.TokenAmountIn.Token] = fromAsset
 	p.AssetByToken[params.TokenAmountOut.Token] = toAsset
-}
-
-func (p *PoolSimulator) GetMidPrice(
-	tokenIn string,
-	tokenOut string,
-	base *big.Int,
-) *big.Int {
-	fromAsset, err := p._assetOf(tokenIn)
-	if err != nil {
-		return bignumber.ZeroBI
-	}
-
-	toAsset, err := p._assetOf(tokenOut)
-	if err != nil {
-		return bignumber.ZeroBI
-	}
-
-	actualToAmount, _, err := p._quoteFrom(fromAsset, toAsset, base)
-	if err != nil {
-		return bignumber.ZeroBI
-	}
-
-	return actualToAmount
-}
-
-func (p *PoolSimulator) CalcExactQuote(
-	tokenIn string,
-	tokenOut string,
-	base *big.Int,
-) *big.Int {
-	fromAsset, err := p._assetOf(tokenIn)
-	if err != nil {
-		return bignumber.ZeroBI
-	}
-
-	toAsset, err := p._assetOf(tokenOut)
-	if err != nil {
-		return bignumber.ZeroBI
-	}
-
-	actualToAmount, _, err := p._quoteFrom(fromAsset, toAsset, base)
-	if err != nil {
-		return bignumber.ZeroBI
-	}
-
-	return actualToAmount
 }
 
 func (p *PoolSimulator) GetMetaInfo(
@@ -205,14 +154,20 @@ func (p *PoolSimulator) GetMetaInfo(
 func (p *PoolSimulator) _quoteFrom(
 	fromAsset Asset,
 	toAsset Asset,
-	fromAmount *big.Int,
-) (*big.Int, *big.Int, error) {
+	fromAmount *uint256.Int,
+) (actualToAmount, haircut *uint256.Int, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			actualToAmount, haircut, err = nil, nil, fmt.Errorf("quote failed: %v", r)
+		}
+	}()
+
 	idealToAmount, err := p._quoteIdealToAmount(fromAsset, toAsset, fromAmount)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if toAsset.Cash.Cmp(idealToAmount) < 0 {
+	if toAsset.Cash.Lt(idealToAmount) {
 		return nil, nil, ErrInsufficientCash
 	}
 
@@ -246,8 +201,8 @@ func (p *PoolSimulator) _quoteFrom(
 
 	swappingSlippage := _swappingSlippage(slippageFrom, slippageTo)
 	toAmount := wmul(idealToAmount, swappingSlippage)
-	haircut := _haircut(toAmount, p.HaircutRate)
-	actualToAmount := new(big.Int).Sub(toAmount, haircut)
+	haircut = _haircut(toAmount, p.HaircutRate)
+	actualToAmount = sub(toAmount, haircut)
 
 	return actualToAmount, haircut, nil
 }
@@ -257,19 +212,14 @@ func (p *PoolSimulator) _quoteFrom(
 func (p *PoolSimulator) _quoteIdealToAmount(
 	fromAsset Asset,
 	toAsset Asset,
-	fromAmount *big.Int,
-) (*big.Int, error) {
+	fromAmount *uint256.Int,
+) (*uint256.Int, error) {
 	if p.Info.Type == PoolTypePlatypusAvax {
 		return p._quoteIdealToAmountSAvax(fromAsset, toAsset, fromAmount)
 	}
 
-	return new(big.Int).Div(
-		new(big.Int).Mul(
-			fromAmount,
-			bignumber.TenPowInt(toAsset.Decimals),
-		),
-		bignumber.TenPowInt(fromAsset.Decimals),
-	), nil
+	amount := mul(fromAmount, big256.TenPow(toAsset.Decimals))
+	return amount.Div(amount, big256.TenPow(fromAsset.Decimals)), nil
 }
 
 // _quoteIdealToAmountSAvax quotes the ideal amount in case of swap for sAvax pool
@@ -277,8 +227,8 @@ func (p *PoolSimulator) _quoteIdealToAmount(
 func (p *PoolSimulator) _quoteIdealToAmountSAvax(
 	fromAsset Asset,
 	toAsset Asset,
-	fromAmount *big.Int,
-) (*big.Int, error) {
+	fromAmount *uint256.Int,
+) (*uint256.Int, error) {
 	native, ok := valueobject.WrappedNativeMap[p.ChainID]
 	if !ok {
 		return nil, ErrWrappedNativeNotFound
@@ -288,6 +238,9 @@ func (p *PoolSimulator) _quoteIdealToAmountSAvax(
 	toToken := toAsset.UnderlyingToken
 
 	if strings.EqualFold(toToken, native) {
+		if p.SAvaxRate == nil {
+			return nil, ErrDivisionByZero
+		}
 		return wmul(fromAmount, p.SAvaxRate), nil
 	}
 

@@ -2,10 +2,11 @@ package quantamm
 
 import (
 	"context"
-	"math/big"
+	"slices"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/kutils/klog"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -86,32 +87,24 @@ func (t *PoolTracker) getNewPoolState(
 	extra.ShouldCallComputeDynamicSwapFee = res.HooksConfigData.ShouldCallComputeDynamicSwapFee
 	extra.ShouldCallBeforeSwap = res.HooksConfigData.ShouldCallBeforeSwap
 	extra.ShouldCallAfterSwap = res.HooksConfigData.ShouldCallAfterSwap
-	extra.StaticSwapFeePercentage, _ = uint256.FromBig(res.StaticSwapFeePercentage)
+	extra.StaticSwapFeePercentage = res.StaticSwapFeePercentage
 	extra.AggregateSwapFeePercentage = res.AggregateSwapFee()
-	extra.BalancesLiveScaled18 = shared.FromBigs(res.PoolData.BalancesLiveScaled18)
-	extra.DecimalScalingFactors = shared.FromBigs(res.PoolData.DecimalScalingFactors)
-	extra.TokenRates = shared.FromBigs(res.PoolData.TokenRates)
+	extra.BalancesLiveScaled18 = res.PoolData.BalancesLiveScaled18
+	extra.DecimalScalingFactors = res.PoolData.DecimalScalingFactors
+	extra.TokenRates = res.PoolData.TokenRates
 	extra.Buffers = res.Buffers()
 
 	// QuantAMM-specific fields
 	if staticExtra.MaxTradeSizeRatio == nil {
-		staticExtra.MaxTradeSizeRatio, _ = uint256.FromBig(res.ImmutableData.MaxTradeSizeRatio)
+		staticExtra.MaxTradeSizeRatio = res.ImmutableData.MaxTradeSizeRatio
 		if staticExtraBytes, err := json.Marshal(staticExtra); err == nil {
 			p.StaticExtra = string(staticExtraBytes)
 		}
 	}
-	// Split weights and multipliers from the packed arrays (ww..mm..)
-	lenTokens := len(p.Tokens)
-	firstHalf := min(4, lenTokens)
-	weights := res.DynamicData.FirstFourWeightsAndMultipliers[:firstHalf]
-	multipliers := res.DynamicData.FirstFourWeightsAndMultipliers[firstHalf:]
-	if lenTokens > 4 {
-		secondHalf := lenTokens - 4
-		weights = append(weights, res.DynamicData.SecondFourWeightsAndMultipliers[:secondHalf]...)
-		multipliers = append(multipliers, res.DynamicData.SecondFourWeightsAndMultipliers[secondHalf:]...)
-	}
-	extra.Weights = shared.FromBigs(weights)
-	extra.Multipliers = shared.FromBigs(multipliers)
+	weights, multipliers := splitWeightsAndMultipliers(res.DynamicData.FirstFourWeightsAndMultipliers,
+		res.DynamicData.SecondFourWeightsAndMultipliers, len(p.Tokens))
+	extra.Weights = asUint256(weights)
+	extra.Multipliers = asUint256(multipliers)
 	extra.LastUpdateTime = res.DynamicData.LastUpdateTime
 	extra.LastInteropTime = res.DynamicData.LastInteropTime
 
@@ -129,7 +122,7 @@ func (t *PoolTracker) getNewPoolState(
 		// set all reserves to 0 to disable pool
 		p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
 	} else {
-		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(v *big.Int, _ int) string { return v.String() })
+		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(v *uint256.Int, _ int) string { return v.Dec() })
 	}
 
 	return p, nil
@@ -189,4 +182,20 @@ func (t *PoolTracker) queryRPCData(ctx context.Context, p *entity.Pool, staticEx
 	rpcRes.BlockNumber = res.BlockNumber.Uint64()
 
 	return &rpcRes, nil
+}
+
+// splitWeightsAndMultipliers splits the packed arrays (ww..mm..), each holding up to four tokens.
+func splitWeightsAndMultipliers(first, second []*int256.Int, lenTokens int) (weights, multipliers []*int256.Int) {
+	firstHalf := min(4, lenTokens)
+	weights, multipliers = slices.Clone(first[:firstHalf]), slices.Clone(first[firstHalf:])
+	if secondHalf := lenTokens - 4; secondHalf > 0 {
+		weights = append(weights, second[:secondHalf]...)
+		multipliers = append(multipliers, second[secondHalf:]...)
+	}
+	return weights, multipliers
+}
+
+// asUint256 keeps the two's-complement bits of each int256, which is what Extra stores.
+func asUint256(v []*int256.Int) []*uint256.Int {
+	return lo.Map(v, func(x *int256.Int, _ int) *uint256.Int { return (*uint256.Int)(x) })
 }

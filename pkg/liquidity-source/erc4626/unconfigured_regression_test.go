@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/erc7575"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/frax/frxusd"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // A vault without depositsPausedMethod/maxSupplyMethod must behave exactly as before they existed: same RPC
@@ -85,7 +87,7 @@ func fillLazy(t *testing.T, req pool.ILazyRequest, apply func(*big.Int) (entity.
 		out := c.ABI.Methods[c.Method].Outputs
 		var v any = new(big.Int).Mul(big.NewInt(int64(1000+i)), big.NewInt(1e15))
 		if c.Method == erc4626.Erc4626MethodPreviewDeposit || c.Method == erc4626.Erc4626MethodPreviewRedeem {
-			v = new(big.Int).Add(c.Params[0].(*big.Int), big.NewInt(int64(i))) // rate around 1:1
+			v = new(big.Int).Add(c.Params[0].(*uint256.Int).ToBig(), big.NewInt(int64(i))) // rate around 1:1
 		}
 		if c.Method == "balanceOf" { // cap probe read-back: a marker hit at key 0 (2^128), so no clean re-read
 			v = new(big.Int).Lsh(big.NewInt(1), 128)
@@ -110,13 +112,13 @@ func simResults(t *testing.T, extra string) []string {
 		for _, as := range []string{"1", "1000000", "1000000000000", "3000000000000000", "1000000000000000000", "500000000000000000000", "1000000000000000000000000000000"} {
 			amt, _ := new(big.Int).SetString(as, 10)
 			for _, d := range [][2]string{{"0xasset", "0xvault"}, {"0xvault", "0xasset"}} {
-				o, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: d[0], Amount: amt}, TokenOut: d[1]})
+				o, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: d[0], Amount: amt}, TokenOut: d[1]})
 				if err != nil {
 					out = append(out, fmt.Sprintf("%s out %s>%s %v err=%v", tag, d[0], d[1], amt, err))
 				} else {
 					out = append(out, fmt.Sprintf("%s out %s>%s %v => %v gas=%d", tag, d[0], d[1], amt, o.TokenAmountOut.Amount, o.Gas))
 				}
-				in, err := s.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: d[1], Amount: amt}, TokenIn: d[0]})
+				in, err := testutil.LegacySim{IPoolSim: s}.CalcAmountIn(testutil.CalcAmountInParams{TokenAmountOut: pool.TokenAmount{Token: d[1], Amount: amt}, TokenIn: d[0]})
 				if err != nil {
 					out = append(out, fmt.Sprintf("%s in %s>%s %v err=%v", tag, d[0], d[1], amt, err))
 				} else {
@@ -128,7 +130,7 @@ func simResults(t *testing.T, extra string) []string {
 	run(sim, "fresh")
 	cl := sim.CloneState().(*erc4626.PoolSimulator)
 	for _, d := range [][2]string{{"0xasset", "0xvault"}, {"0xvault", "0xasset"}} {
-		cl.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: cl}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: d[0], Amount: big.NewInt(1e15)},
 			TokenAmountOut: pool.TokenAmount{Token: d[1], Amount: big.NewInt(1e15)},
 		})
@@ -177,11 +179,11 @@ func TestUnconfiguredVaultMatchesOriginMain(t *testing.T) {
 
 		// UpdateEntityState with a fixed state, shared by plain/frxusd/erc7575
 		st := &erc4626.PoolState{
-			MaxDeposit: big.NewInt(1e18), MaxRedeem: big.NewInt(2e18), MinDeposit: big.NewInt(5), TotalAssets: big.NewInt(7e18),
-			DepositRates: make([]*big.Int, len(erc4626.PrefetchAmounts)), RedeemRates: make([]*big.Int, len(erc4626.PrefetchAmounts)),
+			MaxDeposit: uint256.NewInt(1e18), MaxRedeem: uint256.NewInt(2e18), MinDeposit: uint256.NewInt(5), TotalAssets: uint256.NewInt(7e18),
+			DepositRates: make([]*uint256.Int, len(erc4626.PrefetchAmounts)), RedeemRates: make([]*uint256.Int, len(erc4626.PrefetchAmounts)),
 		}
 		for i, a := range erc4626.PrefetchAmounts {
-			st.DepositRates[i], st.RedeemRates[i] = a.ToBig(), new(big.Int).Add(a.ToBig(), big.NewInt(1))
+			st.DepositRates[i], st.RedeemRates[i] = a.Clone(), new(uint256.Int).AddUint64(a, 1)
 		}
 		p := poolFor(vaultAddr)
 		require.NoError(t, erc4626.UpdateEntityState(&p, cfg, st))

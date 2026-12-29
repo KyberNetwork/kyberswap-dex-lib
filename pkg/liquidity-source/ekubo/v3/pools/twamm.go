@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"slices"
+
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 
 	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
@@ -18,7 +19,6 @@ import (
 	ekubomath "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/math/twamm"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/quoting"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type (
@@ -223,25 +223,16 @@ func (p *TwammPool) ApplyEvent(event Event, data []byte, blockTimestamp uint64) 
 		p.token0SaleRate.SetBytes(data[32:46])
 		p.token1SaleRate.SetBytes(data[46:60])
 	case EventOrderUpdated:
-		values, err := abis.OrderUpdatedEvent.Inputs.Unpack(data)
+		values, err := UnpackOrderUpdated(data)
 		if err != nil {
-			return fmt.Errorf("unpacking event data: %w", err)
+			return err
 		}
 
-		saleRateDelta, ok := values[3].(*big.Int)
-		if !ok {
-			return errors.New("failed to parse saleRateDelta")
-		}
-
-		if saleRateDelta.Sign() == 0 {
+		if values.SaleRateDelta.IsZero() {
 			return nil
 		}
 
-		orderKeyAbi, ok := values[2].(TwammOrderKeyAbi)
-		if !ok {
-			return errors.New("failed to parse orderKey")
-		}
-		orderKey := TwammOrderKey{TwammOrderKeyAbi: orderKeyAbi}
+		orderKey := TwammOrderKey{TwammOrderKeyAbi: values.OrderKey}
 
 		poolKey := p.GetKey()
 		if poolKey.Token0Address() != orderKey.Token0 || poolKey.Token1Address() != orderKey.Token1 || poolKey.Fee() != orderKey.Fee() {
@@ -251,7 +242,7 @@ func (p *TwammPool) ApplyEvent(event Event, data []byte, blockTimestamp uint64) 
 		startIdx := 0
 		sellsToken1 := orderKey.SellsToken1()
 		affectedSaleRate := lo.Ternary(sellsToken1, p.token1SaleRate, p.token0SaleRate)
-		uSaleRateDelta := big256.SFromBig(saleRateDelta)
+		uSaleRateDelta := values.SaleRateDelta
 		orderBoundaries := [2]struct {
 			time          uint64
 			saleRateDelta *int256.Int
@@ -350,4 +341,21 @@ func NewTwammPool(key *FullRangePoolKey, state *TwammPoolState) *TwammPool {
 		lastExecutionTime:  state.LastExecutionTime,
 		virtualOrderDeltas: state.VirtualDeltas,
 	}
+}
+
+// OrderUpdated is the data of a TWAMM OrderUpdated event.
+type OrderUpdated struct {
+	Owner         common.Address
+	Salt          [32]byte
+	OrderKey      TwammOrderKeyAbi
+	SaleRateDelta *int256.Int
+}
+
+// UnpackOrderUpdated decodes the data of a TWAMM OrderUpdated event.
+func UnpackOrderUpdated(data []byte) (*OrderUpdated, error) {
+	var values OrderUpdated
+	if err := ethrpcabi.UnpackArgs(abis.OrderUpdatedEvent.Inputs, &values, data); err != nil {
+		return nil, fmt.Errorf("unpacking event data: %w", err)
+	}
+	return &values, nil
 }

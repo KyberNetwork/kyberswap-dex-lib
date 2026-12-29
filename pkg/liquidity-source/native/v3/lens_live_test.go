@@ -157,6 +157,6 @@ func checkLiveLens(t *testing.T, rpcURL string, lp livePool) {
 		assert.Len(t, fresh.Tokens, 4, "the underlying tokens were not added")
 	}
 
-	t.Logf("%d ticks at block %d, liquidity %s, tick %s, %d tokens after the first update",
-		len(whole.ticks), whole.block, extra.Liquidity, extra.Tick, len(fresh.Tokens))
+	t.Logf("%d ticks at block %d, liquidity %s, tick %d, %d tokens after the first update",
+		len(whole.ticks), whole.block, extra.Liquidity, *extra.Tick, len(fresh.Tokens))
 }

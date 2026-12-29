@@ -2,11 +2,9 @@ package lazy
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -135,27 +133,27 @@ func addRPCCalls(addFn func(*ethrpc.Call, []any), poolAddress, vault, poolID str
 
 func buildPoolState(p entity.Pool, staticExtra *gyroeclp.StaticExtra, d *gyroeclp.RPCResp) (entity.Pool, error) {
 	paused := !gyroeclp.IsNotPaused(d.PausedState)
-	swapFeePercentage, _ := uint256.FromBig(d.SwapFeePercentage)
-	paramsAlpha, _ := int256.FromBig(d.ECLPParamsResp.Params.Alpha)
-	paramsBeta, _ := int256.FromBig(d.ECLPParamsResp.Params.Beta)
-	paramsC, _ := int256.FromBig(d.ECLPParamsResp.Params.C)
-	paramsS, _ := int256.FromBig(d.ECLPParamsResp.Params.S)
-	paramsLambda, _ := int256.FromBig(d.ECLPParamsResp.Params.Lambda)
-	tauAlphaX, _ := int256.FromBig(d.ECLPParamsResp.D.TauAlpha.X)
-	tauAlphaY, _ := int256.FromBig(d.ECLPParamsResp.D.TauAlpha.Y)
-	tauBetaX, _ := int256.FromBig(d.ECLPParamsResp.D.TauBeta.X)
-	tauBetaY, _ := int256.FromBig(d.ECLPParamsResp.D.TauBeta.Y)
-	u, _ := int256.FromBig(d.ECLPParamsResp.D.U)
-	v, _ := int256.FromBig(d.ECLPParamsResp.D.V)
-	w, _ := int256.FromBig(d.ECLPParamsResp.D.W)
-	z, _ := int256.FromBig(d.ECLPParamsResp.D.Z)
-	dSq, _ := int256.FromBig(d.ECLPParamsResp.D.DSq)
+	swapFeePercentage := d.SwapFeePercentage
+	paramsAlpha := d.ECLPParamsResp.Params.Alpha
+	paramsBeta := d.ECLPParamsResp.Params.Beta
+	paramsC := d.ECLPParamsResp.Params.C
+	paramsS := d.ECLPParamsResp.Params.S
+	paramsLambda := d.ECLPParamsResp.Params.Lambda
+	tauAlphaX := d.ECLPParamsResp.D.TauAlpha.X
+	tauAlphaY := d.ECLPParamsResp.D.TauAlpha.Y
+	tauBetaX := d.ECLPParamsResp.D.TauBeta.X
+	tauBetaY := d.ECLPParamsResp.D.TauBeta.Y
+	u := d.ECLPParamsResp.D.U
+	v := d.ECLPParamsResp.D.V
+	w := d.ECLPParamsResp.D.W
+	z := d.ECLPParamsResp.D.Z
+	dSq := d.ECLPParamsResp.D.DSq
 
 	var tokenRates []*uint256.Int
 	if staticExtra.PoolTypeVer > gyroeclp.PoolTypeVer1 {
 		tokenRates = make([]*uint256.Int, 2)
-		tokenRates[0], _ = uint256.FromBig(d.TokenRatesResp.Rate0)
-		tokenRates[1], _ = uint256.FromBig(d.TokenRatesResp.Rate1)
+		tokenRates[0] = d.TokenRatesResp.Rate0
+		tokenRates[1] = d.TokenRatesResp.Rate1
 	}
 
 	extra := gyroeclp.Extra{
@@ -196,7 +194,7 @@ func buildPoolState(p entity.Pool, staticExtra *gyroeclp.StaticExtra, d *gyroecl
 }
 
 func initReserves(p entity.Pool, poolTokens gyroeclp.PoolTokensResp) ([]string, error) {
-	reserveByToken := make(map[string]*big.Int)
+	reserveByToken := make(map[string]*uint256.Int)
 	for idx, token := range poolTokens.Tokens {
 		addr := hexutil.Encode(token[:])
 		reserveByToken[addr] = poolTokens.Balances[idx]

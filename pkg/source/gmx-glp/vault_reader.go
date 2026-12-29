@@ -2,13 +2,13 @@ package gmxglp
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
 )
 
 type VaultReader struct {
@@ -90,7 +90,7 @@ func (r *VaultReader) readWhitelistedTokens(
 	address string,
 	vault *Vault,
 ) error {
-	tokensLen := int(vault.WhitelistedTokensCount.Int64())
+	tokensLen := int(vault.WhitelistedTokensCount.Uint64())
 
 	tokenList := make([]common.Address, tokensLen)
 	rpcRequest := r.ethrpcClient.NewRequest().SetContext(ctx)
@@ -100,7 +100,7 @@ func (r *VaultReader) readWhitelistedTokens(
 			ABI:    r.abi,
 			Target: address,
 			Method: vaultMethodAllWhitelistedTokens,
-			Params: []any{new(big.Int).SetInt64(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&tokenList[i]})
 	}
 	res, err := rpcRequest.TryBlockAndAggregate()
@@ -149,14 +149,14 @@ func (r *VaultReader) readTokensData(
 	vault *Vault,
 ) error {
 	tokensLen := len(vault.WhitelistedTokens)
-	poolAmounts := make([]*big.Int, tokensLen)
-	bufferAmounts := make([]*big.Int, tokensLen)
-	reservedAmounts := make([]*big.Int, tokensLen)
-	tokenDecimals := make([]*big.Int, tokensLen)
+	poolAmounts := make([]*uint256.Int, tokensLen)
+	bufferAmounts := make([]*uint256.Int, tokensLen)
+	reservedAmounts := make([]*uint256.Int, tokensLen)
+	tokenDecimals := make([]*uint256.Int, tokensLen)
 	stableTokens := make([]bool, tokensLen)
-	usdgAmounts := make([]*big.Int, tokensLen)
-	maxUSDGAmounts := make([]*big.Int, tokensLen)
-	tokenWeights := make([]*big.Int, tokensLen)
+	usdgAmounts := make([]*uint256.Int, tokensLen)
+	maxUSDGAmounts := make([]*uint256.Int, tokensLen)
+	tokenWeights := make([]*uint256.Int, tokensLen)
 
 	rpcRequest := r.ethrpcClient.NewRequest().SetContext(ctx)
 	callParamsFactory := CallParamsFactory(r.abi, address)

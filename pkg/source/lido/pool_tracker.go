@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -80,7 +82,7 @@ func (d *PoolTracker) getPoolExtra(ctx context.Context, p entity.Pool) (Extra, *
 	rpcRequest := d.ethrpcClient.NewRequest()
 	rpcRequest.SetContext(ctx)
 
-	var stEthPerToken, tokensPerStEth *big.Int
+	var stEthPerToken, tokensPerStEth *uint256.Int
 
 	rpcRequest.AddCall(&ethrpc.Call{
 		ABI:    wstETHABI,
@@ -115,7 +117,7 @@ func (d *PoolTracker) getPoolExtra(ctx context.Context, p entity.Pool) (Extra, *
 func (d *PoolTracker) getPoolReserves(
 	ctx context.Context, p entity.Pool, blockNumber *big.Int,
 ) (entity.PoolReserves, *big.Int, error) {
-	var reserves = make([]*big.Int, len(p.Tokens))
+	var reserves = make([]uint256.Int, len(p.Tokens))
 
 	rpcRequest := d.ethrpcClient.NewRequest()
 	rpcRequest.SetContext(ctx)

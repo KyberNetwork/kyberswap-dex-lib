@@ -1,15 +1,11 @@
 package saturnusdat
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator models SwapFacility.swap(USDC, USDat, amount, recipient): a
@@ -19,7 +15,7 @@ import (
 // The whitelist gates the caller and recipient, which on a single hop are the
 // configured executor (see Config.Executor). Freeze checks are not modelled.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	StaticExtra
 }
@@ -38,34 +34,26 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, _ int) *big.Int { return bignumber.NewBig10(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:         sim,
 		Extra:       extra,
 		StaticExtra: staticExtra,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := param.TokenAmountIn.Token, param.TokenOut
 	if tokenIn != s.Info.Tokens[0] || tokenOut != s.Info.Tokens[1] {
 		return nil, ErrInvalidSwapPath
 	}
-	if param.TokenAmountIn.Amount == nil || param.TokenAmountIn.Amount.Sign() <= 0 {
+	amount := &param.TokenAmountIn.Amount
+	if amount.IsZero() {
 		return nil, ErrZeroAmount
-	}
-	amount, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
 	}
 
 	// Check order follows the on-chain call path.
@@ -87,21 +75,20 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, err
 	}
 
-	res := &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: extAmount.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: bignumber.ZeroBI},
+	res := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: extAmount},
 		Gas:            defaultGas,
 		SwapInfo:       SwapInfo{AssetAmount: &effective},
 	}
 	if effective.Lt(amount) { // dust refunded by SwapFacility
 		var dust uint256.Int
-		res.RemainingTokenAmountIn = &pool.TokenAmount{Token: tokenIn, Amount: dust.Sub(amount, &effective).ToBig()}
+		res.RemainingTokenAmountIn = &pool.TokenAmt{Token: tokenIn, Amount: *dust.Sub(amount, &effective)}
 	}
 	return res, nil
 }
 
-// UpdateBalance consumes capacity: assetBalance += USDC actually pulled.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// UpdateState consumes capacity: assetBalance += USDC actually pulled.
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
 	if !ok || info.AssetAmount == nil {
 		return
@@ -111,9 +98,9 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.Info.Reserves = s.reserves()
 }
 
-// CloneState is shallow: UpdateBalance replaces AssetBalance and Info.Reserves wholesale
+// CloneState is shallow: UpdateState replaces AssetBalance and Info.Reserves wholesale
 // (copy-on-write) and never writes through the shared pointers.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }
@@ -138,13 +125,13 @@ func (s *PoolSimulator) CanSwapFrom(token string) []string {
 	return []string{}
 }
 
-func (s *PoolSimulator) reserves() []*big.Int {
+func (s *PoolSimulator) reserves() []uint256.Int {
 	return Reserves(&s.Extra)
 }
 
 // Reserves reports remaining mintable capacity on both sides (USDC accepted,
 // USDat mintable), or zero when swaps would revert on pause/approval flags.
-func Reserves(e *Extra) []*big.Int {
+func Reserves(e *Extra) []uint256.Int {
 	var remain, ext uint256.Int
 	if !e.FacilityPaused && !e.USDatPaused && !e.NotWhitelisted && e.ExtensionApproved && e.AssetAllowed {
 		remain = remainingCapacity(e.AssetCap, e.AssetBalance)
@@ -152,5 +139,5 @@ func Reserves(e *Extra) []*big.Int {
 			ext.Clear()
 		}
 	}
-	return []*big.Int{remain.ToBig(), ext.ToBig()}
+	return []uint256.Int{remain, ext}
 }

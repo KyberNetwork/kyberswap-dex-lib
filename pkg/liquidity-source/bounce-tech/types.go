@@ -16,7 +16,7 @@ type StaticExtra struct {
 	USDC string `json:"usdc"`
 }
 
-// SwapInfo carries the per-swap data attached to CalcAmountOutResult.SwapInfo.
+// SwapInfo carries the per-swap data attached to CalcAmtOutResult.SwapInfo.
 // The aggregator router reads this to build the executor calldata.
 type SwapInfo struct {
 	IsMint bool `json:"isMint"`

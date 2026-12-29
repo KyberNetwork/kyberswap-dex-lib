@@ -9,12 +9,15 @@ import (
 	"strconv"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ticklens"
 )
 
@@ -58,7 +61,7 @@ func (t *PoolTracker) readTicksFromStateView(ctx context.Context, p entity.Pool)
 	}
 
 	var block *big.Int
-	bitmaps := make([]*big.Int, len(words))
+	bitmaps := make([]*uint256.Int, len(words))
 	slots := make([][32]byte, len(words))
 	if err := t.readInBatches(ctx, len(words), &block, func(req *ethrpc.Request, i int) {
 		if t.useExtsload() {
@@ -75,13 +78,13 @@ func (t *PoolTracker) readTicksFromStateView(ctx context.Context, p entity.Pool)
 	for i, w := range words {
 		bm := bitmaps[i]
 		if t.useExtsload() {
-			bm = new(big.Int).SetBytes(slots[i][:])
+			bm = new(uint256.Int).SetBytes(slots[i][:])
 		}
 		if bm == nil {
 			continue
 		}
 		for bit := range bm.BitLen() {
-			if bm.Bit(bit) == 1 {
+			if bm[bit/64]>>(bit%64)&1 == 1 {
 				tickIdxs = append(tickIdxs, (int64(w)*256+int64(bit))*spacing)
 			}
 		}
@@ -95,7 +98,7 @@ func (t *PoolTracker) readTicksFromStateView(ctx context.Context, p entity.Pool)
 			return
 		}
 		req.AddCall(&ethrpc.Call{ABI: stateViewABI, Target: t.config.StateViewAddress, Method: "getTickInfo",
-			Params: []any{poolID, big.NewInt(tickIdxs[i])}}, []any{&infos[i]})
+			Params: []any{poolID, int32(tickIdxs[i])}}, []any{&infos[i]})
 	}); err != nil {
 		return nil, fmt.Errorf("failed to read tick info of %d ticks: %w", len(tickIdxs), err)
 	}
@@ -105,13 +108,13 @@ func (t *PoolTracker) readTicksFromStateView(ctx context.Context, p entity.Pool)
 		if t.useExtsload() {
 			infos[i].LiquidityGross, infos[i].LiquidityNet = decodeTickInfo(tickWords[i])
 		}
-		if infos[i].LiquidityGross == nil || infos[i].LiquidityGross.Sign() == 0 || infos[i].LiquidityNet == nil {
+		if infos[i].LiquidityGross == nil || infos[i].LiquidityGross.IsZero() || infos[i].LiquidityNet == nil {
 			continue
 		}
 		ticks = append(ticks, ticklens.TickResp{
 			TickIdx:        strconv.FormatInt(idx, 10),
 			LiquidityGross: infos[i].LiquidityGross.String(),
-			LiquidityNet:   infos[i].LiquidityNet.String(),
+			LiquidityNet:   infos[i].LiquidityNet.Dec(),
 		})
 	}
 	return ticks, nil
@@ -149,11 +152,14 @@ func changedTicksFromLogs(poolID common.Hash, logs []types.Log) ([]int64, error)
 		if len(log.Topics) < 2 || log.Topics[0] != modifyLiquidity || log.Topics[1] != poolID {
 			continue
 		}
-		ev, err := poolManagerFilterer.ParseModifyLiquidity(log)
-		if err != nil {
+		if len(log.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+			return nil, uniswapv3.ErrMalformedLog
+		}
+		var ev modifyLiquidityEvent
+		if err := ethrpcabi.UnpackLog(&poolManagerABI, &ev, "ModifyLiquidity", &log); err != nil {
 			return nil, fmt.Errorf("failed to parse ModifyLiquidity log: %w", err)
 		}
-		ticks = append(ticks, ev.TickLower.Int64(), ev.TickUpper.Int64())
+		ticks = append(ticks, int64(ev.TickLower), int64(ev.TickUpper))
 	}
 	return lo.Uniq(ticks), nil
 }
@@ -165,7 +171,7 @@ func storedTickResps(stored []Tick) []ticklens.TickResp {
 		ticks = append(ticks, ticklens.TickResp{
 			TickIdx:        strconv.Itoa(t.Index),
 			LiquidityGross: t.LiquidityGross.String(),
-			LiquidityNet:   t.LiquidityNet.String(),
+			LiquidityNet:   t.LiquidityNet.Dec(),
 		})
 	}
 	slices.SortStableFunc(ticks, func(a, b ticklens.TickResp) int {

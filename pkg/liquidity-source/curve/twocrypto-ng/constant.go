@@ -2,7 +2,6 @@ package twocryptong
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/KyberNetwork/int256"
@@ -169,7 +168,7 @@ var (
 	// ErrPoolVersionNotSupported refuses state this package cannot run: pools without allowed_extra_profit
 	// (version v3.0.0) rebalance by another rule, and only some of them quote here (see PoolSimulator.isV3).
 	ErrPoolVersionNotSupported = errors.New("pool version not supported")
-	// ErrStateAfterTrade refuses quotes on a v3.0.0 pool's state after UpdateBalance: the pool may have
+	// ErrStateAfterTrade refuses quotes on a v3.0.0 pool's state after UpdateState: the pool may have
 	// rebalanced there by a rule this package does not run.
 	ErrStateAfterTrade = errors.New("state after a trade not simulated for this pool version")
 	// ErrNegativeDonation and ErrTweakedSupply are v2.1.0d's tweak_price asserts.
@@ -187,10 +186,8 @@ const (
 )
 
 // MaTimeFromRebalancingParams returns the EMA time constant packed in packed_rebalancing_params.
-func MaTimeFromRebalancingParams(packed *big.Int) *uint256.Int {
-	var maTime uint256.Int
-	maTime.SetFromBig(packed)
-	return maTime.And(&maTime, maTimeMask)
+func MaTimeFromRebalancingParams(packed *uint256.Int) *uint256.Int {
+	return new(uint256.Int).And(packed, maTimeMask)
 }
 
 var maTimeMask = new(uint256.Int).SetUint64(1<<64 - 1)

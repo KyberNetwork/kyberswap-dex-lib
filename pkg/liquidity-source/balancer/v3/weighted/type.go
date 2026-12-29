@@ -1,8 +1,6 @@
 package weighted
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
@@ -17,17 +15,17 @@ type Extra struct {
 
 type RpcResult struct {
 	shared.RpcResult
-	NormalizedWeights []*big.Int
-	MinTokenBalances  []*big.Int
+	NormalizedWeights []*uint256.Int
+	MinTokenBalances  []*uint256.Int
 	Version           string
 }
 
 // ResolveMinTokenBalances resolves immutable WeightedPool v2 minTokenBalances from the RPC
 // result, previously persisted Extra, and version() JSON ({"name":"WeightedPool","version":N,...}).
 // A v2 pool never silently falls back to v1 math if an RPC sub-call fails transiently.
-func ResolveMinTokenBalances(prevExtra, rpcVersion string, rpcMinBals []*big.Int) ([]*uint256.Int, error) {
+func ResolveMinTokenBalances(prevExtra, rpcVersion string, rpcMinBals []*uint256.Int) ([]*uint256.Int, error) {
 	if len(rpcMinBals) > 0 {
-		return shared.FromBigs(rpcMinBals), nil
+		return rpcMinBals, nil
 	}
 	var prev Extra
 	if prevExtra != "" && json.Unmarshal([]byte(prevExtra), &prev) == nil && len(prev.MinTokenBalances) > 0 {

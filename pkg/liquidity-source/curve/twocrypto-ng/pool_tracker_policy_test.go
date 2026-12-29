@@ -8,6 +8,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -197,17 +198,17 @@ func TestFyndPolicyUsesNativeFee(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	out01, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: usdc, Amount: bi(1000_000000)},
+	out01, err := sim.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: usdc, Amount: *uint256.MustFromBig(bi(1000_000000))},
 		TokenOut:      weth,
 	})
 	require.NoError(t, err)
-	require.Equal(t, "631656549501332137", out01.TokenAmountOut.Amount.String())
+	require.Equal(t, "631656549501332137", out01.TokenAmountOut.Amount.Dec())
 
-	out10, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: bp(1, 18)},
+	out10, err := sim.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: weth, Amount: *uint256.MustFromBig(bp(1, 18))},
 		TokenOut:      usdc,
 	})
 	require.NoError(t, err)
-	require.Equal(t, "1540033910", out10.TokenAmountOut.Amount.String())
+	require.Equal(t, "1540033910", out10.TokenAmountOut.Amount.Dec())
 }

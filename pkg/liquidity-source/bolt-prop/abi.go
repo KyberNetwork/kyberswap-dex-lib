@@ -2,10 +2,10 @@ package boltprop
 
 import (
 	"bytes"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 )
 
@@ -29,8 +29,8 @@ type poolQuote struct {
 
 // swapResult is the decode target of simulateSwap(); only BaseOut is used.
 type swapResult struct {
-	BaseOut     *big.Int `abi:"baseOut"`
-	ProtocolFee *big.Int `abi:"protocolFee"`
-	LpFee       *big.Int `abi:"lpFee"`
-	DynamicFee  *big.Int `abi:"dynamicFee"`
+	BaseOut     *uint256.Int `abi:"baseOut"`
+	ProtocolFee *uint256.Int `abi:"protocolFee"`
+	LpFee       *uint256.Int `abi:"lpFee"`
+	DynamicFee  *uint256.Int `abi:"dynamicFee"`
 }

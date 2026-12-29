@@ -16,47 +16,50 @@ import (
 
 const maxLaunchLevels = 64
 
+// feeProbeIn is small enough not to move the price and large enough to show the fee to the pip.
+var feeProbeIn = uint256.NewInt(1_000_000_000_000)
+
 type launchMarketState struct {
-	SwapFeePips  *big.Int `abi:"swapFeePips"`
-	SqrtPriceX96 *big.Int `abi:"sqrtPriceX96"`
-	Level        *big.Int `abi:"level"`
-	Unused3      *big.Int `abi:"unused3"`
-	Unused4      *big.Int `abi:"unused4"`
-	Liquidity    *big.Int `abi:"liquidity"`
+	SwapFeePips  *uint256.Int `abi:"swapFeePips"`
+	SqrtPriceX96 *uint256.Int `abi:"sqrtPriceX96"`
+	Level        *int256.Int  `abi:"level"`
+	Unused3      *uint256.Int `abi:"unused3"`
+	Unused4      *uint256.Int `abi:"unused4"`
+	Liquidity    *uint256.Int `abi:"liquidity"`
 }
 
 type launchLevelInfo struct {
-	Initialized  bool     `abi:"initialized"`
-	LiquidityNet *big.Int `abi:"liquidityNet"`
+	Initialized  bool        `abi:"initialized"`
+	LiquidityNet *int256.Int `abi:"liquidityNet"`
 }
 
 type launchLevelBounds struct {
-	Spacing  *big.Int `abi:"spacing"`
-	Count    *big.Int `abi:"count"`
-	MinLevel *big.Int `abi:"minLevel"`
-	MaxLevel *big.Int `abi:"maxLevel"`
+	Spacing  *uint256.Int `abi:"spacing"`
+	Count    *uint256.Int `abi:"count"`
+	MinLevel *int256.Int  `abi:"minLevel"`
+	MaxLevel *int256.Int  `abi:"maxLevel"`
 }
 
 // fetchLevels lists the initialized levels of a launch market, ascending. They
 // are fixed at creation, so this runs once per market.
-func (t *PoolTracker) fetchLevels(ctx context.Context, module string, marketID *big.Int) ([]int32, error) {
+func (t *PoolTracker) fetchLevels(ctx context.Context, module string, marketID *uint256.Int) ([]int32, error) {
 	var bounds launchLevelBounds
 	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{ABI: launchABI, Target: module, Method: "levelBounds", Params: []any{marketID}}, []any{&bounds}).
 		Call(); err != nil {
 		return nil, err
 	}
-	if bounds.Count == nil || !bounds.Count.IsInt64() || bounds.Count.Int64() < 2 || bounds.Count.Int64() > maxLaunchLevels ||
+	if bounds.Count == nil || !bounds.Count.IsUint64() || bounds.Count.Uint64() < 2 || bounds.Count.Uint64() > maxLaunchLevels ||
 		bounds.MinLevel == nil || !bounds.MinLevel.IsInt64() {
 		return nil, ErrUnsupportedMarket
 	}
-	count, level := int(bounds.Count.Int64()), bounds.MinLevel.Int64()
+	count, level := int(bounds.Count.Uint64()), bounds.MinLevel.Int64()
 	levels := make([]int32, 0, count)
 	for len(levels) < count {
-		var next *big.Int
+		var next *int256.Int
 		if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).
 			AddCall(&ethrpc.Call{ABI: launchABI, Target: module, Method: "nextInitializedLevel",
-				Params: []any{marketID, big.NewInt(level)}}, []any{&next}).
+				Params: []any{marketID, level}}, []any{&next}).
 			Call(); err != nil {
 			return nil, err
 		}
@@ -70,7 +73,7 @@ func (t *PoolTracker) fetchLevels(ctx context.Context, module string, marketID *
 }
 
 func (t *PoolTracker) getLaunchState(
-	ctx context.Context, p entity.Pool, static StaticExtra, marketID *big.Int,
+	ctx context.Context, p entity.Pool, static StaticExtra, marketID *uint256.Int,
 ) (entity.Pool, error) {
 	if len(static.Levels) == 0 {
 		levels, err := t.fetchLevels(ctx, static.Module, marketID)
@@ -95,7 +98,7 @@ func (t *PoolTracker) getLaunchState(
 		AddCall(&ethrpc.Call{ABI: launchABI, Target: static.Module, Method: "marketStates", Params: []any{marketID}}, []any{&state})
 	for i, level := range static.Levels {
 		req.AddCall(&ethrpc.Call{ABI: launchABI, Target: static.Module, Method: "levelInfo",
-			Params: []any{marketID, big.NewInt(int64(level))}}, []any{&infos[i]})
+			Params: []any{marketID, level}}, []any{&infos[i]})
 	}
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
@@ -110,7 +113,7 @@ func (t *PoolTracker) getLaunchState(
 		state.SwapFeePips == nil || !state.SwapFeePips.IsUint64() || state.SwapFeePips.Uint64() >= feePipsDenominator {
 		return p, ErrCallReverted
 	}
-	if reserves.ReserveX.Sign() <= 0 && reserves.ReserveY.Sign() <= 0 {
+	if reserves.ReserveX.IsZero() && reserves.ReserveY.IsZero() {
 		return p, ErrInsufficientLiquidity
 	}
 
@@ -119,25 +122,21 @@ func (t *PoolTracker) getLaunchState(
 		BaseFeeBps:  fee.SwapBaseFeeBps,
 		SwapFeePips: uint32(state.SwapFeePips.Uint64()),
 	}
-	sqrtP, overflowP := uint256.FromBig(state.SqrtPriceX96)
-	liquidity, overflowL := uint256.FromBig(state.Liquidity)
-	if overflowP || overflowL {
-		return p, ErrOverflow
-	}
-	extra.SqrtPriceX96, extra.Liquidity = sqrtP, liquidity
+	extra.SqrtPriceX96, extra.Liquidity = state.SqrtPriceX96, state.Liquidity
 	extra.Nets = make([]*int256.Int, len(infos))
 	for i, info := range infos {
 		if info.LiquidityNet == nil {
 			return p, ErrCallReverted
 		}
-		net, err := int256.FromBig(info.LiquidityNet)
-		if err != nil {
-			return p, err
-		}
-		extra.Nets[i] = net
+		extra.Nets[i] = info.LiquidityNet
 	}
 	if err := checkLaunchLiquidity(static.Levels, &extra); err != nil {
 		return p, err
+	}
+	if extra.SwapFeePips == 0 {
+		if extra.SwapFeePips, err = t.firstSwapFee(ctx, static, marketID, extra, resp.BlockNumber); err != nil {
+			return p, err
+		}
 	}
 
 	extraBytes, err := json.Marshal(extra)
@@ -145,12 +144,57 @@ func (t *PoolTracker) getLaunchState(
 		return p, err
 	}
 	p.Extra = string(extraBytes)
-	p.Reserves = entity.PoolReserves{reserves.ReserveX.String(), reserves.ReserveY.String()}
+	p.Reserves = entity.PoolReserves{reserves.ReserveX.Dec(), reserves.ReserveY.Dec()}
 	if resp.BlockNumber != nil {
 		p.BlockNumber = resp.BlockNumber.Uint64()
 	}
 	p.Timestamp = time.Now().Unix()
 	return p, nil
+}
+
+// firstSwapFee finds the fee of a market that stores none: the module sets it during the first swap, so only the
+// quoter shows it before then. The fee is accepted only when it reproduces the quote to the wei.
+func (t *PoolTracker) firstSwapFee(
+	ctx context.Context, static StaticExtra, marketID *uint256.Int, extra Extra, block *big.Int,
+) (uint32, error) {
+	var quote struct{ ActualInputAmount, ActualOutputAmount *uint256.Int }
+	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block).
+		AddCall(&ethrpc.Call{ABI: quoterABI, Target: static.Quoter, Method: "quoteSwapExactInput",
+			Params: []any{marketID, false, feeProbeIn, []byte{}, []byte{}}}, []any{&quote}).
+		Call(); err != nil {
+		return 0, err
+	}
+	return solveLaunchFee(static, extra, quote.ActualOutputAmount)
+}
+
+// solveLaunchFee returns the fee with which a tokenY input of feeProbeIn gives quoted.
+func solveLaunchFee(static StaticExtra, extra Extra, quoted *uint256.Int) (uint32, error) {
+	s := PoolSimulator{extra: extra, staticExtra: static}
+	if quoted == nil {
+		return 0, ErrLaunchState
+	}
+	if err := s.initLaunch(); err != nil {
+		return 0, err
+	}
+	noFee, _, err := s.launchOut(feeProbeIn, false)
+	if err != nil {
+		return 0, err
+	}
+	if noFee.IsZero() || quoted.Gt(&noFee) {
+		return 0, ErrLaunchState
+	}
+	// The probe barely moves the price, so the output is proportional to the input: round to the nearest pip.
+	var kept uint256.Int
+	kept.MulDivOverflow(quoted, uint256.NewInt(2*feePipsDenominator), &noFee)
+	kept.Rsh(kept.AddUint64(&kept, 1), 1)
+	if kept.IsZero() {
+		return 0, ErrLaunchState
+	}
+	s.extra.SwapFeePips = uint32(feePipsDenominator - kept.Uint64())
+	if out, _, err := s.launchOut(feeProbeIn, false); err != nil || !out.Eq(quoted) {
+		return 0, ErrLaunchState
+	}
+	return s.extra.SwapFeePips, nil
 }
 
 // checkLaunchLiquidity rejects state this source cannot model: the level nets

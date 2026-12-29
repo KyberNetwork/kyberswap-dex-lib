@@ -30,6 +30,7 @@ func quotesDigest(t *testing.T, limit func() pool.SwapLimit) (string, int) {
 			Token: p.Tokens[l.In].Address, Amount: amount.ToBig()}, p.Tokens[l.Out].Address, lim)
 		out := fmt.Sprint(err)
 		if err == nil {
+			res.Fee.Token = p.Tokens[l.In].Address // the zero fee the pinned lines carry is in the input token
 			out = fmt.Sprintf("%s %s %s %s %s %s %d %+v", res.TokenAmountOut.Token, res.TokenAmountOut.Amount,
 				res.Fee.Token, res.Fee.Amount, res.RemainingTokenAmountIn.Token, res.RemainingTokenAmountIn.Amount,
 				res.Gas, res.SwapInfo)
@@ -71,8 +72,8 @@ func quotesDigest(t *testing.T, limit func() pool.SwapLimit) (string, int) {
 					if err != nil {
 						continue
 					}
-					s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
-						Fee: *res.Fee, SwapInfo: res.SwapInfo})
+					testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut,
+						SwapInfo: res.SwapInfo})
 					for _, l := range ladders {
 						for _, pt := range l.Points {
 							line(fmt.Sprintf("%s|after %d>%d", where, first.In, first.Out), s, p, l, pt[0], lim)

@@ -2,7 +2,6 @@ package efficientprop
 
 import (
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/holiman/uint256"
@@ -12,7 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
-var _ pool.IPoolExactOutSimulator = (*PoolSimulator)(nil)
+var _ pool.ICalcAmtIn = (*PoolSimulator)(nil)
 
 // partialFillMargin is the part of the largest input a side takes that a partial fill leaves out, one in this many: 100
 // parts per million. The door refuses an input a unit past what the side has left, so a leg planned at that size would
@@ -50,13 +49,13 @@ func (s *PoolSimulator) canSwap(in int) bool {
 	return !c.y[0].Gt(&s.custody[1-in])
 }
 
-// CalcAmountIn is the exact-out inverse of CalcAmountOut: it returns the minimal TokenAmountIn for
-// which CalcAmountOut delivers at least TokenAmountOut, or a partial fill with
+// CalcAmtIn is the exact-out inverse of CalcAmtOut: it returns the minimal TokenAmountIn for
+// which CalcAmtOut delivers at least TokenAmountOut, or a partial fill with
 // RemainingTokenAmountOut when liquidity or a swap limit caps the output, a margin under the most the
 // side takes (partialFillMargin). Every candidate input is
-// evaluated through the public CalcAmountOut entry so exact-in pricing, rounding, custody, limits,
+// evaluated through the public CalcAmtOut entry so exact-in pricing, rounding, custody, limits,
 // staleness, and credit routing apply identically without duplicating curve.quote.
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	in, out := s.GetTokenIndex(params.TokenIn), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if in < 0 || out < 0 || in == out {
 		return nil, ladder.ErrInvalidToken
@@ -67,8 +66,8 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if s.filled[in] {
 		return nil, ErrSecondFill
 	}
-	wantBig := params.TokenAmountOut.Amount
-	if wantBig == nil || wantBig.Sign() <= 0 {
+	want := params.TokenAmountOut.Amount
+	if want.IsZero() {
 		return nil, ladder.ErrNoQuote
 	}
 	c := &s.curves[in]
@@ -76,22 +75,18 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	if m == 0 {
 		return nil, ladder.ErrNoQuote
 	}
-	wantU, wantOverflow := uint256.FromBig(wantBig)
+	wantU := &want
 
-	quote := func(x *uint256.Int) (*pool.CalcAmountOutResult, uint256.Int, error) {
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: params.TokenIn, Amount: x.ToBig()},
+	quote := func(x *uint256.Int) (*pool.CalcAmtOutResult, uint256.Int, error) {
+		res, err := s.CalcAmtOut(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: params.TokenIn, Amount: *x},
 			TokenOut:      params.TokenAmountOut.Token,
 			Limit:         params.Limit,
 		})
 		if err != nil {
 			return nil, uint256.Int{}, err
 		}
-		var y uint256.Int
-		if y.SetFromBig(res.TokenAmountOut.Amount) {
-			return nil, uint256.Int{}, ErrInvalidState
-		}
-		return res, y, nil
+		return res, res.TokenAmountOut.Amount, nil
 	}
 
 	isFatal := func(err error) bool {
@@ -100,28 +95,18 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	}
 
 	covers := func(y *uint256.Int) bool {
-		return !wantOverflow && !y.Lt(wantU)
+		return !y.Lt(wantU)
 	}
 
-	buildResult := func(x *uint256.Int, res *pool.CalcAmountOutResult, gotOut *uint256.Int) *pool.CalcAmountInResult {
-		var rem *pool.TokenAmount
-		if wantOverflow {
-			rem = &pool.TokenAmount{
-				Token:  params.TokenAmountOut.Token,
-				Amount: new(big.Int).Sub(wantBig, gotOut.ToBig()),
-			}
-		} else if gotOut.Lt(wantU) {
-			var diff uint256.Int
-			diff.Sub(wantU, gotOut)
-			rem = &pool.TokenAmount{
-				Token:  params.TokenAmountOut.Token,
-				Amount: diff.ToBig(),
-			}
+	buildResult := func(x *uint256.Int, res *pool.CalcAmtOutResult, gotOut *uint256.Int) *pool.CalcAmtInResult {
+		var rem *pool.TokenAmt
+		if gotOut.Lt(wantU) {
+			rem = &pool.TokenAmt{Token: params.TokenAmountOut.Token}
+			rem.Amount.Sub(wantU, gotOut) // no wrap: gotOut < wantU
 		}
-		return &pool.CalcAmountInResult{
-			TokenAmountIn:           &pool.TokenAmount{Token: params.TokenIn, Amount: x.ToBig()},
+		return &pool.CalcAmtInResult{
+			TokenAmountIn:           &pool.TokenAmt{Token: params.TokenIn, Amount: *x},
 			RemainingTokenAmountOut: rem,
-			Fee:                     res.Fee,
 			Gas:                     res.Gas,
 			SwapInfo:                res.SwapInfo,
 		}
@@ -133,9 +118,9 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	minInputInRange := func(
 		startIdx, endIdx int,
 		xHi *uint256.Int,
-		resHi *pool.CalcAmountOutResult,
+		resHi *pool.CalcAmtOutResult,
 		yHi, target *uint256.Int,
-	) (uint256.Int, *pool.CalcAmountOutResult, uint256.Int, error) {
+	) (uint256.Int, *pool.CalcAmtOutResult, uint256.Int, error) {
 		if c.x[startIdx].Eq(xHi) {
 			return *xHi, resHi, *yHi, nil
 		}
@@ -148,7 +133,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		}
 
 		var xLo, yLo, xBound, yBound uint256.Int
-		var resBound *pool.CalcAmountOutResult
+		var resBound *pool.CalcAmtOutResult
 
 		if endIdx == startIdx {
 			xLo.Set(&c.x[startIdx])
@@ -156,7 +141,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 			xBound.Set(xHi)
 			resBound, yBound = resHi, *yHi
 		} else {
-			var resE *pool.CalcAmountOutResult
+			var resE *pool.CalcAmtOutResult
 			var yE uint256.Int
 			if xHi.Eq(&c.x[endIdx]) {
 				resE, yE = resHi, *yHi
@@ -322,7 +307,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	// partial is the fill of a wanted output that the run of points from startIdx does not reach, xTop the most input
 	// it takes: the least input paying what the input a margin under xTop pays. Nil where the margin leaves no input
 	// of the run.
-	partial := func(startIdx int, xTop *uint256.Int) (*pool.CalcAmountInResult, error) {
+	partial := func(startIdx int, xTop *uint256.Int) (*pool.CalcAmtInResult, error) {
 		var x, margin uint256.Int
 		margin.AddUint64(xTop, partialFillMargin-1) // both below 2^maxPointBits
 		margin.Div(&margin, uint256.NewInt(partialFillMargin))
@@ -350,7 +335,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		hasCustody bool
 		custHiIdx  int
 		custXMax   uint256.Int
-		custResMax *pool.CalcAmountOutResult
+		custResMax *pool.CalcAmtOutResult
 		custYMax   uint256.Int
 		custErr    error
 	)

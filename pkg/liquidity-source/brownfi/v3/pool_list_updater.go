@@ -2,13 +2,13 @@ package brownfiv3
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/rs/zerolog/log"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -75,7 +75,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 }
 
 func (u *PoolsListUpdater) getAllPairsLength(ctx context.Context) (int, error) {
-	var length *big.Int
+	var length *uint256.Int
 	req := u.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
 		ABI:    brownFiV3FactoryABI,
@@ -85,7 +85,7 @@ func (u *PoolsListUpdater) getAllPairsLength(ctx context.Context) (int, error) {
 	if _, err := req.Call(); err != nil {
 		return 0, err
 	}
-	return int(length.Int64()), nil
+	return int(length.Uint64()), nil
 }
 
 func (u *PoolsListUpdater) getOffset(metadataBytes []byte) (int, error) {
@@ -107,7 +107,7 @@ func (u *PoolsListUpdater) listPairAddresses(ctx context.Context, offset, batchS
 			ABI:    brownFiV3FactoryABI,
 			Target: u.config.FactoryAddress,
 			Method: factoryMethodAllPairs,
-			Params: []any{big.NewInt(int64(offset + i))},
+			Params: []any{uint256.NewInt(uint64(offset + i))},
 		}, []any{&result[i]})
 	}
 	resp, err := req.TryAggregate()

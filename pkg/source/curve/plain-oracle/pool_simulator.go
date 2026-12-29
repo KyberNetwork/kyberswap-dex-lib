@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 
@@ -57,7 +58,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		tokens[i] = entityPool.Tokens[i].Address
 		reserves[i] = big256.New(entityPool.Reserves[i])
 		multipliers[i] = big256.New(staticExtra.PrecisionMultipliers[i])
-		rates[i] = big256.FromBig(extra.Rates[i])
+		rates[i] = i256.UnsafeToUInt256(extra.Rates[i])
 	}
 
 	var aPrecision = big256.U1
@@ -175,7 +176,7 @@ func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	}, nil
 }
 
-// UpdateState mirrors the legacy UpdateBalance: the output also loses its admin share of the swap fee.
+// UpdateState moves the reserves; the output also loses its admin share of the swap fee.
 func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	var outputAmount, adminShare uint256.Int
 	outputAmount.Set(&params.TokenAmountOut.Amount)

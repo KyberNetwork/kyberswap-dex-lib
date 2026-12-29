@@ -3,7 +3,6 @@ package fxsave
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -32,11 +31,11 @@ func (t *PoolTracker) GetNewPoolState(
 ) (entity.Pool, error) {
 	fxBase, fxSave := p.Address, p.Tokens[idxFxSave].Address
 
-	var baseSupply, yield, depegPrice, price, scaledPrice, saveSupply, saveAssets *big.Int
+	var baseSupply, yield, depegPrice, price, scaledPrice, saveSupply, saveAssets *uint256.Int
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	for _, c := range []struct {
 		target, method string
-		out            **big.Int
+		out            **uint256.Int
 	}{
 		{fxBase, "totalSupply", &baseSupply},
 		{fxBase, "totalYieldToken", &yield},
@@ -60,7 +59,7 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 
 	// previewRedeem(totalSupply) returns exactly (yield, live stable balance incl. strategy)
-	var redeemed [2]*big.Int
+	var redeemed [2]*uint256.Int
 	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(resp.BlockNumber).AddCall(&ethrpc.Call{
 		ABI: fxABI, Target: fxBase, Method: "previewRedeem", Params: []any{baseSupply},
 	}, []any{&redeemed}).Aggregate(); err != nil {
@@ -69,14 +68,14 @@ func (t *PoolTracker) GetNewPoolState(
 
 	extra := Extra{
 		StablePrice:   new(uint256.Int),
-		YieldBalance:  uint256.MustFromBig(yield),
-		StableBalance: uint256.MustFromBig(redeemed[1]),
-		BaseSupply:    uint256.MustFromBig(baseSupply),
-		SaveSupply:    uint256.MustFromBig(saveSupply),
-		SaveAssets:    uint256.MustFromBig(saveAssets),
+		YieldBalance:  yield,
+		StableBalance: redeemed[1],
+		BaseSupply:    baseSupply,
+		SaveSupply:    saveSupply,
+		SaveAssets:    saveAssets,
 	}
-	if resp.Result[5] && resp.Result[6] && price.Cmp(depegPrice) >= 0 {
-		extra.StablePrice.SetFromBig(scaledPrice)
+	if resp.Result[5] && resp.Result[6] && !price.Lt(depegPrice) {
+		extra.StablePrice.Set(scaledPrice)
 	}
 
 	extraBytes, err := json.Marshal(extra)

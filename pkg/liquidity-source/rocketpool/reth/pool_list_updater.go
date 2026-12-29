@@ -2,9 +2,12 @@ package reth
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
+
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -14,7 +17,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -51,9 +53,13 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, _ []byte) ([]entity.P
 		return nil, nil, err
 	}
 
-	var tmp big.Int
+	if extra.TotalETHBalance.IsZero() {
+		return nil, nil, ErrZeroNetworkBalance
+	}
+
+	var tmp, reserveRETH uint256.Int
 	reserve0 := tmp.Add(extra.ExcessBalance, extra.RETHBalance).String()
-	reserve1 := bignumber.MulDivDown(&tmp, &tmp, extra.TotalRETHSupply, extra.TotalETHBalance).String()
+	reserve1 := big256.MulDivDown(&reserveRETH, &tmp, extra.TotalRETHSupply, extra.TotalETHBalance).String()
 
 	return []entity.Pool{
 		{

@@ -28,7 +28,7 @@ type pairResult struct {
 }
 
 // readFlips returns, per book side, the orders a flip would grow, as it would leave them.
-func (t *PoolTracker) readFlips(ctx context.Context, core string, config *big.Int,
+func (t *PoolTracker) readFlips(ctx context.Context, core string, config *uint256.Int,
 	filled map[orderKey]common.Address, block *big.Int) ([2][]Order, error) {
 	var flips [2][]Order
 	if t.config.FlipFactory == "" || len(filled) == 0 {
@@ -41,9 +41,9 @@ func (t *PoolTracker) readFlips(ctx context.Context, core string, config *big.In
 
 	// one call, so the legs read after the flips see what they did: the legs, the flips, the legs again. A pair that
 	// cannot flip (disabled, paused, nothing eligible) fails or moves nothing.
-	before, after := make([]*big.Int, 2*len(pairs)), make([]*big.Int, 2*len(pairs))
+	before, after := make([]*uint256.Int, 2*len(pairs)), make([]*uint256.Int, 2*len(pairs))
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
-	readLegs := func(words []*big.Int) {
+	readLegs := func(words []*uint256.Int) {
 		for i, pair := range pairs {
 			for j, pos := range [2]uint32{pair.bidPos, pair.askPos} {
 				req.AddCall(&ethrpc.Call{ABI: oloABI, Target: core, Method: "orderWord",
@@ -53,9 +53,9 @@ func (t *PoolTracker) readFlips(ctx context.Context, core string, config *big.In
 	}
 	readLegs(before)
 	for _, pair := range pairs {
-		var res struct{ Rest, Stored *big.Int }
+		var res struct{ Rest, Stored *uint256.Int }
 		req.AddCall(&ethrpc.Call{ABI: oloABI, Target: pair.strategy.Hex(), Method: "flip",
-			Params: []any{config, new(big.Int).SetUint64(uint64(pair.id)), uint32(0), uint8(flipProbes)}}, []any{&res})
+			Params: []any{config, uint256.NewInt(uint64(pair.id)), uint32(0), uint8(flipProbes)}}, []any{&res})
 	}
 	readLegs(after)
 	if _, err = req.TryAggregate(); err != nil {
@@ -76,20 +76,17 @@ func (t *PoolTracker) readFlips(ctx context.Context, core string, config *big.In
 }
 
 // grown is the order at pos after a flip, when the flip added to what rests there on side.
-func grown(pos uint32, side int, before, after *big.Int) (Order, bool) {
+func grown(pos uint32, side int, before, after *uint256.Int) (Order, bool) {
 	if before == nil || after == nil {
 		return Order{}, false
 	}
-	var word uint256.Int
-	word.SetFromBig(after)
-	o, afterSide := poolOrder(pos, &word)
+	o, afterSide := poolOrder(pos, after)
 	if o.Units == 0 || afterSide != side {
 		return o, false
 	}
-	owner := ownerOf(&word)
-	word.SetFromBig(before)
-	prev, prevSide := poolOrder(pos, &word)
-	if prev.Units == 0 || prevSide != side || ownerOf(&word) != owner {
+	owner := ownerOf(after)
+	prev, prevSide := poolOrder(pos, before)
+	if prev.Units == 0 || prevSide != side || ownerOf(before) != owner {
 		return o, true
 	}
 	var amount, prevAmount uint256.Int
@@ -99,7 +96,7 @@ func grown(pos uint32, side int, before, after *big.Int) (Order, bool) {
 }
 
 // readPairs finds the live pairs with a leg among the filled orders.
-func (t *PoolTracker) readPairs(ctx context.Context, config *big.Int, filled map[orderKey]common.Address,
+func (t *PoolTracker) readPairs(ctx context.Context, config *uint256.Int, filled map[orderKey]common.Address,
 	block *big.Int) ([]pairState, error) {
 	keys := slices.SortedFunc(func(yield func(orderKey) bool) {
 		for key := range filled {

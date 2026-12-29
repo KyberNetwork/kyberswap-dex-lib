@@ -2,7 +2,6 @@ package alphix
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -49,7 +48,7 @@ func (h *LvrFeeHook) Track(ctx context.Context, param *uniswapv4.HookParam) (jso
 	hookTarget := hexutil.Encode(param.HookAddress[:])
 	poolId := common.HexToHash(param.Pool.Address)
 
-	var swapFee, hookFee *big.Int
+	var swapFee, hookFee uint32
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).
 		AddCall(&ethrpc.Call{
 			ABI:    lvrFeeHookABI,
@@ -67,8 +66,8 @@ func (h *LvrFeeHook) Track(ctx context.Context, param *uniswapv4.HookParam) (jso
 		return nil, err
 	}
 	return json.Marshal(LvrFeeExtra{
-		SwapFee: swapFee.Int64(),
-		HookFee: hookFee.Int64(),
+		SwapFee: int64(swapFee),
+		HookFee: int64(hookFee),
 	})
 }
 

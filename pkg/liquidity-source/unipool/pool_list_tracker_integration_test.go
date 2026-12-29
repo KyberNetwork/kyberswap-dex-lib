@@ -209,9 +209,9 @@ func (a *liveArbitrum) executorAmountOut(pair string, block uint64, isToken0Out 
 	require.NoError(a.t, err)
 	vr, u := rf.VirtualReserves, uint256.MustFromBig
 	// UniPoolPairSwap.getSwapInfo: effIn = max(VR in, reserve in), effOut = min(VR out, reserve out)
-	effIn, effOut := max256(u(vr.VirtualReserve0In), u(rf.Reserve0)), min256(u(vr.VirtualReserve1Out), u(rf.Reserve1))
+	effIn, effOut := max256(vr.VirtualReserve0In, u(rf.Reserve0)), min256(vr.VirtualReserve1Out, u(rf.Reserve1))
 	if isToken0Out {
-		effIn, effOut = max256(u(vr.VirtualReserve1In), u(rf.Reserve1)), min256(u(vr.VirtualReserve0Out), u(rf.Reserve0))
+		effIn, effOut = max256(vr.VirtualReserve1In, u(rf.Reserve1)), min256(vr.VirtualReserve0Out, u(rf.Reserve0))
 	}
 	return getAmountOut(new(uint256.Int), u(amountIn), effIn, effOut,
 		uint256.NewInt(uint64(rf.FeeLpBps)+uint64(rf.FeePoolBps))).ToBig()

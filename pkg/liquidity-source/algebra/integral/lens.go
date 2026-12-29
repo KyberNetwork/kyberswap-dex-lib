@@ -7,8 +7,10 @@ import (
 	"math/big"
 	"strconv"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
@@ -24,17 +26,17 @@ var lens = ephemeral.MustLoad("AlgebraIntegralLens", lensJSON)
 
 // snapshot is what getSnapshot returns, one field per output in the ABI's order.
 type snapshot struct {
-	TickSpacing  *big.Int
-	SqrtPriceX96 *big.Int
-	Tick         *big.Int
-	Liquidity    *big.Int
-	BlockNumber  *big.Int
-	NextTick     *big.Int
+	TickSpacing  int
+	SqrtPriceX96 *uint256.Int
+	Tick         int
+	Liquidity    *uint256.Int
+	BlockNumber  *uint256.Int
+	NextTick     int
 	Done         bool
 	Ticks        []struct {
-		Tick           *big.Int
-		LiquidityNet   *big.Int
-		LiquidityGross *big.Int
+		Tick           int
+		LiquidityNet   *int256.Int
+		LiquidityGross *uint256.Int
 	}
 }
 
@@ -44,9 +46,9 @@ const lensStartTick = -887272
 // lensSnapshot is a pool's state and every initialized tick, read by the lens at one block.
 type lensSnapshot struct {
 	block        uint64
-	sqrtPriceX96 *big.Int
+	sqrtPriceX96 *uint256.Int
 	tick         int
-	liquidity    *big.Int
+	liquidity    *uint256.Int
 	ticks        []tickspkg.Tick
 }
 
@@ -66,23 +68,23 @@ func (d *PoolTracker) snapshot(ctx context.Context, address string, block *big.I
 		func(ctx context.Context, start int, block *big.Int) (ephemeral.Page[int], error) {
 			var out snapshot
 			err := readGas.Call(ctx, d.EthrpcClient.GetETHClient(), lens, &out, block,
-				pool, big.NewInt(int64(start)))
+				pool, start)
 			if err != nil {
 				return ephemeral.Page[int]{}, err
 			}
 			if s.liquidity == nil { // the first page
 				s.sqrtPriceX96 = out.SqrtPriceX96
-				s.tick = int(out.Tick.Int64())
+				s.tick = out.Tick
 				s.liquidity = out.Liquidity
 			}
 			for _, pt := range out.Ticks {
 				s.ticks = append(s.ticks, tickspkg.Tick{
-					TickIdx:        int(pt.Tick.Int64()),
+					TickIdx:        pt.Tick,
 					LiquidityGross: pt.LiquidityGross,
 					LiquidityNet:   pt.LiquidityNet,
 				})
 			}
-			return ephemeral.Page[int]{Block: out.BlockNumber.Uint64(), Next: int(out.NextTick.Int64()),
+			return ephemeral.Page[int]{Block: out.BlockNumber.Uint64(), Next: out.NextTick,
 				Done: out.Done}, nil
 		})
 	if err != nil {

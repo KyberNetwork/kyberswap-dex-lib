@@ -1,7 +1,6 @@
 package arenabc
 
 import (
-	"context"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -11,6 +10,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type PoolSimulatorTestSuite struct {
@@ -245,7 +245,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 		ts.T().Run(tc.pool, func(t *testing.T) {
 			cloned := ts.sims[tc.pool].CloneState()
 
-			res, err := pool.DefaultCalcAmtOut(context.Background(), cloned, pool.TokenAmount{
+			res, err := testutil.CalcAmountOutNative(testutil.LegacySim{IPoolSim: cloned}, pool.TokenAmount{
 				Token:  tc.tokenIn,
 				Amount: bignum.NewBig(tc.amountIn),
 			}, tc.tokenOut, nil)
@@ -253,7 +253,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountOut() {
 			if tc.expectedError == nil {
 				require.NotNil(t, res)
 				require.Equal(t, tc.expectedAmountOut, res.TokenAmountOut.Amount.String())
-				cloned.UpdateBalance(pool.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  tc.tokenIn,
 						Amount: bignum.NewBig(tc.amountIn),
@@ -458,7 +458,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountIn() {
 		ts.T().Run(tc.pool, func(t *testing.T) {
 			cloned := ts.sims[tc.pool].CloneState().(*PoolSimulator)
 
-			res, err := cloned.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := testutil.LegacySim{IPoolSim: cloned}.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenAmountOut: pool.TokenAmount{
 					Token:  tc.tokenOut,
 					Amount: bignum.NewBig(tc.amountOut),
@@ -469,7 +469,7 @@ func (ts *PoolSimulatorTestSuite) TestCalcAmountIn() {
 			if tc.expectedError == nil {
 				require.NotNil(t, res)
 				require.Equal(t, tc.expectedAmountIn, res.TokenAmountIn.Amount.String())
-				cloned.UpdateBalance(pool.UpdateBalanceParams{
+				testutil.LegacySim{IPoolSim: cloned}.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  tc.tokenIn,
 						Amount: bignum.NewBig(tc.amountOut),

@@ -63,10 +63,17 @@ func (t *PoolTracker) getNewPoolState(
 	}).Infof("[%s] Start getting new state of pool", p.Type)
 
 	var (
-		dsFeeInfoTuple          [2]any // dsFee, dsFeeThreshold uint8
+		dsFee, dsFeeThreshold   uint8
 		reservesResult          uniswapv2.ReserveData
-		tradeLiquidityEMAParams [3]any // tradeLiquidityEMA, lastTradeLiquiditySum uint112, lastTradeBlockNumber uint32
-		liquidityEMA            [2]any // liquidityEMA uint112, lastLiquidityBlockNumber uint32
+		tradeLiquidityEMAParams struct {
+			TradeLiquidityEMA     *uint256.Int
+			LastTradeLiquiditySum *uint256.Int
+			LastTradeBlockNumber  uint32
+		}
+		liquidityEMA struct {
+			LiquidityEMA             *uint256.Int
+			LastLiquidityBlockNumber uint32
+		}
 	)
 
 	calls := t.ethrpcClient.NewRequest().SetContext(ctx)
@@ -78,7 +85,7 @@ func (t *PoolTracker) getNewPoolState(
 		ABI:    deltaSwapV1FactoryABI,
 		Target: t.config.FactoryAddress,
 		Method: factoryMethodDsFeeInfo,
-	}, []any{&dsFeeInfoTuple})
+	}, []any{&[2]any{&dsFee, &dsFeeThreshold}})
 	calls.AddCall(&ethrpc.Call{
 		ABI:    deltaSwapV1PairABI,
 		Target: p.Address,
@@ -105,13 +112,13 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	extraBytes, err := json.Marshal(Extra{
-		DsFee:                    dsFeeInfoTuple[0].(uint8),
-		DsFeeThreshold:           dsFeeInfoTuple[1].(uint8),
-		LiquidityEMA:             uint256.MustFromBig(liquidityEMA[0].(*big.Int)),
-		LastLiquidityBlockNumber: uint64(liquidityEMA[1].(uint32)),
-		TradeLiquidityEMA:        uint256.MustFromBig(tradeLiquidityEMAParams[0].(*big.Int)),
-		LastTradeLiquiditySum:    uint256.MustFromBig(tradeLiquidityEMAParams[1].(*big.Int)),
-		LastTradeBlockNumber:     uint64(tradeLiquidityEMAParams[2].(uint32)),
+		DsFee:                    dsFee,
+		DsFeeThreshold:           dsFeeThreshold,
+		LiquidityEMA:             liquidityEMA.LiquidityEMA,
+		LastLiquidityBlockNumber: uint64(liquidityEMA.LastLiquidityBlockNumber),
+		TradeLiquidityEMA:        tradeLiquidityEMAParams.TradeLiquidityEMA,
+		LastTradeLiquiditySum:    tradeLiquidityEMAParams.LastTradeLiquiditySum,
+		LastTradeBlockNumber:     uint64(tradeLiquidityEMAParams.LastTradeBlockNumber),
 	})
 
 	if err != nil {
@@ -125,6 +132,10 @@ func (t *PoolTracker) getNewPoolState(
 
 	if resp.BlockNumber == nil {
 		resp.BlockNumber = big.NewInt(0)
+	}
+
+	if reservesResult.Reserve0 == nil || reservesResult.Reserve1 == nil {
+		return entity.Pool{}, uniswapv2.ErrGetReservesUndecoded
 	}
 
 	p.Reserves = entity.PoolReserves{reservesResult.Reserve0.String(), reservesResult.Reserve1.String()}

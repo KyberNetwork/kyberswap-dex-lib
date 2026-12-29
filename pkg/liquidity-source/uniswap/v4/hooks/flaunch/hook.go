@@ -18,7 +18,7 @@ package flaunch
 import (
 	"context"
 	"errors"
-	"math/big"
+	"math"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -36,8 +36,7 @@ var (
 	ErrGated      = errors.New("flaunch: pool is spend-gated, swaps without a signed authorization revert")
 	ErrFeeTooHigh = errors.New("flaunch: swapFee exceeds 100%")
 
-	feeDenom  = big.NewInt(FeeDenom)
-	uFeeDenom = uint256.NewInt(FeeDenom)
+	feeDenom = uint256.NewInt(FeeDenom)
 )
 
 // NowFn is a var so tests can pin the gate-expiry clock.
@@ -76,18 +75,18 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 // feeDistributionRaw is the decode target for getPoolFeeDistribution, field order matching the
 // flattened FeeDistribution struct.
 type feeDistributionRaw struct {
-	SwapFee  *big.Int
-	Referrer *big.Int
-	Protocol *big.Int
+	SwapFee  *uint256.Int
+	Referrer *uint256.Int
+	Protocol *uint256.Int
 	Active   bool
 }
 
 // spendGateSettingsRaw is the decode target for spendGateSettings.
 type spendGateSettingsRaw struct {
 	Enabled      bool
-	WalletCapWei *big.Int
+	WalletCapWei *uint256.Int
 	Settler      common.Address
-	EndsAt       *big.Int
+	EndsAt       *uint256.Int
 }
 
 // Track reads the pool's current swapFee from the hook and, for v1.3+ hooks, follows the
@@ -122,7 +121,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		// known fee rather than pricing it as fee-free.
 		return json.Marshal(h)
 	}
-	if fee.SwapFee.Cmp(feeDenom) > 0 {
+	if fee.SwapFee.Gt(feeDenom) {
 		return nil, ErrFeeTooHigh
 	}
 	h.SwapFee = uint32(fee.SwapFee.Uint64())
@@ -160,8 +159,8 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	// A sub-calculator without spendGateSettings (a different IFeeCalculator) leaves EndsAt nil.
 	if gate.Enabled && gate.EndsAt != nil {
 		h.GateEnabled = true
-		if gate.EndsAt.IsInt64() {
-			h.GateEndsAt = gate.EndsAt.Int64()
+		if gate.EndsAt.IsUint64() && gate.EndsAt.Uint64() <= math.MaxInt64 {
+			h.GateEndsAt = int64(gate.EndsAt.Uint64())
 		}
 	}
 	return json.Marshal(h)
@@ -206,7 +205,7 @@ func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwa
 		return &uniswapv4.AfterSwapResult{HookFee: new(uint256.Int)}, nil
 	}
 	return &uniswapv4.AfterSwapResult{
-		HookFee: big256.MulDivDown(new(uint256.Int), unspecified, uint256.NewInt(uint64(h.SwapFee)), uFeeDenom),
+		HookFee: big256.MulDivDown(new(uint256.Int), unspecified, uint256.NewInt(uint64(h.SwapFee)), feeDenom),
 	}, nil
 }
 

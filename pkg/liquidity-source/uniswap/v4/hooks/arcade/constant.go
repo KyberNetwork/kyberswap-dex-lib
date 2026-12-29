@@ -1,9 +1,8 @@
 package arcade
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 // The ArcadeHook deployments on Arc mainnet. Each one is a single instance shared by
@@ -66,4 +65,4 @@ const (
 )
 
 // TotalSupply mirrors ArcadeV4Curve.TOTAL_SUPPLY (1B tokens, 18 decimals).
-var TotalSupply = new(big.Int).Mul(big.NewInt(1_000_000_000), big.NewInt(1e18))
+var TotalSupply = new(uint256.Int).Mul(uint256.NewInt(1_000_000_000), uint256.NewInt(1e18))

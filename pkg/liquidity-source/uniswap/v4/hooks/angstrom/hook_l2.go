@@ -2,7 +2,6 @@ package angstrom
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -58,8 +57,8 @@ func (h *L2Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.Ra
 		Params: []any{uniswapv4.PoolKey{
 			Currency0:   currency0,
 			Currency1:   currency1,
-			Fee:         big.NewInt(int64(staticExtra.Fee)),
-			TickSpacing: big.NewInt(int64(staticExtra.TickSpacing)),
+			Fee:         staticExtra.Fee,
+			TickSpacing: staticExtra.TickSpacing,
 			Hooks:       staticExtra.HooksAddress,
 		}},
 	}, []any{&feeConfig}).Call(); err != nil {

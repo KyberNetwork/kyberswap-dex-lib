@@ -1,10 +1,10 @@
 package btrprop
 
 import (
-	"math/big"
 	"slices"
 	"testing"
 
+	kabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -15,17 +15,17 @@ import (
 // every ladder probe fails to unpack and the pool never quotes.
 func TestSwapQuoteUnpack(t *testing.T) {
 	in := rpcSwapQuote{
-		AmountOut: big.NewInt(24004), AmountIn: big.NewInt(1e18), SpreadPbps: 2666,
-		ProtoFee: big.NewInt(3), LpFee: big.NewInt(30), MarkPrice: big.NewInt(1), MidPrice: big.NewInt(1),
-		CovToll:    big.NewInt(16),
+		AmountOut: uint256.NewInt(24004), AmountIn: uint256.NewInt(1e18), SpreadPbps: 2666,
+		ProtoFee: uint256.NewInt(3), LpFee: uint256.NewInt(30), MarkPrice: uint256.NewInt(1), MidPrice: uint256.NewInt(1),
+		CovToll:    uint256.NewInt(16),
 		RouteHops:  []common.Address{common.HexToAddress(wmon), common.HexToAddress(usdc)},
-		HopAmounts: []*big.Int{big.NewInt(1e18), big.NewInt(24004)},
-		HopPrices:  []*big.Int{big.NewInt(1)},
+		HopAmounts: []*uint256.Int{uint256.NewInt(1e18), uint256.NewInt(24004)},
+		HopPrices:  []*uint256.Int{uint256.NewInt(1)},
 	}
-	raw, err := poolABI.Methods["getSwapQuote"].Outputs.Pack(in)
+	raw, err := kabi.PackArgs(poolABI.Methods["getSwapQuote"].Outputs, in)
 	require.NoError(t, err)
 	var out rpcSwapQuoteResult
-	require.NoError(t, poolABI.UnpackIntoInterface(&out, "getSwapQuote", raw))
+	require.NoError(t, kabi.UnpackIntoInterface(&poolABI, &out, "getSwapQuote", raw))
 	require.Zero(t, out.Quote.AmountOut.Cmp(in.AmountOut))
 	require.Equal(t, in.SpreadPbps, out.Quote.SpreadPbps)
 	require.Len(t, out.Quote.RouteHops, 2)
@@ -45,16 +45,16 @@ func TestInSwapGateABI(t *testing.T) {
 // kneeBits at the tail), or every refresh loses the cap clamp.
 func TestAssetUnpack(t *testing.T) {
 	in := rpcAsset{
-		Reserves: big.NewInt(7), Liabilities: big.NewInt(9), MinLiquidity: big.NewInt(1),
-		LiquidityIndexWad: big.NewInt(1), Flags: SwapEnabledBit | KneeBit, MaxLiabWeightBps: 10000,
+		Reserves: uint256.NewInt(7), Liabilities: uint256.NewInt(9), MinLiquidity: uint256.NewInt(1),
+		LiquidityIndexWad: uint256.NewInt(1), Flags: SwapEnabledBit | KneeBit, MaxLiabWeightBps: 10000,
 		CovBits: 3049886662, KneeBits: 2585,
 	}
-	raw, err := poolABI.Methods["getAsset"].Outputs.Pack(in)
+	raw, err := kabi.PackArgs(poolABI.Methods["getAsset"].Outputs, in)
 	require.NoError(t, err)
 	var out rpcAssetResult
-	require.NoError(t, poolABI.UnpackIntoInterface(&out, "getAsset", raw))
-	require.Zero(t, out.Asset.Reserves.Cmp(big.NewInt(7)))
-	require.Zero(t, out.Asset.Liabilities.Cmp(big.NewInt(9)))
+	require.NoError(t, kabi.UnpackIntoInterface(&poolABI, &out, "getAsset", raw))
+	require.Zero(t, out.Asset.Reserves.Cmp(uint256.NewInt(7)))
+	require.Zero(t, out.Asset.Liabilities.Cmp(uint256.NewInt(9)))
 	require.Equal(t, SwapEnabledBit|KneeBit, out.Asset.Flags)
 	require.Equal(t, uint32(3049886662), out.Asset.CovBits)
 	require.Equal(t, uint16(2585), out.Asset.KneeBits)
@@ -94,8 +94,7 @@ func TestCoverageRoomMatchesCovLib(t *testing.T) {
 // The grid is sized inside both caps: input room of tokenIn, output room of tokenOut at the rate.
 func TestClampToCaps(t *testing.T) {
 	book := func(r, l string, bits uint32) *rpcAssetResult {
-		rr, _ := new(big.Int).SetString(r, 10)
-		ll, _ := new(big.Int).SetString(l, 10)
+		rr, ll := uint256.MustFromDecimal(r), uint256.MustFromDecimal(l)
 		return &rpcAssetResult{Asset: rpcAsset{Reserves: rr, Liabilities: ll, CovBits: bits}}
 	}
 	pp := &pairProbe{}
@@ -119,7 +118,7 @@ func probe(ins []uint64, outs []int64) *pairProbe {
 		pp.ok = append(pp.ok, outs[k] >= 0)
 		q := new(rpcSwapQuoteResult)
 		if outs[k] >= 0 {
-			q.Quote.AmountOut = big.NewInt(outs[k])
+			q.Quote.AmountOut = uint256.NewInt(uint64(outs[k]))
 		}
 		pp.res = append(pp.res, q)
 	}
@@ -276,7 +275,7 @@ func capPool(ins []uint256.Int, capIn uint64) *pairProbe {
 		pp.ok = append(pp.ok, x <= capIn)
 		q := new(rpcSwapQuoteResult)
 		if x <= capIn {
-			q.Quote.AmountOut = big.NewInt(int64(x - x*x/4_000_000))
+			q.Quote.AmountOut = uint256.NewInt(x - x*x/4_000_000)
 		}
 		pp.res = append(pp.res, q)
 	}

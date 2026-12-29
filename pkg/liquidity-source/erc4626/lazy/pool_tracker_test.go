@@ -1,8 +1,9 @@
 package lazy
 
 import (
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -34,8 +35,8 @@ func TestAddStateCallsReadsLimits(t *testing.T) {
 
 func newState() *erc4626.PoolState {
 	return &erc4626.PoolState{
-		DepositRates: make([]*big.Int, len(erc4626.PrefetchAmounts)),
-		RedeemRates:  make([]*big.Int, len(erc4626.PrefetchAmounts)),
+		DepositRates: make([]*uint256.Int, len(erc4626.PrefetchAmounts)),
+		RedeemRates:  make([]*uint256.Int, len(erc4626.PrefetchAmounts)),
 	}
 }
 
@@ -43,8 +44,8 @@ func TestUpdateEntityStateKeepsLimits(t *testing.T) {
 	t.Parallel()
 	var p entity.Pool
 	st := newState()
-	st.MaxDeposit, st.MaxRedeem, st.MinDeposit, st.TotalAssets = big.NewInt(5), big.NewInt(0), big.NewInt(0), big.NewInt(7)
-	st.Paused, st.MintHeadroom = true, big.NewInt(0)
+	st.MaxDeposit, st.MaxRedeem, st.MinDeposit, st.TotalAssets = uint256.NewInt(5), uint256.NewInt(0), uint256.NewInt(0), uint256.NewInt(7)
+	st.Paused, st.MintHeadroom = true, uint256.NewInt(0)
 	require.NoError(t, UpdateEntityState(&p, erc4626.VaultCfg{Gas: erc4626.GasCfg{Deposit: 1}}, st))
 
 	var e erc4626.Extra
@@ -66,7 +67,7 @@ func TestDepositOnlyReadsSupplyKeepsRedeemOff(t *testing.T) {
 	assert.NotContains(t, methods, erc4626.Erc4626MethodMaxRedeem)
 
 	st := newState()
-	st.TotalSupply, st.TotalAssets = big.NewInt(5), big.NewInt(7)
+	st.TotalSupply, st.TotalAssets = uint256.NewInt(5), uint256.NewInt(7)
 	normalizePoolState(cfg, st)
 	assert.Nil(t, st.MaxRedeem)
 }

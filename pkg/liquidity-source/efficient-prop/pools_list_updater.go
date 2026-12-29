@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -131,7 +132,7 @@ func (u *PoolsListUpdater) listFront(ctx context.Context, f Front, approved []co
 	// answer its door code hash (the config names none; the doors listed are the ones the factory's own doorOf names)
 	var factoryFront common.Address
 	var codehash, cell common.Hash
-	var kind *big.Int
+	var kind *uint256.Int
 	var ids [][32]byte
 	req := u.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "FRONT"}, []any{&factoryFront}).
@@ -231,7 +232,7 @@ func (u *PoolsListUpdater) scan(ctx context.Context, f Front, doorHash common.Ha
 		for k, id := range batch {
 			req.AddCall(viewCall(f.Address, id, &views[k]))
 			req.AddCall(&ethrpc.Call{ABI: factoryABI, Target: f.DoorFactory, Method: "doorOf",
-				Params: []any{big.NewInt(int64(id))}}, []any{&doors[k]})
+				Params: []any{id}}, []any{&doors[k]})
 		}
 		resp, err := tryAll(req)
 		if err != nil {
@@ -280,7 +281,7 @@ func (u *PoolsListUpdater) matchingDoors(ctx context.Context, front common.Addre
 	}
 	type immutables struct {
 		front, token0, token1 common.Address
-		listing               *big.Int
+		listing               *uint256.Int
 	}
 	out := listings[:0:0]
 	// scanBatch doors a multicall, as the scan reads its ids
@@ -302,7 +303,7 @@ func (u *PoolsListUpdater) matchingDoors(ctx context.Context, front common.Addre
 		for k, l := range batch {
 			g := got[k]
 			ok := resp.Result[4*k] && resp.Result[4*k+1] && resp.Result[4*k+2] && resp.Result[4*k+3] &&
-				g.front == front && g.listing != nil && g.listing.Cmp(big.NewInt(int64(l.id))) == 0 &&
+				g.front == front && g.listing != nil && g.listing.IsUint64() && g.listing.Uint64() == uint64(l.id) &&
 				g.token0 == l.view.Token0 && g.token1 == l.view.Token1 &&
 				g.token0 != (common.Address{}) && g.token0.Cmp(g.token1) < 0
 			if ok {

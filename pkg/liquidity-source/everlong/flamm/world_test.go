@@ -6,6 +6,9 @@ import (
 	"slices"
 	"sync"
 
+	eabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/samber/lo"
@@ -105,7 +108,7 @@ func (h *fakeHook) respond(data []byte) (bool, []byte) {
 			return false, nil
 		}
 		ret := make([]byte, 32*levStateWords)
-		lo.Ternary(h.bid != nil, h.bid, wad).FillBytes(ret[32*6 : 32*7])
+		lo.Ternary(h.bid != nil, h.bid, bwad).FillBytes(ret[32*6 : 32*7])
 		if h.levWords != 0 {
 			ret = ret[:32*h.levWords]
 		}
@@ -163,7 +166,11 @@ func (w *world) account(to common.Address, data []byte) (bool, []byte, bool) {
 		case kind != 3 || w.badMinimum:
 			return false, nil, true
 		}
-		ret, _ := m.Outputs.Pack(w.minimum != nil, orZero(w.minimum))
+		minimum := w.minimum
+		if minimum == nil {
+			minimum = new(big.Int)
+		}
+		ret, _ := m.Outputs.Pack(w.minimum != nil, minimum)
 		return true, ret, true
 	}
 	return false, nil, false
@@ -337,7 +344,7 @@ func (p *fakePool) request(from common.Address, i, j int, amount *big.Int) [requ
 		w[12].Set(p.usd[j])
 	}
 	w[13].Set(amount)
-	w[14].Lsh(one, 200)
+	w[14].Lsh(bone, 200)
 	for k := range 4 {
 		if p.legs != nil {
 			w[15+k].Set(p.legs[i][k])
@@ -361,7 +368,7 @@ func decode(a abi.ABI, data []byte) (*abi.Method, []any, bool) {
 }
 
 func pack(m *abi.Method, v ...any) (bool, []byte) {
-	ret, err := m.Outputs.Pack(v...)
+	ret, err := eabi.PackArgs(m.Outputs, v...)
 	if err != nil {
 		panic(err)
 	}
@@ -397,7 +404,7 @@ func tierWorldFrom(saleFrom, buyFrom int64) (*world, *fakePool) {
 		tradable: bits(16*0+1, 16*1+0),
 		hook:     common.HexToAddress(hookA), pairMask: new(big.Int), laneConfig: new(big.Int),
 		router: common.HexToAddress(routerA), venues: []venueView{venue(0, 0, 1, 0)},
-		usd: []*big.Int{new(big.Int).Mul(big.NewInt(100_000), wad), wad},
+		usd: []*big.Int{new(big.Int).Mul(big.NewInt(100_000), bwad), bwad},
 		legs: [][4]*big.Int{
 			{big.NewInt(3_000_000_000), new(big.Int), new(big.Int), new(big.Int)},     // 30 cbBTC held
 			{big.NewInt(3_000_000_000_000), new(big.Int), new(big.Int), new(big.Int)}, // 3,000,000 USDC held
@@ -509,10 +516,10 @@ func bits(b ...int) *big.Int {
 // venue is a Router record of a venue of `kind` on the credit pair (coll, debt), with its status bits.
 func venue(kind, coll, debt, status uint8) venueView {
 	return venueView{Account: venueAccount(kind), Id: [32]byte{31: kind}, Kind: kind, Coll: coll, Debt: debt,
-		Status: status, DebtCap: new(big.Int), SupplyCap: new(big.Int)}
+		Status: status, DebtCap: new(uint256.Int), SupplyCap: new(uint256.Int)}
 }
 
 func tokenCfg(addr string, decimals uint8) tokenConfig {
-	return tokenConfig{Token: common.HexToAddress(addr), Decimals: decimals, MaxSwapNotional: new(big.Int),
-		ReserveTarget: new(big.Int), MinSupplyBatch: new(big.Int), Held: new(big.Int)}
+	return tokenConfig{Token: common.HexToAddress(addr), Decimals: decimals, MaxSwapNotional: new(uint256.Int),
+		ReserveTarget: new(uint256.Int), MinSupplyBatch: new(uint256.Int), Held: new(uint256.Int)}
 }

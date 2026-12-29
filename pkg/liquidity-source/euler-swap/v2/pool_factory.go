@@ -3,9 +3,11 @@ package v2
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 	"time"
+
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -48,9 +50,9 @@ func (f *PoolFactory) DecodePoolCreated(event types.Log) (*entity.Pool, error) {
 	var registered struct {
 		Pool         common.Address     `abi:"pool"`
 		SParams      StaticParamsFields `abi:"sParams"`
-		ValidityBond *big.Int           `abi:"validityBond"`
+		ValidityBond *uint256.Int       `abi:"validityBond"`
 	}
-	if err := registryABI.UnpackIntoInterface(&registered, "PoolRegistered", event.Data); err != nil {
+	if err := ethabi.UnpackIntoInterface(&registryABI, &registered, "PoolRegistered", event.Data); err != nil {
 		return nil, err
 	}
 

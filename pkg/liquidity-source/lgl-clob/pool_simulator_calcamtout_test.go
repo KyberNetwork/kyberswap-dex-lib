@@ -1,7 +1,6 @@
 package lglclob
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -14,9 +13,9 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-// TestCalcAmtOutMatchesLegacy checks the native quote against the legacy one in both book directions, with no limit,
-// a loose limit, and a limit that binds on the output token. The pool has a market maker, so the limit applies.
-func TestCalcAmtOutMatchesLegacy(t *testing.T) {
+// TestCalcAmtOutSwapLimit quotes both book directions with no limit, a loose limit, and a limit that binds on the
+// output token. The pool has a market maker, so the limit applies.
+func TestCalcAmtOutSwapLimit(t *testing.T) {
 	t.Parallel()
 
 	const maker = "0x125f12a1938b97f11fdc35b1a5fb4d5217cda50b"
@@ -47,37 +46,22 @@ func TestCalcAmtOutMatchesLegacy(t *testing.T) {
 	}
 	for name, lim := range limits {
 		for _, c := range cases {
-			in, ok := new(big.Int).SetString(c.amount, 10)
-			require.True(t, ok)
-
 			var swapLimit pool.SwapLimit
 			if lim != nil {
 				swapLimit = swaplimit.NewInventory(valueobject.ExchangeHanji, map[string]*uint256.Int{
 					sim.limitKey(c.tokenOut): lim,
 				})
 			}
-			legacy, legacyErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: c.tokenIn, Amount: in},
-				TokenOut:      c.tokenOut,
-				Limit:         pool.AsSwapLimitBig(swapLimit),
-			})
-			native, nativeErr := sim.CalcAmtOut(pool.CalcAmtOutParams{
-				TokenAmountIn: pool.TokenAmt{Token: c.tokenIn, Amount: *uint256.MustFromBig(in)},
+			_, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: c.tokenIn, Amount: *uint256.MustFromDecimal(c.amount)},
 				TokenOut:      c.tokenOut,
 				Limit:         swapLimit,
 			})
-			require.ErrorIs(t, nativeErr, legacyErr, "%s/%s error", name, c.name)
 			if name == "binds-out" {
-				require.ErrorIs(t, nativeErr, pool.ErrNotEnoughInventory, "%s limit must bind", c.name)
+				require.ErrorIs(t, err, pool.ErrNotEnoughInventory, "%s limit must bind", c.name)
+			} else {
+				require.NoError(t, err, "%s/%s", name, c.name)
 			}
-			if legacyErr != nil {
-				continue
-			}
-			require.Equal(t, 0, legacy.TokenAmountOut.Amount.Cmp(native.TokenAmountOut.Amount.ToBig()), "%s/%s amount out", name, c.name)
-			require.Equal(t, 0, legacy.RemainingTokenAmountIn.Amount.Cmp(native.RemainingTokenAmountIn.Amount.ToBig()),
-				"%s/%s remaining in", name, c.name)
-			require.Equal(t, legacy.Gas, native.Gas, "%s/%s gas", name, c.name)
-			require.Equal(t, legacy.SwapInfo, native.SwapInfo, "%s/%s swap info", name, c.name)
 		}
 	}
 }

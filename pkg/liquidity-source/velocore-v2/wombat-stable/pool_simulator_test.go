@@ -59,11 +59,12 @@ func TestCalcAmountOutConcurrentSafe(t *testing.T) {
 		err := json.Unmarshal([]byte(tc.poolEncoded), poolEntity)
 		require.NoError(t, err)
 
-		poolSim, err := NewPoolSimulator(*poolEntity)
+		s, err := NewPoolSimulator(*poolEntity)
 		require.NoError(t, err)
+		poolSim := testutil.LegacySim{IPoolSim: s}
 
-		result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-			return poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return poolSim.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  tc.tokenIn,
 					Amount: bignumber.NewBig10(tc.amountIn),

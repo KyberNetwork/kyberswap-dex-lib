@@ -4,6 +4,11 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/abis"
@@ -49,12 +54,13 @@ func TestDecodeVe33QuoteData(t *testing.T) {
 	require.NoError(t, err)
 
 	var decoded []ve33QuoteData
-	require.NoError(t, abis.Ve33DataFetcherABI.UnpackIntoInterface(
-		&decoded, ve33DataFetcherMethod, encoded,
+	require.NoError(t, ethrpcabi.UnpackIntoInterface(
+		&abis.Ve33DataFetcherABI, &decoded, ve33DataFetcherMethod, encoded,
 	))
 	require.Len(t, decoded, 1)
 	require.Equal(t, expected[0].SwapFee, decoded[0].SwapFee)
 	require.Equal(t, expected[0].QuoteData.Tick, decoded[0].QuoteData.Tick)
-	require.Equal(t, expected[0].QuoteData.SqrtRatio, decoded[0].QuoteData.SqrtRatioFloat)
-	require.Equal(t, expected[0].QuoteData.Ticks[0].LiquidityDelta, decoded[0].QuoteData.Ticks[0].LiquidityDelta)
+	require.Equal(t, expected[0].QuoteData.SqrtRatio, decoded[0].QuoteData.SqrtRatioFloat.ToBig())
+	require.Equal(t, expected[0].QuoteData.Ticks[0].LiquidityDelta,
+		big256.ToBig(i256.UnsafeToUInt256(decoded[0].QuoteData.Ticks[0].LiquidityDelta)))
 }

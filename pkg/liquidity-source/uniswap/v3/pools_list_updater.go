@@ -3,10 +3,8 @@ package uniswapv3
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"strconv"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/kutils"
 	"github.com/KyberNetwork/logger"
@@ -64,7 +62,7 @@ func newPoolsListUpdater(
 	}
 }
 
-func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAtTimestamp *big.Int, first, skip int) ([]SubgraphPool, error) {
+func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAtTimestamp uint64, first, skip int) ([]SubgraphPool, error) {
 	allowSubgraphError := d.config.IsAllowSubgraphError()
 
 	req := graphqlpkg.NewRequest(getPoolsListQuery(
@@ -90,9 +88,7 @@ func (d *PoolsListUpdater) getPoolsList(ctx context.Context, lastCreatedAtTimest
 }
 
 func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
-	metadata := Metadata{
-		LastCreatedAtTimestamp: integer.Zero(),
-	}
+	var metadata Metadata
 	if len(metadataBytes) != 0 {
 		err := json.Unmarshal(metadataBytes, &metadata)
 		if err != nil {
@@ -175,8 +171,8 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	lastCreatedAtTimestamp := metadata.LastCreatedAtTimestamp
 	if len(subgraphPools) > 0 {
 		lastSubgraphPoolIndex := len(subgraphPools) - 1
-		ts, ok := new(big.Int).SetString(subgraphPools[lastSubgraphPoolIndex].CreatedAtTimestamp, 10)
-		if !ok {
+		ts, err := strconv.ParseUint(subgraphPools[lastSubgraphPoolIndex].CreatedAtTimestamp, 10, 64)
+		if err != nil {
 			return nil, metadataBytes, fmt.Errorf("invalid CreatedAtTimestamp: %v, pool: %v",
 				subgraphPools[lastSubgraphPoolIndex].CreatedAtTimestamp, subgraphPools[lastSubgraphPoolIndex].ID)
 		}

@@ -1,7 +1,6 @@
 package inverse
 
 import (
-	"math/big"
 	"os"
 	"testing"
 
@@ -10,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type vector struct {
@@ -158,15 +156,15 @@ func TestCalcInReversesSolidityVectors(t *testing.T) {
 			CalcOut: false, ZeroForOne: v.ZeroForOne, AmountSpecified: &output,
 		})
 		require.NoError(t, err, v.Name)
-		amountIn := big256.ToBig(r.DeltaUnspecified)
-		require.LessOrEqual(t, amountIn.Cmp(v.Input.ToBig()), 0, v.Name)
+		amountIn := r.DeltaUnspecified
+		require.LessOrEqual(t, amountIn.Cmp(&v.Input), 0, v.Name)
 		require.Equal(t, new(uint256.Int).Neg(&v.Output), r.DeltaSpecified, v.Name)
 
 		out, _, err := quote(v.Before, v.ZeroForOne, amountIn)
 		require.NoError(t, err, v.Name)
-		require.GreaterOrEqual(t, out.Cmp(v.Output.ToBig()), 0, v.Name)
-		if out, _, err = quote(v.Before, v.ZeroForOne, new(big.Int).Sub(amountIn, big.NewInt(1))); err == nil {
-			require.Negative(t, out.Cmp(v.Output.ToBig()), "%s: amountIn %s is not minimal", v.Name, amountIn)
+		require.GreaterOrEqual(t, out.Cmp(&v.Output), 0, v.Name)
+		if out, _, err = quote(v.Before, v.ZeroForOne, new(uint256.Int).SubUint64(amountIn, 1)); err == nil {
+			require.Negative(t, out.Cmp(&v.Output), "%s: amountIn %s is not minimal", v.Name, amountIn)
 		}
 	}
 }

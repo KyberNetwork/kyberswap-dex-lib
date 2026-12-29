@@ -3,13 +3,13 @@ package spirehypercoreprop
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -58,7 +58,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadata []byte) ([]
 	}
 
 	tokens := make([][2]common.Address, len(addresses))
-	pxDens := make([]*big.Int, len(addresses))
+	pxDens := make([]*uint256.Int, len(addresses))
 	spotIndexes := make([]uint32, len(addresses))
 	req := u.client.R().SetContext(ctx)
 	for i, address := range addresses {
@@ -82,10 +82,10 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadata []byte) ([]
 		}
 		pair := tokens[i]
 		if pair[0] == (common.Address{}) || pair[1] == (common.Address{}) || pair[0] == pair[1] ||
-			pxDens[i] == nil || pxDens[i].Sign() <= 0 {
+			pxDens[i] == nil || pxDens[i].IsZero() {
 			continue
 		}
-		staticExtra, err := json.Marshal(StaticExtra{PxDen: pxDens[i].String(), SpotIndex: spotIndexes[i]})
+		staticExtra, err := json.Marshal(StaticExtra{PxDen: pxDens[i].Dec(), SpotIndex: spotIndexes[i]})
 		if err != nil {
 			return nil, metadata, err
 		}

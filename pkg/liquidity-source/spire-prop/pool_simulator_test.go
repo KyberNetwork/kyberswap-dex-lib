@@ -6,9 +6,8 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/holiman/uint256"
-
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -45,9 +44,9 @@ func simOf(t testing.TB, p entity.Pool, mutate func(*Extra)) *PoolSimulator {
 	return sim
 }
 
-func quoteIn(sim *PoolSimulator, idxIn int, amount string) (*pool.CalcAmountOutResult, error) {
+func quoteIn(sim *PoolSimulator, idxIn int, amount string) (*testutil.CalcAmountOutResult, error) {
 	a, _ := new(big.Int).SetString(amount, 10)
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[idxIn], Amount: a}, TokenOut: sim.Info.Tokens[1-idxIn]})
 }
 
@@ -60,15 +59,15 @@ func TestMatchesVaultQuoteAt(t *testing.T) {
 		sim := simOf(t, pf.Pool, nil)
 		for _, c := range pf.Quotes {
 			a, _ := new(big.Int).SetString(c.AmountIn, 10)
-			res, err := sim.QuoteAt(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[c.IndexIn], Amount: a}, TokenOut: sim.Info.Tokens[1-c.IndexIn]}, c.Block)
+			res, err := sim.QuoteAt(pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: sim.Info.Tokens[c.IndexIn], Amount: *uint256.MustFromBig(a)}, TokenOut: sim.Info.Tokens[1-c.IndexIn]}, c.Block)
 			if c.AmountOut == "" || c.AmountOut == "0" {
 				require.Error(t, err, "%s %+v", pf.Pool.Address, c)
 				rejected++
 				continue
 			}
 			require.NoError(t, err, "%s %+v", pf.Pool.Address, c)
-			require.Equal(t, c.AmountOut, res.TokenAmountOut.Amount.String(), "%s %+v", pf.Pool.Address, c)
+			require.Equal(t, c.AmountOut, res.TokenAmountOut.Amount.Dec(), "%s %+v", pf.Pool.Address, c)
 			matched++
 		}
 	}
@@ -92,12 +91,12 @@ func TestCalcAmountOutProjectsExecutionLag(t *testing.T) {
 	}
 	require.NotEmpty(t, expected[0][1])
 	require.NotEmpty(t, expected[1][0])
-	testutil.TestCalcAmountOut(t, simOf(t, pf.Pool, nil), expected)
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: simOf(t, pf.Pool, nil)}, expected)
 }
 
 func TestCalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, simOf(t, loadFixture(t)[0].Pool, nil))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: simOf(t, loadFixture(t)[0].Pool, nil)})
 }
 
 // A second swap in the same block must see the first one: a buy moves the curve
@@ -108,14 +107,14 @@ func TestSecondSwapSameBlock(t *testing.T) {
 	const amount = "100000000" // 100 USDC
 	first, err := quoteIn(sim, 1, amount)
 	require.NoError(t, err)
-	update := pool.UpdateBalanceParams{SwapInfo: first.SwapInfo}
+	update := pool.UpdateStateParams{SwapInfo: first.SwapInfo}
 	untouched := sim.CloneState().(*PoolSimulator)
-	sim.UpdateBalance(update)
+	sim.UpdateState(update)
 	second, err := quoteIn(sim, 1, amount)
 	require.NoError(t, err)
 	require.Equal(t, -1, second.TokenAmountOut.Amount.Cmp(first.TokenAmountOut.Amount), "buying again must cost more per unit")
-	before := new(big.Int).Set(sim.Info.Reserves[0])
-	sim.UpdateBalance(update) // stale SwapInfo: ignored
+	before := sim.Info.Reserves[0]
+	sim.UpdateState(update) // stale SwapInfo: ignored
 	require.Equal(t, before, sim.Info.Reserves[0])
 	again, err := quoteIn(untouched, 1, amount)
 	require.NoError(t, err)
@@ -191,23 +190,23 @@ func TestSharedQuoteLimit(t *testing.T) {
 
 	limits := map[string]*uint256.Int{}
 	for _, s := range []*PoolSimulator{a, b} {
-		pool.MergeSwapLimits(limits, pool.AsIPoolSim(s))
+		pool.MergeSwapLimits(limits, s)
 	}
 	b.Extra.FreeQuoteBalance.SetUint64(1) // a staler, smaller snapshot wins the merge
-	pool.MergeSwapLimits(limits, pool.AsIPoolSim(b))
+	pool.MergeSwapLimits(limits, b)
 	require.Equal(t, uint256.NewInt(1), limits[a.quoteLimitKey()])
 
-	limit := pool.AsSwapLimitBig(swaplimit.NewInventory(valueobject.ExchangeSpireProp, pool.AsIPoolSim(a).CalcLimit()))
-	sell, err := a.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: a.Info.Tokens[0], Amount: big.NewInt(1e16)},
+	limit := swaplimit.NewInventory(valueobject.ExchangeSpireProp, a.CalcLimit())
+	sell, err := a.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: a.Info.Tokens[0], Amount: *uint256.NewInt(1e16)},
 		TokenOut: a.Info.Tokens[1], Limit: limit})
 	require.NoError(t, err)
-	before := new(big.Int).Set(limit.GetLimit(a.quoteLimitKey()))
-	a.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: sell.SwapInfo, SwapLimitBig: limit})
+	before := limit.GetLimit(a.quoteLimitKey()).Clone()
+	a.UpdateState(pool.UpdateStateParams{SwapInfo: sell.SwapInfo, SwapLimit: limit})
 	require.Equal(t, -1, limit.GetLimit(a.quoteLimitKey()).Cmp(before), "the sell must lower the shared limit")
 	// Drain the shared limit: the sibling pair can no longer pay out quote.
-	_, _, err = limit.UpdateLimit(a.quoteLimitKey(), a.quoteLimitKey(), limit.GetLimit(a.quoteLimitKey()), new(big.Int))
+	_, _, err = limit.UpdateLimit(a.quoteLimitKey(), a.quoteLimitKey(), limit.GetLimit(a.quoteLimitKey()).Clone(), new(uint256.Int))
 	require.NoError(t, err)
-	_, err = b.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: b.Info.Tokens[0], Amount: big.NewInt(1e16)},
+	_, err = b.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: b.Info.Tokens[0], Amount: *uint256.NewInt(1e16)},
 		TokenOut: b.Info.Tokens[1], Limit: limit})
 	require.Error(t, err)
 }

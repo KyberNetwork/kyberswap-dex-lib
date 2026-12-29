@@ -1,14 +1,13 @@
 package cl
 
 import (
-	"math/big"
-
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	factory "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
@@ -59,14 +58,14 @@ type Extra struct {
 }
 
 type Slot0Data struct {
-	SqrtPriceX96 *big.Int `json:"sqrtPriceX96"`
-	Tick         *big.Int `json:"tick"`
-	ProtocolFee  uint32   `json:"protocolFee"`
-	LpFee        uint32   `json:"lpFee"`
+	SqrtPriceX96 *uint256.Int `json:"sqrtPriceX96"`
+	Tick         int32        `json:"tick"`
+	ProtocolFee  uint32       `json:"protocolFee"`
+	LpFee        uint32       `json:"lpFee"`
 }
 
 type FetchRPCResult struct {
-	Liquidity   *big.Int            `json:"liquidity"`
+	Liquidity   *uint256.Int        `json:"liquidity"`
 	Slot0       Slot0Data           `json:"slot0"`
 	TickSpacing uint64              `json:"tickSpacing"`
 	Reserves    entity.PoolReserves `json:"reserves,omitempty"`
@@ -86,7 +85,7 @@ func (r *FetchRPCResult) toExtra(ticks []Tick, lensBlock uint64) Extra {
 			Liquidity:            r.Liquidity,
 			TickSpacing:          r.TickSpacing,
 			SqrtPriceX96:         r.Slot0.SqrtPriceX96,
-			Tick:                 r.Slot0.Tick,
+			Tick:                 lo.ToPtr(int(r.Slot0.Tick)),
 			Ticks:                ticks,
 			LensBlock:            lensBlock,
 			TicksBasedStateBlock: r.TicksBasedStateBlock,
@@ -97,10 +96,6 @@ func (r *FetchRPCResult) toExtra(ticks []Tick, lensBlock uint64) Extra {
 		extra.Fees = uint64(r.Slot0.LpFee)<<24 | uint64(r.Slot0.ProtocolFee)
 	}
 	return extra
-}
-
-type TicksResp struct {
-	Data factory.TickInfo
 }
 
 type Tick = uniswapv3.Tick
@@ -120,4 +115,20 @@ type PoolMetaInfo struct {
 	SwapFee     uint64         `json:"swapFee"`
 
 	tickspkg.TicksBasedStateBlock
+}
+
+type initializeEvent struct {
+	Id                          [32]byte
+	Currency0, Currency1, Hooks common.Address
+	Fee                         uint32
+	Parameters                  [32]byte
+	SqrtPriceX96                *uint256.Int
+	Tick                        int32
+}
+
+type modifyLiquidityEvent struct {
+	Id, Salt             [32]byte
+	Sender               common.Address
+	TickLower, TickUpper int32
+	LiquidityDelta       int256.Int
 }

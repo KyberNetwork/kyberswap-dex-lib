@@ -189,7 +189,7 @@ func TestTaxStateReachesExtra(t *testing.T) {
 	t.Parallel()
 	info := scheduledTax(tokentax.TaxInfo{Token: taxedToken, BuyTaxBps: uint256.NewInt(100),
 		SellTaxBps: uint256.NewInt(300)}, 42, 3600)
-	res := FetchRPCResult{Liquidity: big.NewInt(1), Slot0: Slot0Data{SqrtPriceX96: big.NewInt(1), Tick: big.NewInt(0)},
+	res := FetchRPCResult{Liquidity: uint256.NewInt(1), Slot0: Slot0Data{SqrtPriceX96: uint256.NewInt(1), Tick: new(int32)},
 		TaxInfo: info}
 	extra, err := json.Marshal(res.ToExtra(nil))
 	require.NoError(t, err)
@@ -403,7 +403,7 @@ func TestTokenTax_RefreshMeasured(t *testing.T) {
 // The taxed amounts in SwapInfo are the simulator's own, never in its JSON.
 func TestSwapInfo_TaxedAmountsHidden(t *testing.T) {
 	t.Parallel()
-	info := SwapInfo{Taxed: tokentax.Taxed{EffectiveAmountIn: big.NewInt(1), GrossAmountOut: big.NewInt(2)}}
+	info := SwapInfo{Taxed: tokentax.Taxed{EffectiveAmountIn: uint256.NewInt(1), GrossAmountOut: uint256.NewInt(2)}}
 	encoded, err := json.Marshal(info)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), "Amount")

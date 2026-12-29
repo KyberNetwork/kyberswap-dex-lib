@@ -1,7 +1,6 @@
 package v2
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -10,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // An Ethereum USDC/USDT pool without a hook, at block 26161891. Swapping 10% of a reserve in borrows.
@@ -28,23 +28,23 @@ func TestUpdateBalanceOnCloneLeavesOriginalQuotesUntouched(t *testing.T) {
 	tokenIns := [2]pool.TokenAmount{}
 	for i := range 2 {
 		tokenIns[i] = pool.TokenAmount{Token: ep.Tokens[i].Address,
-			Amount: new(big.Int).Div(original.GetReserves()[i], big.NewInt(10))}
+			Amount: new(big.Int).Div(testutil.LegacySim{IPoolSim: original}.GetReserves()[i], big.NewInt(10))}
 	}
-	quote := func(sim pool.IPoolSimulator, i int) *pool.CalcAmountOutResult {
-		res, err := pool.CalcAmountOut(context.Background(), sim, tokenIns[i], ep.Tokens[1-i].Address, nil)
+	quote := func(sim testutil.LegacyPoolSim, i int) *testutil.CalcAmountOutResult {
+		res, err := testutil.CalcAmountOutNative(sim, tokenIns[i], ep.Tokens[1-i].Address, nil)
 		require.NoError(t, err)
 		return res
 	}
-	before := [2]*pool.CalcAmountOutResult{quote(original, 0), quote(original, 1)}
+	before := [2]*testutil.CalcAmountOutResult{quote(testutil.LegacySim{IPoolSim: original}, 0), quote(testutil.LegacySim{IPoolSim: original}, 1)}
 
 	for i := range 2 {
-		clone := original.CloneState()
+		clone := testutil.LegacySim{IPoolSim: original}.CloneState()
 		res := quote(clone, i)
 		require.Equal(t, before[i], res, "a fresh clone quotes differently from the original")
-		clone.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: tokenIns[i],
+		clone.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: tokenIns[i],
 			TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 		for j := range 2 {
-			require.Equal(t, before[j], quote(original, j), "swap %d on the clone changed the original's quote %d", i, j)
+			require.Equal(t, before[j], quote(testutil.LegacySim{IPoolSim: original}, j), "swap %d on the clone changed the original's quote %d", i, j)
 		}
 	}
 }

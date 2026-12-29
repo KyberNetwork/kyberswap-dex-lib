@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -14,7 +16,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolTracker struct {
@@ -63,7 +64,7 @@ func (t *PoolTracker) getNewPoolState(
 		"pool":   p.Address,
 	}).Info("fetching pool state")
 
-	var fee = bignumber.ZeroBI
+	var fee uint256.Int
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)
 	req.AddCall(&ethrpc.Call{
 		ABI:    mkrSkyABI,
@@ -76,7 +77,7 @@ func (t *PoolTracker) getNewPoolState(
 		return entity.Pool{}, fmt.Errorf("failed to fetch pool fee: %w", err)
 	}
 
-	swapFee, _ := fee.Float64()
+	swapFee := fee.Float64()
 	p.SwapFee = swapFee / wad
 	p.BlockNumber = res.BlockNumber.Uint64()
 	p.Timestamp = time.Now().Unix()

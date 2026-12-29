@@ -4,21 +4,19 @@ import (
 	"github.com/holiman/uint256"
 )
 
-// TokenAmt is TokenAmount with a uint256 amount.
 type TokenAmt struct {
 	Token     string
 	Amount    uint256.Int
 	AmountUsd float64
 }
 
-// CalcAmtOutParams is CalcAmountOutParams with a uint256 input amount.
+// CalcAmtOutParams needs TokenAmountIn and TokenOut. Limit is optional: a dex that needs none ignores it.
 type CalcAmtOutParams struct {
 	TokenAmountIn TokenAmt
 	TokenOut      string
 	Limit         SwapLimit
 }
 
-// CalcAmtOutResult is CalcAmountOutResult with uint256 amounts.
 type CalcAmtOutResult struct {
 	TokenAmountOut         *TokenAmt
 	RemainingTokenAmountIn *TokenAmt
@@ -26,14 +24,13 @@ type CalcAmtOutResult struct {
 	SwapInfo               any
 }
 
-// CalcAmtInParams is CalcAmountInParams with a uint256 output amount.
+// CalcAmtInParams needs TokenAmountOut and TokenIn. Limit is optional: a dex that needs none ignores it.
 type CalcAmtInParams struct {
 	TokenAmountOut TokenAmt
 	TokenIn        string
 	Limit          SwapLimit
 }
 
-// CalcAmtInResult is CalcAmountInResult with uint256 amounts.
 type CalcAmtInResult struct {
 	TokenAmountIn           *TokenAmt
 	RemainingTokenAmountOut *TokenAmt
@@ -42,25 +39,23 @@ type CalcAmtInResult struct {
 }
 
 // ICalcAmtOut is implemented by simulators that calculate amountOut natively in uint256.
-// Callers should type-assert and fall back to IPoolSimulator.CalcAmountOut when absent.
 type ICalcAmtOut interface {
 	CalcAmtOut(params CalcAmtOutParams) (*CalcAmtOutResult, error)
 }
 
 // ICalcAmtIn is implemented by simulators that calculate amountIn natively in uint256.
-// Callers should type-assert and fall back to IPoolExactOutSimulator.CalcAmountIn when absent.
+// Callers should type-assert and approximate when absent.
 type ICalcAmtIn interface {
+	// CalcAmtIn reverses exact-in: the min amountIn for which CalcAmtOut gives TokenAmountOut. It is NOT on-chain
+	// exact-out; swaps are always executed exact-in, so exact-in fees/rounding apply, not exact-out branches.
 	CalcAmtIn(params CalcAmtInParams) (*CalcAmtInResult, error)
 }
 
-// IsValid mirrors CalcAmountOutResult.IsValid. uint256 amounts cannot be negative, so the remaining-amount
-// check reduces to a nil check.
 func (r *CalcAmtOutResult) IsValid() bool {
 	return r.TokenAmountOut != nil && !r.TokenAmountOut.Amount.IsZero()
 }
 
-// UpdateStateParams is UpdateBalanceParams with uint256 amounts and no Fee: a pool that needs the fee in UpdateState
-// carries it in its own SwapInfo.
+// UpdateStateParams has no fee: a pool that needs it in UpdateState carries it in its own SwapInfo.
 type UpdateStateParams struct {
 	TokenAmountIn  TokenAmt
 	TokenAmountOut TokenAmt
@@ -69,13 +64,11 @@ type UpdateStateParams struct {
 }
 
 // IUpdateState is implemented by simulators that update their state from uint256 amounts.
-// Callers should type-assert and fall back to IPoolSimulator.UpdateBalance when absent.
 type IUpdateState interface {
 	UpdateState(params UpdateStateParams)
 }
 
-// IPoolSim is the default pool simulator interface. It works in uint256 amounts. Legacy pools implement the
-// big.Int IPoolSimulator and reach this interface through the factory wrapper.
+// IPoolSim is the pool simulator interface.
 type IPoolSim interface {
 	CalcAmtOut(params CalcAmtOutParams) (*CalcAmtOutResult, error)
 	// CloneState clones IPoolSim to back up old state before UpdateState by a swap.

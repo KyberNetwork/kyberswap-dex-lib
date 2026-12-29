@@ -5,6 +5,10 @@ import (
 	"math/big"
 	"testing"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -56,17 +60,17 @@ func TestABISelectors(t *testing.T) {
 func TestDoorViewDecodes(t *testing.T) {
 	m := frontABI.Methods["doorView"]
 	want := DoorView{
-		PairWord: big.NewInt(0x100), Token0: common.HexToAddress("0x01"), Token1: common.HexToAddress("0x02"),
+		PairWord: u256(big.NewInt(0x100)), Token0: common.HexToAddress("0x01"), Token1: common.HexToAddress("0x02"),
 		Pool: common.HexToAddress("0x03"), BaseIndex: 0, QuoteIndex: 1, Flags: 1, KeyEpoch: 7, Desk: 3,
 		WordIndex: 2, Scopes: 2, FenceBidPpm: 500, FenceAskPpm: 600, TipCap: 0x8001, ConfMul: 10, CreditMode: 0,
-		BidFillMs: big.NewInt(11), AskFillMs: big.NewInt(12), Ticket: big.NewInt(13), Word: big.NewInt(14),
-		Depth: [4]*big.Int{big.NewInt(1), big.NewInt(3), big.NewInt(2), big.NewInt(4)},
+		BidFillMs: 11, AskFillMs: 12, Ticket: u256(big.NewInt(13)), Word: u256(big.NewInt(14)),
+		Depth: [4]*uint256.Int{u256(big.NewInt(1)), u256(big.NewInt(3)), u256(big.NewInt(2)), u256(big.NewInt(4))},
 	}
-	data, err := m.Outputs.Pack(want)
+	data, err := ethabi.PackArgs(m.Outputs, want)
 	require.NoError(t, err)
 
 	var out doorViewOut
-	require.NoError(t, frontABI.UnpackIntoInterface(&out, "doorView", data))
+	require.NoError(t, ethabi.UnpackIntoInterface(&frontABI, &out, "doorView", data))
 	assert.Equal(t, want, out.View)
 }
 
@@ -84,17 +88,17 @@ func TestFrontClockDecodes(t *testing.T) {
 		big.NewInt(53_556_127), big.NewInt(1_793_901_601_000))
 	require.NoError(t, err)
 	var c frontClock
-	require.NoError(t, frontABI.UnpackIntoInterface(&c, "clock", data))
-	assert.Equal(t, int64(30_000), c.MaxTtlMs.Int64())
-	assert.Equal(t, int64(5), c.AgeSlackMs.Int64())
-	assert.Equal(t, int64(2), c.ClockMode.Int64())
+	require.NoError(t, ethabi.UnpackIntoInterface(&frontABI, &c, "clock", data))
+	assert.Equal(t, int64(30_000), int64(c.MaxTtlMs.Uint64()))
+	assert.Equal(t, int64(5), int64(c.AgeSlackMs.Uint64()))
+	assert.Equal(t, int64(2), int64(c.ClockMode.Uint64()))
 }
 
 func TestValidUntil(t *testing.T) {
 	// a word stored on a Base fork: maker time 1,795,104,596,900 ms, life 30 s
 	word, ok := new(big.Int).SetString("412047767697072188490019452805923422519062484853908627031687169", 10)
 	require.True(t, ok)
-	v := DoorView{PairWord: big.NewInt(1 << 8), Word: word}
+	v := DoorView{PairWord: u256(big.NewInt(1 << 8)), Word: u256(word)}
 
 	// the word ends at 1,795,104,626,900 ms: a block of second 1,795,104,625 reads at most ...625,999 ms
 	assert.Equal(t, uint64(1_795_104_625), validUntil(v, 30_000, 0))
@@ -103,7 +107,7 @@ func TestValidUntil(t *testing.T) {
 	// an age slack past a second reads a seal-time block later still
 	assert.Equal(t, uint64(1_795_104_624), validUntil(v, 30_000, 1_901))
 	// no word: no second is certain
-	assert.Zero(t, validUntil(DoorView{Word: new(big.Int)}, 30_000, 0))
+	assert.Zero(t, validUntil(DoorView{Word: u256(new(big.Int))}, 30_000, 0))
 }
 
 // Word 7 of listing 1's record on the Base front, at the slot read on a fork of it.

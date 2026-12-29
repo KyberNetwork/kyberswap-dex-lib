@@ -3,7 +3,6 @@ package cpmm
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -99,7 +99,7 @@ func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []com
 		pools = make([]entity.Pool, 0, len(poolAddresses))
 
 		tokens  = make([][maxPoolTokenNumber]bytes32, limit)
-		weights = make([][maxPoolTokenNumber]*big.Int, limit)
+		weights = make([][maxPoolTokenNumber]*uint256.Int, limit)
 	)
 
 	req := d.ethrpcClient.R().SetContext(ctx)
@@ -134,7 +134,7 @@ func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []com
 
 			poolTokens   = []*entity.PoolToken{}
 			reserves     = []string{}
-			tokenWeights = []*big.Int{}
+			tokenWeights = []*uint256.Int{}
 		)
 
 		for j := range maxPoolTokenNumber {
@@ -202,7 +202,7 @@ func (d *PoolsListUpdater) queryPoolAddresses(ctx context.Context, offset int, b
 			ABI:    factoryABI,
 			Target: d.config.FactoryAddress,
 			Method: factoryMethodPoolList,
-			Params: []any{big.NewInt(int64(offset + j))},
+			Params: []any{uint256.NewInt(uint64(offset + j))},
 		}, []any{&poolAddresses[j]})
 	}
 
@@ -226,7 +226,7 @@ func (d *PoolsListUpdater) queryPoolAddresses(ctx context.Context, offset int, b
 }
 
 func (d *PoolsListUpdater) getPoolsLength(ctx context.Context) (int, error) {
-	var l *big.Int
+	var l *uint256.Int
 	req := d.ethrpcClient.R().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
 		ABI:    factoryABI,

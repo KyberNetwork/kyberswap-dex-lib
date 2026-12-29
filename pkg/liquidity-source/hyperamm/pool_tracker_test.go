@@ -24,9 +24,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	valantisstex "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/valantis-stex"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -272,7 +272,11 @@ func (c *hyperammChain) view(call mockCall, phase int) ([]byte, error) {
 		if c.zeroFee != nil && c.zeroFee(tokenIn, amt) {
 			fee = new(big.Int)
 		}
-		return m.Outputs.Pack(valantisstex.SwapFeeModuleData{FeeInBips: fee})
+		// geth's packer takes big.Int, unlike the valantis SwapFeeModuleData
+		return m.Outputs.Pack(struct {
+			FeeInBips       *big.Int
+			InternalContext []byte
+		}{FeeInBips: fee})
 	}
 	return nil, fmt.Errorf("no answer for %s", m.Name)
 }
@@ -317,7 +321,7 @@ func simFromTracked(t *testing.T, p entity.Pool) *PoolSimulator {
 
 func quoteErr(t *testing.T, ps *PoolSimulator, dir int, amt *uint256.Int) error {
 	t.Helper()
-	_, err := ps.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: ps.GetTokens()[dir], Amount: amt.ToBig()},
 		TokenOut:      ps.GetTokens()[1-dir],
 	})
@@ -603,7 +607,7 @@ func TestPoolTracker_ZeroFeeSample(t *testing.T) {
 
 	ps := simFromTracked(t, got)
 	amt := grid[1][10]
-	res, err := ps.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: ps}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: ps.GetTokens()[1], Amount: amt.ToBig()},
 		TokenOut:      ps.GetTokens()[0],
 	})

@@ -1,9 +1,8 @@
 package elfomofi
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type StaticExtra struct {
@@ -12,8 +11,8 @@ type StaticExtra struct {
 
 // CumulativeLevel is a helper probe, denominated in the tokens' raw units.
 type CumulativeLevel struct {
-	AmountIn  *big.Int
-	AmountOut *big.Int
+	AmountIn  *uint256.Int
+	AmountOut *uint256.Int
 }
 
 // HelperOrderbook is getOrderbook(base, quote)'s first return value.
@@ -23,13 +22,13 @@ type HelperOrderbook struct {
 	Quote               common.Address
 	AskCumulativeLevels []CumulativeLevel
 	BidCumulativeLevels []CumulativeLevel
-	BalanceBase         *big.Int
-	BalanceQuote        *big.Int
+	BalanceBase         *uint256.Int
+	BalanceQuote        *uint256.Int
 }
 
 // The helper has three return values; ethrpc decodes them into one struct.
 type getOrderbookResult struct {
 	Book           HelperOrderbook
-	BlockNumber    *big.Int
-	BlockTimestamp *big.Int
+	BlockNumber    *uint256.Int
+	BlockTimestamp *uint256.Int
 }

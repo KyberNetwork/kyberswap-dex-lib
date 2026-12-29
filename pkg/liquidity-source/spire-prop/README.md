@@ -18,7 +18,7 @@ Config: `factory`, `executor` (the `msg.sender` the vault sees), `executionLagBl
 
 Ported from the verified `PropVaultMath`/`PropVaultBase` (default `KinkedCurvePricer`): kinked curve, quote word fees with age cliff and slope, caller surcharge, protocol fee, collar, outflow buckets, free-balance solvency. Pairs whose pricer is not the factory `DEFAULT_PRICER` (the extension's custom-pricer test) are unquotable. Quote age is evaluated at snapshot block + `executionLagBlocks`, because the vault charges an age fee past the quote's cliff and rejects an expired quote at the block the swap lands in. The priority-fee surcharge is not modelled: users pick their own tip and the quote assumes none (the vault's tip floor sits above ordinary tips). A stale-state gate (30s from the block timestamp) applies only with `Opts.StaleCheck`.
 
-`CalcAmountIn` inverts the curve (`MinInForOut`), falling back to a bounded search and reporting `RemainingTokenAmountOut` when depth, a bucket or a shared limit caps the fill. The quote token balance and bucket are shared by all pairs of a vault; routes track them with one `SwapLimit` key per vault (`min(free, bucket)`, merged with the minimum).
+`CalcAmtIn` inverts the curve (`MinInForOut`), falling back to a bounded search and reporting `RemainingTokenAmountOut` when depth, a bucket or a shared limit caps the fill. The quote token balance and bucket are shared by all pairs of a vault; routes track them with one `SwapLimit` key per vault (`min(free, bucket)`, merged with the minimum).
 
 ## Execution
 

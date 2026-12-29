@@ -57,14 +57,14 @@ func makeAsymmetricPool(
 	}
 	ex := Extra{
 		ZeroToOne: DirectionExtra{
-			MaxFee:     big.NewInt(fwdMaxFee),
-			HalfAmount: big.NewInt(fwdHalfAmount),
-			Reserve:    big.NewInt(fwdReserve),
+			MaxFee:     uint256.NewInt(uint64(fwdMaxFee)),
+			HalfAmount: uint256.NewInt(uint64(fwdHalfAmount)),
+			Reserve:    uint256.NewInt(uint64(fwdReserve)),
 		},
 		OneToZero: DirectionExtra{
-			MaxFee:     big.NewInt(bwdMaxFee),
-			HalfAmount: big.NewInt(bwdHalfAmount),
-			Reserve:    big.NewInt(bwdReserve),
+			MaxFee:     uint256.NewInt(uint64(bwdMaxFee)),
+			HalfAmount: uint256.NewInt(uint64(bwdHalfAmount)),
+			Reserve:    uint256.NewInt(uint64(bwdReserve)),
 		},
 	}
 
@@ -186,8 +186,8 @@ func TestCalcAmountOut(t *testing.T) {
 			sim, err := NewPoolSimulator(makePool(tc.maxFee, tc.halfAmount, tc.reserve, tc.scaleNum, tc.scaleDen))
 			require.NoError(t, err)
 
-			result, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-				return sim.CalcAmountOut(poolPkg.CalcAmountOutParams{
+			result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: poolPkg.TokenAmount{Token: tokenIn, Amount: tc.amountIn},
 					TokenOut:      tokenOut,
 				})
@@ -205,12 +205,11 @@ func TestCalcAmountOut(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantOut, result.TokenAmountOut.Amount)
 			assert.Equal(t, DefaultGas, result.Gas)
-			if tc.wantFee != nil {
-				assert.Zerof(t, tc.wantFee.Cmp(result.Fee.Amount), "fee: want %s got %s", tc.wantFee, result.Fee.Amount)
-			}
-
 			si, ok := result.SwapInfo.(SwapInfo)
 			require.True(t, ok)
+			if tc.wantFee != nil {
+				assert.Equal(t, tc.wantFee.String(), si.Fee.Dec(), "fee")
+			}
 			assert.GreaterOrEqual(t, si.TotalFeeBps, int64(0))
 		})
 	}
@@ -229,21 +228,22 @@ func TestCalcAmountOut_AsymmetricDirections(t *testing.T) {
 	sim, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 
-	zeroToOne, err := sim.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	zeroToOne, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(1_000_000)},
 		TokenOut:      token1,
 	})
 	require.NoError(t, err)
 
-	oneToZero, err := sim.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	oneToZero, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: token1, Amount: big.NewInt(1_000_000)},
 		TokenOut:      token0,
 	})
 	require.NoError(t, err)
 
-	assert.True(t, oneToZero.Fee.Amount.Cmp(zeroToOne.Fee.Amount) > 0,
+	oneToZeroFee, zeroToOneFee := oneToZero.SwapInfo.(SwapInfo).Fee, zeroToOne.SwapInfo.(SwapInfo).Fee
+	assert.True(t, oneToZeroFee.Gt(&zeroToOneFee),
 		"oneToZero fee %s should exceed zeroToOne fee %s given its higher maxFee",
-		oneToZero.Fee.Amount, zeroToOne.Fee.Amount)
+		&oneToZeroFee, &zeroToOneFee)
 }
 
 func TestTotalFeeBps(t *testing.T) {
@@ -297,13 +297,14 @@ func TestUpdateBalance(t *testing.T) {
 	sim, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 
-	result, err := sim.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	legacy := testutil.LegacySim{IPoolSim: sim}
+	result, err := legacy.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(1_000_000)},
 		TokenOut:      token1,
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(poolPkg.UpdateBalanceParams{
+	legacy.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(1_000_000)},
 		TokenAmountOut: *result.TokenAmountOut,
 	})
@@ -367,10 +368,10 @@ func TestCalculateLimit(t *testing.T) {
 	sim, err := NewPoolSimulator(p)
 	require.NoError(t, err)
 
-	limits := sim.CalculateLimit()
+	limits := sim.CalcLimit()
 	require.NotNil(t, limits)
-	assert.Equal(t, big.NewInt(10_000_000_000), limits[token1]) // zeroToOne reserve
-	assert.Equal(t, big.NewInt(20_000_000_000), limits[token0]) // oneToZero reserve
+	assert.Equal(t, uint256.NewInt(10_000_000_000), limits[token1]) // zeroToOne reserve
+	assert.Equal(t, uint256.NewInt(20_000_000_000), limits[token0]) // oneToZero reserve
 }
 
 func TestCalcAmountOut_SharedSwapLimit(t *testing.T) {
@@ -381,32 +382,24 @@ func TestCalcAmountOut_SharedSwapLimit(t *testing.T) {
 	sim, err := NewPoolSimulator(makePool(10_000, 5_000_000, 10_000_000_000, "1", "1"))
 	require.NoError(t, err)
 
-	limit := poolPkg.AsSwapLimitBig(swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{token1: big.NewInt(500_000)})))
+	limit := swaplimit.NewInventory(DexType, map[string]*uint256.Int{token1: uint256.NewInt(500_000)})
 
-	result, err := sim.CalcAmountOut(poolPkg.CalcAmountOutParams{
-		TokenAmountIn: poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(1_000_000)},
-		TokenOut:      token1,
-		Limit:         limit,
-	})
+	result, err := testutil.CalcAmountOutNative(sim, poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(1_000_000)}, token1, limit)
 	assert.ErrorIs(t, err, ErrInsufficientLiquidity)
 	assert.Nil(t, result)
 
 	// Under the shared limit, the swap succeeds and depletes the shared inventory, not just
 	// the pool-local reserve.
-	result, err = sim.CalcAmountOut(poolPkg.CalcAmountOutParams{
-		TokenAmountIn: poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(300_000)},
-		TokenOut:      token1,
-		Limit:         limit,
-	})
+	result, err = testutil.CalcAmountOutNative(sim, poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(300_000)}, token1, limit)
 	require.NoError(t, err)
 
-	sim.UpdateBalance(poolPkg.UpdateBalanceParams{
-		TokenAmountIn:  poolPkg.TokenAmount{Token: token0, Amount: big.NewInt(300_000)},
-		TokenAmountOut: *result.TokenAmountOut,
-		SwapLimitBig:   limit,
+	sim.UpdateState(poolPkg.UpdateStateParams{
+		TokenAmountIn:  poolPkg.TokenAmt{Token: token0, Amount: *uint256.NewInt(300_000)},
+		TokenAmountOut: poolPkg.TokenAmt{Token: token1, Amount: *uint256.MustFromBig(result.TokenAmountOut.Amount)},
+		SwapLimit:      limit,
 	})
 
-	assert.Equal(t, new(big.Int).Sub(big.NewInt(500_000), result.TokenAmountOut.Amount), limit.GetLimit(token1))
+	assert.Equal(t, new(big.Int).Sub(big.NewInt(500_000), result.TokenAmountOut.Amount), limit.GetLimit(token1).ToBig())
 }
 
 func TestCloneState(t *testing.T) {
@@ -429,7 +422,7 @@ func TestCloneState_InfoReservesIndependent(t *testing.T) {
 	require.NoError(t, err)
 
 	clone := sim.CloneState().(*PoolSimulator)
-	clone.Info.Reserves[0] = big.NewInt(1)
+	clone.Info.Reserves[0] = *uint256.NewInt(1)
 	assert.Equal(t, "10000000000", sim.Info.Reserves[0].String())
 }
 

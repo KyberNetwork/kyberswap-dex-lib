@@ -2,7 +2,6 @@ package crystalob
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/holiman/uint256"
 )
@@ -26,7 +25,7 @@ const (
 
 var (
 	// getPriceLevelsFromMid(distance, interval, max): every tick (clamped on-chain), exact prices.
-	levelsDistance, levelsInterval, levelsMax = big.NewInt(1 << 62), big.NewInt(1), big.NewInt(maxLevels)
+	levelsDistance, levelsInterval, levelsMax = uint256.NewInt(1 << 62), uint256.NewInt(1), uint256.NewInt(maxLevels)
 	maskU112                                  = new(uint256.Int).SubUint64(new(uint256.Int).Lsh(uint256.NewInt(1), 112), 1)
 	maskU41                                   = uint256.NewInt(1<<41 - 1)
 

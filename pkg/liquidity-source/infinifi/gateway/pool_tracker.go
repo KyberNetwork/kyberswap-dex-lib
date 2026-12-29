@@ -19,7 +19,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	utileth "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
@@ -31,14 +30,14 @@ type PoolTracker struct {
 }
 
 type bucket struct {
-	Index       uint32     `json:"index"`
-	TotalSupply *big.Int   `json:"totalSupply"`
-	BucketData  bucketData `json:"bucketData"`
+	Index       uint32       `json:"index"`
+	TotalSupply *uint256.Int `json:"totalSupply"`
+	BucketData  bucketData   `json:"bucketData"`
 }
 type bucketData struct {
 	ShareToken         common.Address `json:"shareToken"`
-	TotalReceiptTokens *big.Int       `json:"totalReceiptTokens"`
-	Multiplier         *big.Int       `json:"multiplier"`
+	TotalReceiptTokens *uint256.Int   `json:"totalReceiptTokens"`
+	Multiplier         *uint256.Int   `json:"multiplier"`
 }
 
 func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) *PoolTracker {
@@ -70,9 +69,9 @@ func getPoolState(ctx context.Context, ethrpcClient *ethrpc.Client, cfg *Config,
 	var (
 		liusdBuckets     []bucket
 		isPaused         bool
-		iusdSupply       *big.Int
-		siusdTotalAssets *big.Int
-		siusdSupply      *big.Int
+		iusdSupply       *uint256.Int
+		siusdTotalAssets *uint256.Int
+		siusdSupply      *uint256.Int
 		enabledBuckets   []uint32
 		redeemController common.Address
 	)
@@ -236,13 +235,13 @@ func ReqLiusdSupplies(req *ethrpc.Request, cfg *Config, liusdBuckets []bucket) {
 	}
 }
 
-func (r *RedeemState) apply(read *redeemControllerRead, farmLiquidity []*big.Int) {
-	r.Liquidity = big256.FromBig(read.liquidity)
-	r.Ratio = big256.FromBig(read.ratio)
-	r.QueueLength = big256.FromBig(read.queueLength)
-	r.MinAmount = big256.FromBig(read.minAmount)
+func (r *RedeemState) apply(read *redeemControllerRead, farmLiquidity []*uint256.Int) {
+	r.Liquidity = read.liquidity
+	r.Ratio = read.ratio
+	r.QueueLength = read.queueLength
+	r.MinAmount = read.minAmount
 	for i, liquidity := range farmLiquidity {
-		r.Farms[i].Liquidity = big256.FromBig(liquidity)
+		r.Farms[i].Liquidity = liquidity
 	}
 }
 
@@ -257,7 +256,7 @@ func newRedeemState(controller common.Address) *RedeemState {
 }
 
 type redeemControllerRead struct {
-	liquidity, ratio, queueLength, minAmount *big.Int
+	liquidity, ratio, queueLength, minAmount *uint256.Int
 }
 
 // fetchRedeemState reads the state RedeemController.redeem depends on, every round pinned to block
@@ -309,11 +308,11 @@ func fetchRedeemState(ctx context.Context, ethrpcClient *ethrpc.Client, controll
 
 // redeemRound reads the controller, the pause flags and the farm liquidities of an already resolved state.
 func redeemRound(ctx context.Context, ethrpcClient *ethrpc.Client, block *big.Int, rs *RedeemState,
-) (*redeemControllerRead, []*big.Int, error) {
+) (*redeemControllerRead, []*uint256.Int, error) {
 	req := ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(block)
 	read := addRedeemControllerCalls(req, rs)
 	addRedeemPausedCalls(req, rs)
-	farmLiquidity := make([]*big.Int, len(rs.Farms))
+	farmLiquidity := make([]*uint256.Int, len(rs.Farms))
 	for i := range rs.Farms {
 		target := hexutil.Encode(rs.Farms[i].Address[:])
 		addRedeemUint256Call(req, farmABI, target, farmLiquidityMethod, &farmLiquidity[i])
@@ -338,7 +337,7 @@ func addRedeemControllerCalls(req *ethrpc.Request, rs *RedeemState) *redeemContr
 	read := &redeemControllerRead{}
 	addRedeemUint256Call(req, redeemControllerABI, target, redeemControllerLiquidityMethod, &read.liquidity)
 	// receiptToAsset(1e18) = 1e18 * ratio / 1e18: the exact receipt -> asset convert ratio
-	addRedeemUint256Call(req, redeemControllerABI, target, redeemControllerReceiptToAssetMethod, &read.ratio, big.NewInt(1e18))
+	addRedeemUint256Call(req, redeemControllerABI, target, redeemControllerReceiptToAssetMethod, &read.ratio, uint256.NewInt(1e18))
 	addRedeemUint256Call(req, redeemControllerABI, target, redeemControllerQueueLengthMethod, &read.queueLength)
 	addRedeemUint256Call(req, redeemControllerABI, target, redeemControllerMinRedemptionAmountMethod, &read.minAmount)
 	req.AddCall(&ethrpc.Call{
@@ -366,9 +365,9 @@ func addRedeemPausedCalls(req *ethrpc.Request, rs *RedeemState) {
 	}
 }
 
-// addRedeemUint256Call adds a call decoding into out, which must be a nil *big.Int until the
+// addRedeemUint256Call adds a call decoding into out, which must be a nil *uint256.Int until the
 // aggregate returns: the unpack assigns the pointer itself.
-func addRedeemUint256Call(req *ethrpc.Request, abi abi.ABI, target, method string, out **big.Int, params ...any) {
+func addRedeemUint256Call(req *ethrpc.Request, abi abi.ABI, target, method string, out **uint256.Int, params ...any) {
 	req.AddCall(&ethrpc.Call{ABI: abi, Target: target, Method: method, Params: params}, []any{out})
 }
 
@@ -386,14 +385,15 @@ func readHookFarms(ctx context.Context, ethrpcClient *ethrpc.Client, hook common
 	if err := utileth.BatchGetStorageAtAtBlock(ctx, client, hook, reads, block, utileth.DefaultBatchRetry); err != nil {
 		return nil, err
 	}
-	length := new(big.Int).SetBytes(reads[0].Result[:])
-	if !length.IsInt64() || length.Int64() > maxRedeemFarms {
-		return nil, fmt.Errorf("infinifi: hook %s has %s farms", hook.Hex(), length)
+	var length uint256.Int
+	length.SetBytes(reads[0].Result[:])
+	if !length.IsUint64() || length.Uint64() > maxRedeemFarms {
+		return nil, fmt.Errorf("infinifi: hook %s has %s farms", hook.Hex(), length.Dec())
 	}
-	if length.Sign() == 0 {
+	if length.IsZero() {
 		return nil, nil
 	}
-	reads = make([]utileth.StorageRead, length.Int64())
+	reads = make([]utileth.StorageRead, length.Uint64())
 	for i := range reads {
 		reads[i].Slot = hookFarmSlot(i)
 	}

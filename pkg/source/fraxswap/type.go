@@ -1,28 +1,28 @@
 package fraxswap
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 type Metadata struct {
 	Offset int `json:"offset"`
 }
 
 type Extra struct {
-	Reserve0 *big.Int `json:"reserve0"`
-	Reserve1 *big.Int `json:"reserve1"`
-	Fee      *big.Int `json:"fee"`
+	Reserve0 *uint256.Int `json:"reserve0"`
+	Reserve1 *uint256.Int `json:"reserve1"`
+	Fee      *uint256.Int `json:"fee"`
 }
 
-// ReserveAfterTwammOutput must declare every ABI output, or go-ethereum fails to unpack.
+// ReserveAfterTwammOutput must declare every ABI output, or the unpack fails.
 type ReserveAfterTwammOutput struct {
-	Reserve0                  *big.Int
-	Reserve1                  *big.Int
-	LastVirtualOrderTimestamp *big.Int
-	TwammReserve0             *big.Int
-	TwammReserve1             *big.Int
+	Reserve0                  *uint256.Int
+	Reserve1                  *uint256.Int
+	LastVirtualOrderTimestamp *uint256.Int
+	TwammReserve0             *uint256.Int
+	TwammReserve1             *uint256.Int
 }
 
 type FeeOutput struct {
-	Fee *big.Int
+	Fee *uint256.Int
 }
 
 type Gas struct {

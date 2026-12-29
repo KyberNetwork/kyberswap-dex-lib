@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -46,19 +47,19 @@ func newTestSim(t *testing.T) *PoolSimulator {
 	return s
 }
 
-func calc(t *testing.T, s *PoolSimulator, in string, amount int64, out string) (*pool.CalcAmountOutResult, error) {
+func calc(t *testing.T, s *PoolSimulator, in string, amount int64, out string) (*testutil.CalcAmountOutResult, error) {
 	t.Helper()
-	return s.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, TokenOut: out})
 }
 
-func fill(t *testing.T, s *PoolSimulator, in string, amount int64, out string) *pool.CalcAmountOutResult {
+func fill(t *testing.T, s *PoolSimulator, in string, amount int64, out string) *testutil.CalcAmountOutResult {
 	t.Helper()
 	res, err := calc(t, s, in, amount, out)
 	require.NoError(t, err)
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: in, Amount: big.NewInt(amount)},
-		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo,
+		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo,
 	})
 	return res
 }
@@ -231,9 +232,9 @@ func TestSimulatorUpdateBalanceWithWrongSwapInfoStillMarksTheDirection(t *testin
 	s := newTestSim(t)
 	res, err := calc(t, s, cbBTC, 1_000_000, usdc)
 	require.NoError(t, err)
-	s.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: cbBTC, Amount: big.NewInt(1_000_000)},
-		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: "not a SwapInfo",
+		TokenAmountOut: *res.TokenAmountOut, SwapInfo: "not a SwapInfo",
 	})
 	_, err = calc(t, s, cbBTC, 1_000_000, usdc)
 	require.ErrorIs(t, err, ladder.ErrNoQuote)
@@ -245,11 +246,11 @@ func TestSimulatorUpdateBalanceWithWrongSwapInfoStillMarksTheDirection(t *testin
 func BenchmarkCalcAmountOut(b *testing.B) {
 	s, err := NewPoolSimulator(pool.FactoryParams{EntityPool: testEntity(time.Now().Unix())})
 	require.NoError(b, err)
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: cbBTC, Amount: big.NewInt(500_000)}, TokenOut: usdc}
 	b.ReportAllocs()
 	for b.Loop() {
-		_, _ = s.CalcAmountOut(params)
+		_, _ = testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
 	}
 }
 
@@ -260,8 +261,7 @@ func BenchmarkFillAndClone(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		c := s.CloneState().(*PoolSimulator)
-		res, _ := c.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: usdc})
-		c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee,
-			SwapInfo: res.SwapInfo})
+		res, _ := testutil.LegacySim{IPoolSim: c}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: usdc})
+		testutil.LegacySim{IPoolSim: c}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 	}
 }

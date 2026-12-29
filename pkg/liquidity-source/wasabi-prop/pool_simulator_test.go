@@ -126,14 +126,14 @@ func TestCloneStateDeepCopies(t *testing.T) {
 
 	sim := newParitySim(t)
 	origReserves := sim.GetReserves()
-	origSample := new(big.Int).Set(sim.Samples[0][0][0])
+	origSample := sim.Samples[0][0][0].Clone()
 
 	clone := sim.CloneState().(*PoolSimulator)
 	clone.UpdateState(pool.UpdateStateParams{
 		TokenAmountIn:  pool.TokenAmt{Token: testBase, Amount: *uint256.NewInt(1000)},
 		TokenAmountOut: pool.TokenAmt{Token: testQuote, Amount: *uint256.NewInt(990)},
 	})
-	clone.Samples[0][0][0].SetInt64(7)
+	clone.Samples[0][0][0].SetUint64(7)
 
 	require.Equal(t, origReserves, sim.GetReserves(), "UpdateState on the clone changed the original reserves")
 	require.Equal(t, 0, origSample.Cmp(sim.Samples[0][0][0]), "clone changed the original samples")

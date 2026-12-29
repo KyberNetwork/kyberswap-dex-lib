@@ -45,7 +45,7 @@ reserves are `4 * 800M / 3` meme and `G / 3` pair tokens. `G` is the individual
 market's frozen target, not a universal 4.2 ETH value. Both directions charge a
 ceiling-rounded 1% fee in the pair token.
 
-Quotes are immutable. `UpdateBalance` applies the captured post-trade state from
+Quotes are immutable. `UpdateState` applies the captured post-trade state from
 `SwapInfo`, using the accepted input when a final buy refunds excess. Clones own
 separate mutable balances. Final buys graduate atomically; subsequent curve quotes
 are disabled. The simulator rejects invalid, zero-output and overflowing inputs.

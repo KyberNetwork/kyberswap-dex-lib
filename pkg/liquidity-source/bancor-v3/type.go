@@ -1,8 +1,6 @@
 package bancorv3
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
@@ -56,14 +54,14 @@ type (
 	}
 
 	fraction112Resp struct {
-		N *big.Int
-		D *big.Int
+		N *uint256.Int
+		D *uint256.Int
 	}
 
 	poolLiquidityResp struct {
-		BntTradingLiquidity       *big.Int
-		BaseTokenTradingLiquidity *big.Int
-		StakedBalance             *big.Int
+		BntTradingLiquidity       *uint256.Int
+		BaseTokenTradingLiquidity *uint256.Int
+		StakedBalance             *uint256.Int
 	}
 
 	tradeTokens struct {

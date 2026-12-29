@@ -1,76 +1,81 @@
 package dmm
 
 import (
-	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
+
+// u256 reads a decimal, a negative one as its two's complement.
+func u256(s string) *uint256.Int { return uint256.MustFromBig(bignumber.NewBig10(s)) }
 
 func TestGetAmountOut(t *testing.T) {
 	t.Parallel()
 	type args struct {
-		amountIn       *big.Int
-		reserveIn      *big.Int
-		reserveOut     *big.Int
-		vReserveIn     *big.Int
-		vReserveOut    *big.Int
-		feeInPrecision *big.Int
+		amountIn       *uint256.Int
+		reserveIn      *uint256.Int
+		reserveOut     *uint256.Int
+		vReserveIn     *uint256.Int
+		vReserveOut    *uint256.Int
+		feeInPrecision *uint256.Int
 	}
 	tests := []struct {
 		name    string
 		args    args
-		want    *big.Int
+		want    *uint256.Int
 		wantErr error
 	}{
 		{
 			name: "it should return correct amount out",
 			args: args{
-				amountIn:       NewBig10("1000000"),
-				reserveIn:      NewBig10("76640419139"),
-				reserveOut:     NewBig10("74588249503"),
-				vReserveIn:     NewBig10("14944505875836"),
-				vReserveOut:    NewBig10("14942453706200"),
-				feeInPrecision: NewBig10("202296641991668"),
+				amountIn:       u256("1000000"),
+				reserveIn:      u256("76640419139"),
+				reserveOut:     u256("74588249503"),
+				vReserveIn:     u256("14944505875836"),
+				vReserveOut:    u256("14942453706200"),
+				feeInPrecision: u256("202296641991668"),
 			},
-			want:    NewBig10("999659"),
+			want:    u256("999659"),
 			wantErr: nil,
 		},
 		{
 			name: "it should return correct amount out",
 			args: args{
-				amountIn:       NewBig10("10000000"),
-				reserveIn:      NewBig10("76640419139"),
-				reserveOut:     NewBig10("74588249503"),
-				vReserveIn:     NewBig10("14944505875836"),
-				vReserveOut:    NewBig10("14942453706200"),
-				feeInPrecision: NewBig10("202140782934098"),
+				amountIn:       u256("10000000"),
+				reserveIn:      u256("76640419139"),
+				reserveOut:     u256("74588249503"),
+				vReserveIn:     u256("14944505875836"),
+				vReserveOut:    u256("14942453706200"),
+				feeInPrecision: u256("202140782934098"),
 			},
-			want:    NewBig10("9996598"),
+			want:    u256("9996598"),
 			wantErr: nil,
 		},
 		{
 			name: "it should return correct amount out",
 			args: args{
-				amountIn:       NewBig10("100000000"),
-				reserveIn:      NewBig10("76640419139"),
-				reserveOut:     NewBig10("74588249503"),
-				vReserveIn:     NewBig10("14944505875836"),
-				vReserveOut:    NewBig10("14942453706200"),
-				feeInPrecision: NewBig10("202106270324662"),
+				amountIn:       u256("100000000"),
+				reserveIn:      u256("76640419139"),
+				reserveOut:     u256("74588249503"),
+				vReserveIn:     u256("14944505875836"),
+				vReserveOut:    u256("14942453706200"),
+				feeInPrecision: u256("202106270324662"),
 			},
-			want:    NewBig10("99965391"),
+			want:    u256("99965391"),
 			wantErr: nil,
 		},
 		{
 			name: "it should return error ErrInsufficientInputAmount when amountIn < 0",
 			args: args{
-				amountIn:       NewBig10("-1"),
-				reserveIn:      NewBig10("76640419139"),
-				reserveOut:     NewBig10("74588249503"),
-				vReserveIn:     NewBig10("14944505875836"),
-				vReserveOut:    NewBig10("14942453706200"),
-				feeInPrecision: NewBig10("202106270324662"),
+				amountIn:       u256("-1"),
+				reserveIn:      u256("76640419139"),
+				reserveOut:     u256("74588249503"),
+				vReserveIn:     u256("14944505875836"),
+				vReserveOut:    u256("14942453706200"),
+				feeInPrecision: u256("202106270324662"),
 			},
 			want:    nil,
 			wantErr: ErrInsufficientInputAmount,
@@ -78,12 +83,12 @@ func TestGetAmountOut(t *testing.T) {
 		{
 			name: "it should return error ErrInsufficientLiquidity when reserveIn = 0",
 			args: args{
-				amountIn:       NewBig10("1000000"),
-				reserveIn:      NewBig10("0"),
-				reserveOut:     NewBig10("74588249503"),
-				vReserveIn:     NewBig10("14944505875836"),
-				vReserveOut:    NewBig10("14942453706200"),
-				feeInPrecision: NewBig10("202106270324662"),
+				amountIn:       u256("1000000"),
+				reserveIn:      u256("0"),
+				reserveOut:     u256("74588249503"),
+				vReserveIn:     u256("14944505875836"),
+				vReserveOut:    u256("14942453706200"),
+				feeInPrecision: u256("202106270324662"),
 			},
 			want:    nil,
 			wantErr: ErrInsufficientLiquidity,
@@ -91,12 +96,12 @@ func TestGetAmountOut(t *testing.T) {
 		{
 			name: "it should return error ErrInsufficientLiquidity when reserveIn < 0",
 			args: args{
-				amountIn:       NewBig10("1000000"),
-				reserveIn:      NewBig10("-76640419139"),
-				reserveOut:     NewBig10("74588249503"),
-				vReserveIn:     NewBig10("14944505875836"),
-				vReserveOut:    NewBig10("14942453706200"),
-				feeInPrecision: NewBig10("202106270324662"),
+				amountIn:       u256("1000000"),
+				reserveIn:      u256("-76640419139"),
+				reserveOut:     u256("74588249503"),
+				vReserveIn:     u256("14944505875836"),
+				vReserveOut:    u256("14942453706200"),
+				feeInPrecision: u256("202106270324662"),
 			},
 			want:    nil,
 			wantErr: ErrInsufficientLiquidity,
@@ -104,12 +109,12 @@ func TestGetAmountOut(t *testing.T) {
 		{
 			name: "it should return error ErrInsufficientLiquidity when reserveOut = 0",
 			args: args{
-				amountIn:       NewBig10("1000000"),
-				reserveIn:      NewBig10("76640419139"),
-				reserveOut:     NewBig10("0"),
-				vReserveIn:     NewBig10("14944505875836"),
-				vReserveOut:    NewBig10("14942453706200"),
-				feeInPrecision: NewBig10("202106270324662"),
+				amountIn:       u256("1000000"),
+				reserveIn:      u256("76640419139"),
+				reserveOut:     u256("0"),
+				vReserveIn:     u256("14944505875836"),
+				vReserveOut:    u256("14942453706200"),
+				feeInPrecision: u256("202106270324662"),
 			},
 			want:    nil,
 			wantErr: ErrInsufficientLiquidity,
@@ -117,12 +122,12 @@ func TestGetAmountOut(t *testing.T) {
 		{
 			name: "it should return error ErrInsufficientLiquidity when reserveOut < 0",
 			args: args{
-				amountIn:       NewBig10("1000000"),
-				reserveIn:      NewBig10("76640419139"),
-				reserveOut:     NewBig10("-74588249503"),
-				vReserveIn:     NewBig10("14944505875836"),
-				vReserveOut:    NewBig10("14942453706200"),
-				feeInPrecision: NewBig10("202106270324662"),
+				amountIn:       u256("1000000"),
+				reserveIn:      u256("76640419139"),
+				reserveOut:     u256("-74588249503"),
+				vReserveIn:     u256("14944505875836"),
+				vReserveOut:    u256("14942453706200"),
+				feeInPrecision: u256("202106270324662"),
 			},
 			want:    nil,
 			wantErr: ErrInsufficientLiquidity,
@@ -130,12 +135,12 @@ func TestGetAmountOut(t *testing.T) {
 		{
 			name: "it should return error ErrInsufficientLiquidity when amountOut >= reserveOut",
 			args: args{
-				amountIn:       NewBig10("100000000000000000"),
-				reserveIn:      NewBig10("76640419139"),
-				reserveOut:     NewBig10("-74588249503"),
-				vReserveIn:     NewBig10("14944505875836"),
-				vReserveOut:    NewBig10("14942453706200"),
-				feeInPrecision: NewBig10("202106270324662"),
+				amountIn:       u256("100000000000000000"),
+				reserveIn:      u256("76640419139"),
+				reserveOut:     u256("-74588249503"),
+				vReserveIn:     u256("14944505875836"),
+				vReserveOut:    u256("14942453706200"),
+				feeInPrecision: u256("202106270324662"),
 			},
 			want:    nil,
 			wantErr: ErrInsufficientLiquidity,
@@ -154,7 +159,7 @@ func TestGetAmountOut(t *testing.T) {
 			)
 
 			assert.ErrorIs(t, err, tt.wantErr)
-			assert.True(t, tt.want.Cmp(got) == 0)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

@@ -1,21 +1,19 @@
 package daikonprop
 
 import (
-	"math/big"
+	"slices"
 	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator prices a Daikon pAMM pair. Tokens are [base, quote].
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	StaticExtra
 
@@ -42,45 +40,15 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, err
 	}
 	extra.normalize()
-	return &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(s string, _ int) *big.Int { return bignumber.NewBig(s) }),
-			BlockNumber: ep.BlockNumber,
-		}},
-		Extra:       extra,
-		StaticExtra: staticExtra,
-		staleCheck:  params.Opts.StaleCheck,
-	}, nil
-}
-
-// CalcAmountOutWithFee is CalcAmtOutWithFee with big.Int amounts. Both share one quote body.
-func (s *PoolSimulator) CalcAmountOutWithFee(params pool.CalcAmountOutParams, feePpm uint64) (*pool.CalcAmountOutResult, error) {
-	if s.GetTokenIndex(params.TokenAmountIn.Token) < 0 || s.GetTokenIndex(params.TokenOut) < 0 {
-		return nil, ErrInvalidToken
-	}
-	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() <= 0 {
-		return nil, ErrZeroAmountIn
-	}
-	var amountIn uint256.Int
-	if amountIn.SetFromBig(params.TokenAmountIn.Amount) {
-		return nil, ErrOverflow
-	}
-	res, err := s.CalcAmtOutWithFee(pool.CalcAmtOutParams{
-		TokenAmountIn: pool.TokenAmt{Token: params.TokenAmountIn.Token, Amount: amountIn},
-		TokenOut:      params.TokenOut,
-	}, feePpm)
+	sim, err := pool.SimFromEntity(ep)
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: res.TokenAmountOut.Token, Amount: res.TokenAmountOut.Amount.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[1], Amount: big.NewInt(0)},
-		Gas:            res.Gas,
-		SwapInfo:       res.SwapInfo,
+	return &PoolSimulator{
+		Sim:         sim,
+		Extra:       extra,
+		StaticExtra: staticExtra,
+		staleCheck:  params.Opts.StaleCheck,
 	}, nil
 }
 
@@ -130,13 +98,6 @@ func (s *PoolSimulator) CalcAmtOutWithFee(params pool.CalcAmtOutParams, feePpm u
 	}, nil
 }
 
-// UpdateBalance is UpdateState with big.Int amounts.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	var out uint256.Int
-	out.SetFromBig(params.TokenAmountOut.Amount)
-	s.UpdateState(pool.UpdateStateParams{TokenAmountOut: pool.TokenAmt{Amount: out}, SwapInfo: params.SwapInfo})
-}
-
 // UpdateState spends the capacity tiers and custody inventory the swap consumed.
 func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	info, ok := params.SwapInfo.(SwapInfo)
@@ -151,8 +112,9 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	c2.Sub(c2, info.C2Used)
 	vault.Sub(vault, &params.TokenAmountOut.Amount)
 
-	s.Info.Reserves = lo.Map(s.Info.Reserves, func(r *big.Int, _ int) *big.Int { return new(big.Int).Set(r) })
-	s.Info.Reserves[vaultIdx].Sub(s.Info.Reserves[vaultIdx], params.TokenAmountOut.Amount.ToBig())
+	s.Info.Reserves = slices.Clone(s.Info.Reserves)
+	// A stale SwapInfo would wrap, as the old two's-complement view of a negative reserve did.
+	s.Info.Reserves[vaultIdx].Sub(&s.Info.Reserves[vaultIdx], &params.TokenAmountOut.Amount)
 }
 
 // CloneState deep-copies the capacity and inventory ints UpdateState writes in place.
@@ -162,20 +124,6 @@ func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned.SellC1, cloned.SellC2 = s.SellC1.Clone(), s.SellC2.Clone()
 	cloned.VaultBase, cloned.VaultQuote = s.VaultBase.Clone(), s.VaultQuote.Clone()
 	return &cloned
-}
-
-// GetReserves shadows pool.Pool.GetReserves, which returns big.Int.
-func (s *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		out[i].SetFromBig(r)
-	}
-	return out
-}
-
-// CalcLimit returns nil: daikon-prop has no swap limit, as pool.Pool.CalculateLimit.
-func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	return nil
 }
 
 func (s *PoolSimulator) GetMetaInfo(_, _ string) any {

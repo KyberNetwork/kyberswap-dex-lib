@@ -75,12 +75,12 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		return nil, err
 	}
 
-	if raw.FeePips == nil || raw.FeePips.Sign() == 0 {
+	if raw.FeePips == nil || raw.FeePips.IsZero() {
 		// not initialised through the factory (cannot happen for a pool that exists with this hook): keep nothing,
 		// so BeforeSwap refuses to price it rather than quote it at slot0's fee of 0
 		return json.Marshal(Extra{})
 	}
-	h.Extra = Extra{FeePips: uint32(raw.FeePips.Uint64()), LaunchedAt: raw.LaunchedAt.Int64()}
+	h.Extra = Extra{FeePips: uint32(raw.FeePips.Uint64()), LaunchedAt: int64(raw.LaunchedAt.Uint64())}
 	return json.Marshal(h.Extra)
 }
 

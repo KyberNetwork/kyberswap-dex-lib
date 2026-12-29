@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type quoteFixture struct {
@@ -115,22 +116,29 @@ func checkFixture(t *testing.T, f marketFixture) {
 		if q.Buy {
 			input, output = output, input
 		}
-		got, err := s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input, Amount: amount}, TokenOut: output})
+		got, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: input, Amount: amount}, TokenOut: output})
 		if q.Output == "0" {
 			require.Error(t, err)
 			continue
 		}
 		require.NoError(t, err)
 		require.Equal(t, q.Output, got.TokenAmountOut.Amount.String())
-		require.Equal(t, q.Fee, got.Fee.Amount.String())
 		used := new(big.Int).Set(amount)
 		if got.RemainingTokenAmountIn != nil {
 			used.Sub(used, got.RemainingTokenAmountIn.Amount)
 		}
 		require.Equal(t, q.Used, used.String())
+		// the fee is what the trade moved in desk tokens beyond what the curve recorded
+		raised := got.SwapInfo.(*SwapInfo).NewState.DeskRaised.ToBig()
+		fee := new(big.Int).Sub(used, raised.Sub(raised, s.deskRaised.ToBig()))
+		if !q.Buy {
+			fee.Sub(s.deskRaised.ToBig(), got.SwapInfo.(*SwapInfo).NewState.DeskRaised.ToBig())
+			fee.Sub(fee, got.TokenAmountOut.Amount)
+		}
+		require.Equal(t, q.Fee, fee.String())
 		if f.After != nil {
 			require.Len(t, f.Quotes, 1)
-			s.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: got.SwapInfo})
+			s.UpdateState(pool.UpdateStateParams{SwapInfo: got.SwapInfo})
 			require.Equal(t, *f.After, s.stateCopy())
 		}
 	}

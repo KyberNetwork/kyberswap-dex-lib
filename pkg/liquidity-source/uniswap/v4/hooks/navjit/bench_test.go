@@ -17,7 +17,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 		name, in, out string
 		amt           int64
 	}{{"buy", simUsdg, simLot, 10_500_000_000}, {"sell", simLot, simUsdg, 5e18}} {
-		params := pool.CalcAmountOutParams{
+		params := testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: bc.in, Amount: big.NewInt(bc.amt)}, TokenOut: bc.out}
 		b.Run(bc.name, func(b *testing.B) {
 			b.ReportAllocs()
@@ -32,7 +32,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 
 func BenchmarkCloneStateUpdateBalance(b *testing.B) {
 	sim := newTestSim(b)
-	params := pool.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: simUsdg, Amount: big.NewInt(1_000_000)}, TokenOut: simLot}
 	res, err := testutil.CalcAmountOutNative(sim, params.TokenAmountIn, params.TokenOut, nil)
 	if err != nil {

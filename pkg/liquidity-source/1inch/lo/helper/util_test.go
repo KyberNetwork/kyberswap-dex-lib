@@ -2,9 +2,9 @@
 package helper
 
 import (
-	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -12,17 +12,17 @@ func TestNewBitMask(t *testing.T) {
 	tests := []struct {
 		start  uint
 		end    uint
-		expect *big.Int
+		expect *uint256.Int
 	}{
 		{
 			start:  0,
 			end:    10,
-			expect: big.NewInt(0b1111111111),
+			expect: uint256.NewInt(0b1111111111),
 		},
 		{
 			start:  5,
 			end:    17,
-			expect: big.NewInt(0b11111111111100000),
+			expect: uint256.NewInt(0b11111111111100000),
 		},
 	}
 
@@ -33,39 +33,39 @@ func TestNewBitMask(t *testing.T) {
 
 func TestSetMask(t *testing.T) {
 	tests := []struct {
-		n      *big.Int
-		mask   *big.Int
-		value  *big.Int
-		expect *big.Int
+		n      *uint256.Int
+		mask   *uint256.Int
+		value  *uint256.Int
+		expect *uint256.Int
 	}{
 		{
-			n:      big.NewInt(0b1111111111111110101111111111100111),
+			n:      uint256.NewInt(0b1111111111111110101111111111100111),
 			mask:   newBitMask(0, 10),
-			value:  big.NewInt(0b0011110101),
-			expect: big.NewInt(0b1111111111111110101111110011110101),
+			value:  uint256.NewInt(0b0011110101),
+			expect: uint256.NewInt(0b1111111111111110101111110011110101),
 		},
 		{
-			n:      big.NewInt(0b1111111111111110101111111111100111),
+			n:      uint256.NewInt(0b1111111111111110101111111111100111),
 			mask:   newBitMask(0, 10),
-			value:  big.NewInt(0b11110011110101),
-			expect: big.NewInt(0b1111111111111110101111110011110101),
+			value:  uint256.NewInt(0b11110011110101),
+			expect: uint256.NewInt(0b1111111111111110101111110011110101),
 		},
 		{
-			n:      big.NewInt(0b1111111111111110101111111111100111),
+			n:      uint256.NewInt(0b1111111111111110101111111111100111),
 			mask:   newBitMask(5, 15),
-			value:  big.NewInt(0b0011110101),
-			expect: big.NewInt(0b1111111111111110101001111010100111),
+			value:  uint256.NewInt(0b0011110101),
+			expect: uint256.NewInt(0b1111111111111110101001111010100111),
 		},
 		{
-			n:      big.NewInt(0b1111111111111110101111111111100111),
+			n:      uint256.NewInt(0b1111111111111110101111111111100111),
 			mask:   newBitMask(5, 15),
-			value:  big.NewInt(0b11110011110101),
-			expect: big.NewInt(0b1111111111111110101001111010100111),
+			value:  uint256.NewInt(0b11110011110101),
+			expect: uint256.NewInt(0b1111111111111110101001111010100111),
 		},
 	}
 
 	for _, test := range tests {
 		setMask(test.n, test.mask, test.value)
-		assert.Equal(t, test.expect, test.n, "expect: %s, actual: %s", test.expect.Text(2), test.n.Text(2))
+		assert.Equal(t, test.expect, test.n, "expect: %s, actual: %s", test.expect.Dec(), test.n.Dec())
 	}
 }

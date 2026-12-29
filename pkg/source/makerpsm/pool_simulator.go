@@ -1,8 +1,9 @@
 package makerpsm
 
 import (
-	"math/big"
 	"strings"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 
@@ -11,7 +12,7 @@ import (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	PSM PSM
 
@@ -36,7 +37,8 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		tokens = append(tokens, poolToken.Address)
 	}
 
-	poolInfo := pool.PoolInfo{
+	// no reserves: they are unused, and the tracker can persist a negative one
+	info := pool.SimInfo{
 		Address:     entityPool.Address,
 		Exchange:    entityPool.Exchange,
 		Type:        entityPool.Type,
@@ -45,67 +47,57 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	psm := extra.PSM
-	psm.To18ConversionFactor = new(big.Int).Exp(
-		big.NewInt(10),
-		big.NewInt(int64(18-gemDecimals)),
-		nil,
-	)
+	psm.To18ConversionFactor = big256.TenPow(18 - gemDecimals)
 
 	return &PoolSimulator{
-		Info: poolInfo,
-		PSM:  psm,
-		gas:  DefaultGas,
+		Sim: pool.Sim{Info: info},
+		PSM: psm,
+		gas: DefaultGas,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	if strings.EqualFold(tokenAmountIn.Token, DAIAddress) {
-		daiAmt, fee, err := p.PSM.buyGem(tokenAmountIn.Amount)
+		daiAmt, err := p.PSM.buyGem(&tokenAmountIn.Amount)
 		if err != nil {
 			return nil, err
 		}
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{
+		return &pool.CalcAmtOutResult{
+			TokenAmountOut: &pool.TokenAmt{
 				Token:  tokenOut,
-				Amount: daiAmt,
-			},
-			Fee: &pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: fee,
+				Amount: *daiAmt,
 			},
 			Gas: p.gas.BuyGem,
 		}, nil
 
 	}
 
-	gemAmt, fee, err := p.PSM.sellGem(tokenAmountIn.Amount)
+	gemAmt, err := p.PSM.sellGem(&tokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: gemAmt,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: fee,
+			Amount: *gemAmt,
 		},
 		Gas: p.gas.SellGem,
 	}, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	input, output := params.TokenAmountIn, params.TokenAmountOut
 	if strings.EqualFold(input.Token, DAIAddress) {
-		p.PSM.updateBalanceBuyingGem(input.Amount)
+		p.PSM.updateBalanceBuyingGem(&input.Amount)
 		return
 	}
 
-	p.PSM.updateBalanceSellingGem(output.Amount)
+	p.PSM.updateBalanceSellingGem(&output.Amount)
 }
+
+func (p *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (p *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return pool.MetaInfo{BlockNumber: p.Info.BlockNumber}

@@ -1,7 +1,6 @@
 package btrprop
 
 import (
-	"math/big"
 	"slices"
 	"time"
 
@@ -9,21 +8,19 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator prices a BTR AIMM leg from the sampled ladder the tracker built.
 // It performs no RPC: dex-lib simulators run in the route-finder hot path
 // without an RPC client. The ladder is the cached on-chain quote.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra Extra
 	// ladders[from*n+to] holds the pair's samples; nil when the pair has no ladder.
 	ladders [][]Point
-	// inUsed[i] and outTaken[j] are the totals UpdateBalance has moved in and out
+	// inUsed[i] and outTaken[j] are the totals UpdateState has moved in and out
 	// of each token, over every pair. The core prices from per-token inventory, so
 	// a route that splits one swap across pairs sharing a token (USDC>WMON plus
 	// USDC>cbBTC>WMON) must not restart each leg at the first sample. Nil until first use.
@@ -67,25 +64,15 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 	extra.Ladders = nil // the simulator reads the ladders below, hops and haircut inputs only
 
-	reserves := make([]*big.Int, n)
-	for k := range reserves {
-		if k < len(ep.Reserves) {
-			reserves[k] = bignumber.NewBig10(ep.Reserves[k])
-		}
-		if reserves[k] == nil {
-			reserves[k] = new(big.Int)
-		}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
 	}
+	// one reserve per token, a missing one is zero
+	sim.Info.Reserves = append(sim.Info.Reserves, make([]uint256.Int, n)...)[:n]
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    reserves,
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:        sim,
 		extra:      extra,
 		ladders:    ladders,
 		gated:      lo.SomeBy(extra.Flags, func(f uint16) bool { return gate(f, extra.GateOK) != nil }),
@@ -232,17 +219,17 @@ func invert(pts []Point, y, res *uint256.Int) {
 	}
 }
 
-// CalcAmountOut returns the BTR output for an exact-in amount, from the sampled
+// CalcAmtOut returns the BTR output for an exact-in amount, from the sampled
 // ladder. It refuses a leg the executor cannot swap: halted, disabled, or
 // SWAP_GATED with the executor outside the swap gate.
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	i, j := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenOut)
 	if i < 0 || j < 0 || i == j {
 		return nil, ErrBTRBadState
 	}
-	var amountIn uint256.Int
-	if amt := params.TokenAmountIn.Amount; amt == nil || amt.Sign() <= 0 || amountIn.SetFromBig(amt) {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrBTRInvalidAmount
 	}
 	if err := gate(s.extra.Flags[i], s.extra.GateOK); err != nil {
@@ -253,7 +240,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 
 	// The tracker zeroes the reserve of an output leg the swap would revert on and keeps its ladder.
-	if s.Info.Reserves[j].Sign() == 0 {
+	if s.Info.Reserves[j].IsZero() {
 		return nil, ErrBTRGated
 	}
 
@@ -279,12 +266,12 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	var amountOut, x0 uint256.Int
 	s.startPoint(ladder, i, j, num, den, &x0)
 	if x0.IsZero() {
-		if err := interpolate(ladder, &amountIn, &amountOut); err != nil {
+		if err := interpolate(ladder, amountIn, &amountOut); err != nil {
 			return nil, err
 		}
 	} else {
 		var base, x uint256.Int
-		if _, overflow := x.AddOverflow(&amountIn, &x0); overflow {
+		if _, overflow := x.AddOverflow(amountIn, &x0); overflow {
 			return nil, ErrBTRAmountTooLarge
 		}
 		if err := interpolate(ladder, &x, &amountOut); err != nil {
@@ -293,7 +280,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		if err := interpolate(ladder, &x0, &base); err != nil {
 			return nil, err
 		}
-		amountOut.Sub(&amountOut, &base)
+		amountOut.Sub(&amountOut, &base) // no wrap: interpolate is non-decreasing and x >= x0
 	}
 	// The recall decision is on what the pool pays (the sampled output), before the haircut.
 	sampled := amountOut
@@ -304,9 +291,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrBTRNoFill
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenIn, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
 		Gas:            s.extra.swapGas(i, j, s.taken(j), &sampled),
 	}, nil
 }
@@ -339,19 +325,19 @@ func (s *PoolSimulator) linked(address string, to bool) []string {
 	return res
 }
 
-// CloneState deep-copies inUsed and outTaken, the slices UpdateBalance writes in
+// CloneState deep-copies inUsed and outTaken, the slices UpdateState writes in
 // place. Ladders and flags are immutable.
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.inUsed = slices.Clone(s.inUsed)
 	cloned.outTaken = slices.Clone(s.outTaken)
 	return &cloned
 }
 
-// UpdateBalance records the swapped amounts per token so the next quote on any
+// UpdateState records the swapped amounts per token so the next quote on any
 // pair sharing a token continues along its curve. The opposite direction is not
 // credited, which only under-quotes it.
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	i, j := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenAmountOut.Token)
 	if i < 0 || j < 0 || i == j {
 		return
@@ -360,15 +346,17 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		n := len(s.Info.Tokens)
 		s.inUsed, s.outTaken = make([]uint256.Int, n), make([]uint256.Int, n)
 	}
-	var in, out uint256.Int
-	in.SetFromBig(params.TokenAmountIn.Amount)
-	out.SetFromBig(params.TokenAmountOut.Amount)
-	s.inUsed[i].Add(&s.inUsed[i], &in)
-	s.outTaken[j].Add(&s.outTaken[j], &out)
+	in, out := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
+	s.inUsed[i].Add(&s.inUsed[i], in)
+	s.outTaken[j].Add(&s.outTaken[j], out)
 
 	s.Info.Reserves = slices.Clone(s.Info.Reserves)
-	s.Info.Reserves[i] = new(big.Int).Add(s.Info.Reserves[i], params.TokenAmountIn.Amount)
-	s.Info.Reserves[j] = new(big.Int).Sub(s.Info.Reserves[j], params.TokenAmountOut.Amount)
+	s.Info.Reserves[i].Add(&s.Info.Reserves[i], in)
+	// An overdrawn reserve stays at 1: only a zero reserve closes the leg (CalcAmtOut), and legs of
+	// one route may take more than the tracked balance.
+	if _, underflow := s.Info.Reserves[j].SubOverflow(&s.Info.Reserves[j], out); underflow {
+		s.Info.Reserves[j].SetOne()
+	}
 }
 
 // GetMetaInfo returns the approval target (the core pool) and whether any
@@ -386,7 +374,7 @@ func stale(timestamp int64) bool {
 	return timestamp > 0 && time.Since(time.Unix(timestamp, 0)) > MaxAge
 }
 
-// taken is the output of token j that earlier UpdateBalance calls moved, zero before any.
+// taken is the output of token j that earlier UpdateState calls moved, zero before any.
 func (s *PoolSimulator) taken(j int) *uint256.Int {
 	if j < len(s.outTaken) {
 		return &s.outTaken[j]

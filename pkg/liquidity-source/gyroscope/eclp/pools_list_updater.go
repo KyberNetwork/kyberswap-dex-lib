@@ -110,7 +110,7 @@ func (u *PoolsListUpdater) initPool(ctx context.Context, subgraphPool *shared.Su
 	}
 
 	if subgraphPool.PoolTypeVersion != nil {
-		poolTypeVersion = int(subgraphPool.PoolTypeVersion.Int64())
+		poolTypeVersion = int(*subgraphPool.PoolTypeVersion)
 	}
 
 	staticExtra := StaticExtra{

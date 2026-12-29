@@ -1,10 +1,10 @@
 package gblin
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -78,9 +79,9 @@ func referenceMint(e Extra, amountIn *big.Int) (out, feeShares, accrued *big.Int
 	return out, feeShares, accrued
 }
 
-func quote(t *testing.T, sim *PoolSimulator, amountIn *big.Int) (*pool.CalcAmountOutResult, error) {
+func quote(t *testing.T, sim *PoolSimulator, amountIn *big.Int) (*testutil.CalcAmountOutResult, error) {
 	t.Helper()
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+	return testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testWeth, Amount: amountIn},
 		TokenOut:      testVault,
 	})
@@ -141,7 +142,7 @@ func TestCalcAmountOut_Rejections(t *testing.T) {
 	assert.ErrorIs(t, err, ErrStateUnavailable)
 
 	sim := newTestSimulator(t, testExtra())
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testVault, Amount: amountIn},
 		TokenOut:      testWeth,
 	})
@@ -161,7 +162,7 @@ func TestUpdateBalance_AppliesMintOnce(t *testing.T) {
 	out, feeShares, accrued := referenceMint(e, amountIn)
 
 	cloned := sim.CloneState()
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testWeth, Amount: amountIn},
 		TokenAmountOut: *res.TokenAmountOut,
 		Fee:            *res.Fee,
@@ -186,7 +187,7 @@ func TestUpdateBalance_AppliesMintOnce(t *testing.T) {
 	assert.Equal(t, want2.String(), res2.TokenAmountOut.Amount.String())
 
 	// the clone taken before the update still quotes on the original state
-	res3, err := pool.DefaultCalcAmtOut(context.Background(), cloned, pool.TokenAmount{Token: testWeth, Amount: amountIn}, testVault, nil)
+	res3, err := testutil.CalcAmountOutNative(cloned, pool.TokenAmount{Token: testWeth, Amount: amountIn}, testVault, nil)
 	require.NoError(t, err)
 	assert.Equal(t, res.TokenAmountOut.Amount.String(), res3.TokenAmountOut.Amount.String())
 }
@@ -202,13 +203,14 @@ func TestCanSwap(t *testing.T) {
 
 func TestSequencerUp(t *testing.T) {
 	now := uint64(1_000_000)
-	b := func(v uint64) *big.Int { return new(big.Int).SetUint64(v) }
-	assert.True(t, sequencerUp(b(0), b(now-3601), b(now-3601), now))
-	assert.False(t, sequencerUp(b(0), b(now-3600), b(now-3600), now), "grace period is inclusive")
-	assert.False(t, sequencerUp(b(1), b(now-100000), b(now-100000), now), "reported down")
-	assert.False(t, sequencerUp(b(0), b(0), b(now), now))
-	assert.False(t, sequencerUp(b(0), b(now-5000), b(0), now))
-	assert.False(t, sequencerUp(b(0), b(now+1), b(now+1), now))
+	a := int256.NewInt
+	b := uint256.NewInt
+	assert.True(t, sequencerUp(a(0), b(now-3601), b(now-3601), now))
+	assert.False(t, sequencerUp(a(0), b(now-3600), b(now-3600), now), "grace period is inclusive")
+	assert.False(t, sequencerUp(a(1), b(now-100000), b(now-100000), now), "reported down")
+	assert.False(t, sequencerUp(a(0), b(0), b(now), now))
+	assert.False(t, sequencerUp(a(0), b(now-5000), b(0), now))
+	assert.False(t, sequencerUp(a(0), b(now+1), b(now+1), now))
 	assert.False(t, sequencerUp(nil, b(now-5000), b(now-5000), now))
 }
 

@@ -2,7 +2,6 @@ package lazy
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -12,7 +11,6 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	erc4626 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/erc4626"
@@ -97,21 +95,17 @@ func (t *PoolTracker) getNewPoolState(
 }
 
 func UpdateEntityState(p *entity.Pool, vaultCfg erc4626.VaultCfg, state *erc4626.PoolState) error {
-	var mintHeadroom *uint256.Int
-	if state.MintHeadroom != nil {
-		mintHeadroom = uint256.MustFromBig(state.MintHeadroom)
-	}
 	extraBytes, err := json.Marshal(erc4626.Extra{
 		Gas:          erc4626.Gas(vaultCfg.Gas),
-		MaxDeposit:   uint256.MustFromBig(state.MaxDeposit),
-		MaxRedeem:    uint256.MustFromBig(state.MaxRedeem),
-		MinDeposit:   uint256.MustFromBig(state.MinDeposit),
-		DepositRates: lo.Map(state.DepositRates, func(item *big.Int, _ int) *uint256.Int { return uint256.MustFromBig(item) }),
-		RedeemRates:  lo.Map(state.RedeemRates, func(item *big.Int, _ int) *uint256.Int { return uint256.MustFromBig(item) }),
-		TotalAssets:  uint256.MustFromBig(state.TotalAssets),
+		MaxDeposit:   state.MaxDeposit,
+		MaxRedeem:    state.MaxRedeem,
+		MinDeposit:   state.MinDeposit,
+		DepositRates: state.DepositRates,
+		RedeemRates:  state.RedeemRates,
+		TotalAssets:  state.TotalAssets,
 
 		DepositsPaused: state.Paused,
-		MintHeadroom:   mintHeadroom,
+		MintHeadroom:   state.MintHeadroom,
 		MaxAge:         vaultCfg.MaxAge,
 	})
 	if err != nil {
@@ -165,8 +159,8 @@ func fetchAssetAndState(ctx context.Context, ethrpcClient *ethrpc.Client, vaultA
 	fetchAsset bool, overrides map[common.Address]gethclient.OverrideAccount) (common.Address, *erc4626.PoolState, error) {
 	var assetToken common.Address
 	poolState := erc4626.PoolState{
-		DepositRates: make([]*big.Int, len(erc4626.PrefetchAmounts)),
-		RedeemRates:  make([]*big.Int, len(erc4626.PrefetchAmounts)),
+		DepositRates: make([]*uint256.Int, len(erc4626.PrefetchAmounts)),
+		RedeemRates:  make([]*uint256.Int, len(erc4626.PrefetchAmounts)),
 	}
 
 	vaultCfg = decoupledShareCfg(vaultCfg, tokenAddr)
@@ -211,7 +205,7 @@ func addStateCalls(addFn func(*ethrpc.Call, []any), vaultAddr, tokenAddr string,
 			addFn(&ethrpc.Call{ABI: erc4626.Uint256GetterABI(m), Target: vaultAddr, Method: m}, []any{&state.MinDeposit})
 		}
 		for i, amt := range erc4626.PrefetchAmounts {
-			addFn(&ethrpc.Call{ABI: erc4626.ABI, Target: vaultAddr, Method: erc4626.Erc4626MethodPreviewDeposit, Params: []any{amt.ToBig()}}, []any{&state.DepositRates[i]})
+			addFn(&ethrpc.Call{ABI: erc4626.ABI, Target: vaultAddr, Method: erc4626.Erc4626MethodPreviewDeposit, Params: []any{amt}}, []any{&state.DepositRates[i]})
 		}
 	}
 	if vaultCfg.Gas.Deposit > 0 && vaultCfg.Gas.Redeem == 0 && !vaultCfg.SupplyReadByLimits() {
@@ -224,14 +218,14 @@ func addStateCalls(addFn func(*ethrpc.Call, []any), vaultAddr, tokenAddr string,
 			addFn(&ethrpc.Call{ABI: erc4626.ABI, Target: totalSupplyTarget, Method: erc4626.Erc4626MethodTotalSupply}, []any{&state.TotalSupply})
 		}
 		for i, amt := range erc4626.PrefetchAmounts {
-			addFn(&ethrpc.Call{ABI: erc4626.ABI, Target: vaultAddr, Method: erc4626.Erc4626MethodPreviewRedeem, Params: []any{amt.ToBig()}}, []any{&state.RedeemRates[i]})
+			addFn(&ethrpc.Call{ABI: erc4626.ABI, Target: vaultAddr, Method: erc4626.Erc4626MethodPreviewRedeem, Params: []any{amt}}, []any{&state.RedeemRates[i]})
 		}
 	}
 }
 
 func normalizePoolState(cfg erc4626.VaultCfg, state *erc4626.PoolState) {
 	state.ResolveMaxDeposit(cfg)
-	if state.MinDeposit != nil && state.MinDeposit.Sign() == 0 {
+	if state.MinDeposit != nil && state.MinDeposit.IsZero() {
 		state.MinDeposit = nil
 	}
 	state.ResolveMaxRedeem(cfg)

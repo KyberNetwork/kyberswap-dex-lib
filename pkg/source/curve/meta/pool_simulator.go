@@ -2,7 +2,6 @@ package meta
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 
 	"github.com/goccy/go-json"
@@ -13,7 +12,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve/base"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // ICurveBasePool is the uint256 curve base pool inside a meta pool. It holds only the methods curve/base
@@ -33,7 +31,7 @@ type ICurveBasePool interface {
 }
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	basePool       ICurveBasePool
 	Reserves       []*uint256.Int
 	SwapFee        *uint256.Int
@@ -72,16 +70,12 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 
 	numTokens := len(entityPool.Tokens)
 	tokens := make([]string, numTokens)
-	reserves := make([]*big.Int, numTokens)
+	reserves := make([]uint256.Int, numTokens)
 	uReserves := make([]*uint256.Int, numTokens)
-	multipliers := make([]*big.Int, numTokens)
-	rates := make([]*big.Int, numTokens)
 	for i := range numTokens {
 		tokens[i] = entityPool.Tokens[i].Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
 		uReserves[i] = big256.New(entityPool.Reserves[i])
-		multipliers[i] = bignumber.NewBig10(staticExtra.PrecisionMultipliers[i])
-		rates[i] = bignumber.NewBig10(staticExtra.Rates[i])
+		reserves[i] = *uReserves[i]
 	}
 
 	aPrecision := big256.U1
@@ -98,15 +92,14 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 	}
 
 	sim := &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     entityPool.Address,
-			SwapFee:     bignumber.NewBig10(extraStr.SwapFee),
 			Exchange:    entityPool.Exchange,
 			Type:        entityPool.Type,
 			Tokens:      tokens,
 			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
-		},
+		}},
 		basePool:       basePool,
 		Reserves:       uReserves,
 		SwapFee:        big256.New(extraStr.SwapFee),
@@ -125,7 +118,7 @@ func NewPoolSimulator(entityPool entity.Pool, basePoolMap map[string]pool.IPoolS
 	return sim, nil
 }
 
-func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (t *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *t
 	cloned.Info.Reserves = slices.Clone(t.Info.Reserves)
 	cloned.Reserves = slices.Clone(t.Reserves)
@@ -148,20 +141,17 @@ func (t *PoolSimulator) SetBasePool(basePool pool.IPoolSim) {
 	}
 }
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
-	idxIn, idxOut := t.Info.GetTokenIndex(tokenAmountIn.Token), t.Info.GetTokenIndex(tokenOut)
+	idxIn, idxOut := t.GetTokenIndex(tokenAmountIn.Token), t.GetTokenIndex(tokenOut)
 
 	if idxIn == len(t.Info.Tokens)-1 && idxOut < 0 || idxOut == len(t.Info.Tokens)-1 && idxIn < 0 {
 		return nil, ErrTokenToUnderLyingNotSupported
 	}
 
-	amtIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrAmountInOverflow
-	}
+	amtIn := new(uint256.Int).Set(&tokenAmountIn.Amount)
 	if idxIn >= 0 && idxOut >= 0 {
-		amountOut, fee, err := t.GetDy(
+		amountOut, _, err := t.GetDy(
 			idxIn,
 			idxOut,
 			amtIn,
@@ -169,22 +159,15 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		if err != nil {
 			return nil, err
 		}
-		if amountOut.Sign() > 0 {
-			return &pool.CalcAmountOutResult{
-				TokenAmountOut: &pool.TokenAmount{
-					Token:  tokenOut,
-					Amount: amountOut.ToBig(),
-				},
-				Fee: &pool.TokenAmount{
-					Token:  tokenOut,
-					Amount: fee.ToBig(),
-				},
-				Gas: t.gas.Exchange,
+		if !amountOut.IsZero() {
+			return &pool.CalcAmtOutResult{
+				TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+				Gas:            t.gas.Exchange,
 			}, nil
 		}
 		// Both tokens are direct meta pool tokens; exchange_underlying does not apply.
 		// Do not fall through — that path misroutes idx==maxCoin as a base pool token.
-		return &pool.CalcAmountOutResult{Gas: t.gas.Exchange}, fmt.Errorf("zero output for meta exchange from index %v to %v", idxIn, idxOut)
+		return nil, fmt.Errorf("zero output for meta exchange from index %v to %v", idxIn, idxOut)
 	}
 	// check exchange_underlying
 	var baseInputIndex = t.basePool.GetTokenIndex(tokenAmountIn.Token)
@@ -198,36 +181,26 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 	if idxIn >= 0 && idxOut >= 0 {
 		// get_dy_underlying
-		amountOut, fee, err := t.GetDyUnderlying(
+		amountOut, _, err := t.GetDyUnderlying(
 			idxIn,
 			idxOut,
 			amtIn)
 		if err != nil {
 			return nil, err
 		}
-		if amountOut.Sign() > 0 {
-			return &pool.CalcAmountOutResult{
-				TokenAmountOut: &pool.TokenAmount{
-					Token:  tokenOut,
-					Amount: amountOut.ToBig(),
-				},
-				Fee: &pool.TokenAmount{
-					Token:  tokenOut,
-					Amount: fee.ToBig(),
-				},
-				Gas: t.gas.ExchangeUnderlying,
+		if !amountOut.IsZero() {
+			return &pool.CalcAmtOutResult{
+				TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+				Gas:            t.gas.ExchangeUnderlying,
 			}, nil
-
 		}
 	}
-	return &pool.CalcAmountOutResult{
-		Gas: t.gas.ExchangeUnderlying,
-	}, fmt.Errorf("idxIn %v or idxOut %v is not correct", idxIn, idxOut)
+	return nil, fmt.Errorf("idxIn %v or idxOut %v is not correct", idxIn, idxOut)
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	input, output := params.TokenAmountIn, params.TokenAmountOut
-	inputAmount, _ := uint256.FromBig(input.Amount)
+	inputAmount := new(uint256.Int).Set(&input.Amount)
 	idxIn, idxOut := t.GetTokenIndex(input.Token), t.GetTokenIndex(output.Token)
 	if idxIn >= 0 && idxOut >= 0 {
 		// exchange
@@ -304,7 +277,7 @@ func (t *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 
 func (t *PoolSimulator) GetTokens() []string {
 	var result []string
-	result = append(result, t.GetInfo().Tokens...)
+	result = append(result, t.Info.Tokens...)
 	result = append(result, t.basePool.GetInfo().Tokens...)
 	return result
 }

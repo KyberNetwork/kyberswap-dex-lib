@@ -1,7 +1,6 @@
 package biconomyprop
 
 import (
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -41,11 +41,11 @@ func loadFeed(t *testing.T) *feedResponse {
 
 func rawOf(t *testing.T, fb *feedBoard) rawBoard {
 	t.Helper()
-	rb := rawBoard{Filled: bi(fb.Filled), Remaining: bi(fb.Remaining), ExpiresAt: bi(fb.ExpiresAt),
-		Sizes: []*big.Int{}, Prices: []*big.Int{}}
+	rb := rawBoard{Filled: u(fb.Filled), Remaining: u(fb.Remaining), ExpiresAt: u(fb.ExpiresAt),
+		Sizes: []*uint256.Int{}, Prices: []*uint256.Int{}}
 	for i := range fb.Sizes {
-		rb.Sizes = append(rb.Sizes, bi(fb.Sizes[i]))
-		rb.Prices = append(rb.Prices, bi(fb.Prices[i]))
+		rb.Sizes = append(rb.Sizes, u(fb.Sizes[i]))
+		rb.Prices = append(rb.Prices, u(fb.Prices[i]))
 	}
 	return rb
 }

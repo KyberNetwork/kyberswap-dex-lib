@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"math"
-	"math/big"
 	"time"
+
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -49,9 +51,12 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		return entity.Pool{}, errors.New("failed to decode StaticExtra")
 	}
 
-	var curveRes struct{ Alpha, Beta, Delta, Epsilon, Lambda, TotalSupply *big.Int }
-	var reserves [2]*big.Int
-	var rates [2]*big.Int
+	var curveRes struct {
+		Alpha, Beta, Delta, Epsilon, Lambda *int256.Int
+		TotalSupply                         *uint256.Int
+	}
+	var reserves [2]*uint256.Int
+	var rates [2]*uint256.Int
 	poolAddr := common.HexToAddress(p.Address)
 	request := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI:    stabullPoolABI,
@@ -85,13 +90,21 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		p.BlockNumber = resp.BlockNumber.Uint64()
 	}
 
+	if curveRes.Alpha == nil || curveRes.Beta == nil || curveRes.Delta == nil || curveRes.Epsilon == nil ||
+		curveRes.Lambda == nil || reserves[0] == nil || reserves[1] == nil || rates[0] == nil || rates[1] == nil {
+		return p, errors.New("failed to read pool state")
+	}
+
+	// the curve parameters are non-negative 64.64 values
 	extra := Extra{
-		Alpha:       uint256.MustFromBig(curveRes.Alpha),
-		Beta:        uint256.MustFromBig(curveRes.Beta),
-		Delta:       uint256.MustFromBig(curveRes.Delta),
-		Epsilon:     uint256.MustFromBig(curveRes.Epsilon),
-		Lambda:      uint256.MustFromBig(curveRes.Lambda),
-		OracleRates: [2]*uint256.Int{uint256.MustFromBig(rates[0]), uint256.MustFromBig(rates[1])},
+		CurveParams: CurveParams{
+			Alpha:   i256.UnsafeToUInt256(curveRes.Alpha),
+			Beta:    i256.UnsafeToUInt256(curveRes.Beta),
+			Delta:   i256.UnsafeToUInt256(curveRes.Delta),
+			Epsilon: i256.UnsafeToUInt256(curveRes.Epsilon),
+			Lambda:  i256.UnsafeToUInt256(curveRes.Lambda),
+		},
+		OracleRates: rates,
 	}
 	// oracleRate = baseRate / quoteRate (scaled by precision)
 	extra.OracleRate, _ = new(uint256.Int).MulDivOverflow(extra.OracleRates[0], big256.BONE, extra.OracleRates[1])

@@ -1,9 +1,8 @@
 package apefun
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 // policyRaw decodes LaunchFeeProtectionHook.policies(poolId), field order matching hookABI's outputs. Destination
@@ -20,8 +19,8 @@ type policyRaw struct {
 type poolKeyRaw struct {
 	Currency0   common.Address
 	Currency1   common.Address
-	Fee         *big.Int
-	TickSpacing *big.Int
+	Fee         uint32
+	TickSpacing int32
 	Hooks       common.Address
 }
 
@@ -38,12 +37,12 @@ type launchRaw struct {
 	Distributor      common.Address
 	CreatorTaxBps    uint16
 	LaunchTime       uint64
-	OpeningTick      *big.Int
-	LowerTick        *big.Int
-	UpperTick        *big.Int
-	InitialLiquidity *big.Int
-	MintedInventory  *big.Int
-	MintDust         *big.Int
+	OpeningTick      int32
+	LowerTick        int32
+	UpperTick        int32
+	InitialLiquidity *uint256.Int
+	MintedInventory  *uint256.Int
+	MintDust         *uint256.Int
 	MetadataHash     [32]byte
 	Stage            uint8
 	BuybackVault     common.Address

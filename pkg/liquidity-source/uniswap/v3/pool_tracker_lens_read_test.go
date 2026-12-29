@@ -138,7 +138,7 @@ func quote(t *testing.T, p entity.Pool, tokenIn, tokenOut, amount string) string
 	t.Helper()
 	sim, err := NewPoolSimulator(p, valueobject.ChainIDBase)
 	require.NoError(t, err)
-	out, err := sim.CloneState().(*PoolSimulator).CalcAmountOut(pool.CalcAmountOutParams{
+	out, err := sim.CloneState().(*PoolSimulator).CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bignumber.NewBig10(amount)},
 		TokenOut:      tokenOut,
 	})

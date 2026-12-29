@@ -215,34 +215,36 @@ func (t *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInRe
 	}, nil
 }
 
-// outputWouldGoNegative reports whether the output reserve cannot cover amountOut plus its admin share.
-func (t *PoolSimulator) outputWouldGoNegative(tokenIndexOut int, amountOut *uint256.Int) bool {
-	var share uint256.Int
-	share.Mul(amountOut, t.Info.SwapFee)
-	share.Div(&share, FeeDenominator)
-	share.Mul(&share, t.AdminFee)
-	share.Div(&share, FeeDenominator)
-	var need uint256.Int
-	need.Add(amountOut, &share)
-	return t.Info.Reserves[tokenIndexOut].Cmp(&need) < 0
+// toCToken converts an underlying amount to cToken units, the unit of the reserves.
+func (t *PoolSimulator) toCToken(tokenIndex int, amount *uint256.Int) *uint256.Int {
+	return big256.MulDiv(amount, Bone, t.Rates[tokenIndex])
 }
 
-// UpdateState mirrors the legacy UpdateBalance: the output also loses its admin share of the swap fee.
+// reserveOutDelta is what leaves the output reserve, in cToken units: amountOut plus its admin share of the fee.
+func (t *PoolSimulator) reserveOutDelta(tokenIndexOut int, amountOut *uint256.Int) *uint256.Int {
+	var need uint256.Int
+	need.Mul(amountOut, t.Info.SwapFee)
+	need.Div(&need, FeeDenominator)
+	need.Mul(&need, t.AdminFee)
+	need.Div(&need, FeeDenominator)
+	need.Add(&need, amountOut)
+	return t.toCToken(tokenIndexOut, &need)
+}
+
+// outputWouldGoNegative reports whether the output reserve cannot cover amountOut plus its admin share.
+func (t *PoolSimulator) outputWouldGoNegative(tokenIndexOut int, amountOut *uint256.Int) bool {
+	return t.Info.Reserves[tokenIndexOut].Lt(t.reserveOutDelta(tokenIndexOut, amountOut))
+}
+
+// UpdateState moves the reserves; the output also loses its admin share of the swap fee.
 // A reserve that would go negative returns ErrNegativeResult before any write.
 func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
-	var outputAmount, adminShare uint256.Int
-	outputAmount.Set(&params.TokenAmountOut.Amount)
-	adminShare.Mul(&outputAmount, t.Info.SwapFee)
-	adminShare.Div(&adminShare, FeeDenominator)
-	adminShare.Mul(&adminShare, t.AdminFee)
-	adminShare.Div(&adminShare, FeeDenominator)
-	outputAmount.Add(&outputAmount, &adminShare)
 	for i := range t.Info.Tokens {
 		if t.Info.Tokens[i] == params.TokenAmountIn.Token {
-			t.Info.Reserves[i] = new(uint256.Int).Add(t.Info.Reserves[i], &params.TokenAmountIn.Amount)
+			t.Info.Reserves[i] = new(uint256.Int).Add(t.Info.Reserves[i], t.toCToken(i, &params.TokenAmountIn.Amount))
 		}
 		if t.Info.Tokens[i] == params.TokenAmountOut.Token {
-			t.Info.Reserves[i] = new(uint256.Int).Sub(t.Info.Reserves[i], &outputAmount)
+			t.Info.Reserves[i] = new(uint256.Int).Sub(t.Info.Reserves[i], t.reserveOutDelta(i, &params.TokenAmountOut.Amount))
 		}
 	}
 }

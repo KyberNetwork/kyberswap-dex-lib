@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func bi(s string) *big.Int {
@@ -34,7 +35,7 @@ func TestCalcAmountOutMatchesDeployedQuoter(t *testing.T) {
 		{"50000000000000000000", "66488785224847905693018"},
 	}
 	for _, tc := range xToY {
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: bi(tc.in)},
 			TokenOut:      sim.Info.Tokens[1],
 		})
@@ -54,7 +55,7 @@ func TestCalcAmountOutMatchesDeployedQuoter(t *testing.T) {
 		{"100000000000000000000000", "33244392612423952846"},
 	}
 	for _, tc := range yToX {
-		res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: bi(tc.in)},
 			TokenOut:      sim.Info.Tokens[0],
 		})
@@ -91,13 +92,13 @@ func TestGetAmountOutRealMarket(t *testing.T) {
 func TestCalcAmountOutRejectsUnknownTokenAndZeroAmount(t *testing.T) {
 	sim := newTestSimulator(t, "100000000000000000000", "200000000000000000000000", 10, 30)
 
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0x0000000000000000000000000000000000000099", Amount: big.NewInt(1e18)},
 		TokenOut:      sim.Info.Tokens[1],
 	})
 	require.ErrorIs(t, err, ErrInvalidToken)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: big.NewInt(0)},
 		TokenOut:      sim.Info.Tokens[1],
 	})
@@ -110,7 +111,7 @@ func TestUpdateBalanceMovesReservesAndCloneIsolates(t *testing.T) {
 
 	amountIn, amountOut := big.NewInt(1e18), bi("1972361223047609121719")
 	// Without SwapInfo the gross input is added.
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: sim.Info.Tokens[0], Amount: amountIn},
 		TokenAmountOut: pool.TokenAmount{Token: sim.Info.Tokens[1], Amount: amountOut},
 	})
@@ -122,16 +123,16 @@ func TestUpdateBalanceMovesReservesAndCloneIsolates(t *testing.T) {
 }
 
 // quoteAndApply quotes a swap and applies it with the SwapInfo like the router does.
-func quoteAndApply(t *testing.T, sim *PoolSimulator, xIn bool, in string) *pool.CalcAmountOutResult {
+func quoteAndApply(t *testing.T, sim *PoolSimulator, xIn bool, in string) *testutil.CalcAmountOutResult {
 	t.Helper()
 	tokenIn, tokenOut := sim.Info.Tokens[1], sim.Info.Tokens[0]
 	if xIn {
 		tokenIn, tokenOut = tokenOut, tokenIn
 	}
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bi(in)}, TokenOut: tokenOut})
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bi(in)},
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: bi(in)},
 		TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
 	return res
 }
@@ -212,14 +213,14 @@ func TestSellAfterBuyMatchesChain(t *testing.T) {
 	tokenX, tokenY := sim.Info.Tokens[0], sim.Info.Tokens[1]
 
 	buyIn := bi("100000000000000")
-	buy, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	buy, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenY, Amount: buyIn}, TokenOut: tokenX})
 	require.NoError(t, err)
 	require.Equal(t, "7942941019685519127495", buy.TokenAmountOut.Amount.String())
 
 	sellIn := bi("7942941019685519127494") // buy output minus the executor's 1 wei
 	sell := func(s *PoolSimulator) string {
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokenX, Amount: sellIn}, TokenOut: tokenY})
 		require.NoError(t, err)
 		return res.TokenAmountOut.Amount.String()

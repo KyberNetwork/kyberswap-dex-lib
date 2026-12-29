@@ -1,20 +1,19 @@
 package spendle
 
 import (
-	"math/big"
 	"slices"
 
 	"github.com/goccy/go-json"
-	"github.com/samber/lo"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolSimulator struct {
-	pool.Pool
-	UnstakeNumerator *big.Int
+	pool.Sim
+	UnstakeNumerator uint256.Int
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -24,66 +23,66 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 
-	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
-		UnstakeNumerator: big.NewInt(POne.Int64() - int64(extra.InstantUnstakeFeeRate)),
-	}, nil
+	s := &PoolSimulator{
+		Sim: sim,
+	}
+	if _, underflow := s.UnstakeNumerator.SubOverflow(POne, uint256.NewInt(extra.InstantUnstakeFeeRate)); underflow {
+		return nil, ErrInvalidAmount
+	}
+	return s, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexOut, amtOut := p.GetTokenIndex(param.TokenOut), param.TokenAmountIn.Amount
 	if indexOut == 0 {
-		amtOut = bignumber.MulDivDown(new(big.Int), amtOut, p.UnstakeNumerator, POne)
+		big256.MulDivDown(&amtOut, &amtOut, &p.UnstakeNumerator, POne)
 	}
-	if amtOut.Cmp(p.GetReserves()[indexOut]) > 0 {
+	if amtOut.Gt(&p.Info.Reserves[indexOut]) {
 		return nil, ErrInvalidAmount
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: amtOut},
-		Fee:            &pool.TokenAmount{Token: param.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: amtOut},
 		Gas:            gasUnstake,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	indexOut := p.GetTokenIndex(param.TokenAmountOut.Token)
 	amount := param.TokenAmountOut.Amount
-	if amount.Cmp(p.GetReserves()[indexOut]) > 0 {
+	if amount.Gt(&p.Info.Reserves[indexOut]) {
 		return nil, ErrInvalidAmount
 	}
 	if indexOut == 0 {
-		amount = bignumber.MulDivUp(new(big.Int), amount, POne, p.UnstakeNumerator)
+		if p.UnstakeNumerator.IsZero() {
+			return nil, ErrInvalidAmount
+		}
+		big256.MulDivUp(&amount, &amount, POne, &p.UnstakeNumerator)
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: param.TokenIn, Amount: amount},
-		Fee:           &pool.TokenAmount{Token: param.TokenIn, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: param.TokenIn, Amount: amount},
 		Gas:           gasUnstake,
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(param pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(param pool.UpdateStateParams) {
 	tokenAmtIn, tokenAmtOut := param.TokenAmountIn, param.TokenAmountOut
 	inIndex, outIndex := p.GetTokenIndex(tokenAmtIn.Token), p.GetTokenIndex(tokenAmtOut.Token)
-	p.Info.Reserves = slices.Clone(p.Info.Reserves)
-	p.Info.Reserves[inIndex] = new(big.Int).Add(p.Info.Reserves[inIndex], tokenAmtIn.Amount)
-	p.Info.Reserves[outIndex] = new(big.Int).Sub(p.Info.Reserves[outIndex], tokenAmtOut.Amount)
+	in, out := &p.Info.Reserves[inIndex], &p.Info.Reserves[outIndex]
+	in.Add(in, &tokenAmtIn.Amount)
+	out.Sub(out, &tokenAmtOut.Amount) // CalcAmtOut/In cap the output at the reserve
 }
 
 func (p *PoolSimulator) GetMetaInfo(_, _ string) any {

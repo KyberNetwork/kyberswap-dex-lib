@@ -251,7 +251,7 @@ func TestApplyFlapSellTax_Copies(t *testing.T) {
 	info := &tokentax.TaxInfo{Token: flapToken, BuyTaxBps: bps(300), SellTaxBps: bps(300), NextCheckAt: 5,
 		CheckInterval: 7200}
 	got := applyFlapSellTax(context.Background(), n.Client(), big.NewInt(100), flapPair,
-		[2]string{flapQuote, flapToken}, [2]*big.Int{big.NewInt(1000), big.NewInt(1000)}, info)
+		[2]string{flapQuote, flapToken}, [2]*uint256.Int{uint256.NewInt(1000), uint256.NewInt(1000)}, info)
 	assert.Equal(t, bps(493), got.SellTaxBps)
 	assert.Equal(t, &tokentax.TaxInfo{Token: flapToken, BuyTaxBps: bps(300), SellTaxBps: bps(300), NextCheckAt: 5,
 		CheckInterval: 7200}, info)

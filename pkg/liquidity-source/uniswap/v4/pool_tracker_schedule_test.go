@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	gojson "github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -80,7 +81,7 @@ func aggregateStubAt(t *testing.T, calls *atomic.Int32, block *atomic.Uint64) *h
 
 func schedulePool(t *testing.T, hook common.Address, timestamp int64) entity.Pool {
 	extra, err := gojson.Marshal(Extra{Extra: &uniswapv3.Extra{
-		Liquidity: big.NewInt(1), SqrtPriceX96: big.NewInt(1), Tick: big.NewInt(0),
+		Liquidity: uint256.NewInt(1), SqrtPriceX96: uint256.NewInt(1), Tick: new(int),
 	}})
 	require.NoError(t, err)
 	return entity.Pool{

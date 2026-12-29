@@ -1,8 +1,6 @@
 package stable
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -31,20 +29,20 @@ type StaticExtra struct {
 
 type PoolTokens struct {
 	Tokens          []common.Address
-	Balances        []*big.Int
-	LastChangeBlock *big.Int
+	Balances        []*uint256.Int
+	LastChangeBlock *uint256.Int
 }
 
 type PausedState struct {
 	Paused              bool
-	PauseWindowEndTime  *big.Int
-	BufferPeriodEndTime *big.Int
+	PauseWindowEndTime  *uint256.Int
+	BufferPeriodEndTime *uint256.Int
 }
 
 type AmplificationParameter struct {
-	Value      *big.Int
+	Value      *uint256.Int
 	IsUpdating bool
-	Precision  *big.Int
+	Precision  *uint256.Int
 }
 
 type PoolMetaInfo struct {
@@ -56,11 +54,11 @@ type PoolMetaInfo struct {
 }
 
 type rpcRes struct {
-	Amp                       *big.Int
+	Amp                       *uint256.Int
 	PoolTokens                PoolTokens
-	SwapFeePercentage         *big.Int
-	ProtocolSwapFeePercentage *big.Int
-	ScalingFactors            []*big.Int
+	SwapFeePercentage         *uint256.Int
+	ProtocolSwapFeePercentage *uint256.Int
+	ScalingFactors            []*uint256.Int
 	PausedState               PausedState
 	BlockNumber               uint64
 }

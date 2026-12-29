@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
@@ -96,8 +97,8 @@ func (d *PoolsListUpdater) processBatch(poolItems []PoolItem) ([]entity.Pool, er
 		}
 
 		extra := Extra{
-			TokensPerStEth: big.NewInt(0),
-			StEthPerToken:  big.NewInt(0),
+			TokensPerStEth: new(uint256.Int),
+			StEthPerToken:  new(uint256.Int),
 		}
 		extraBytes, err := json.Marshal(extra)
 		if err != nil {

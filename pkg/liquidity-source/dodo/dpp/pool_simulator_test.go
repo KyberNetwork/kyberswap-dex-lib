@@ -149,8 +149,8 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx+1), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			amountOut, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			amountOut, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{
 						Token:  tc.tokenIn,
 						Amount: tc.amountIn,
@@ -168,7 +168,6 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			assert.Equalf(t, tc.tokenOut, amountOut.TokenAmountOut.Token, "expected token in %v, got %v", tc.tokenOut, amountOut.TokenAmountOut.Token)
 			assert.Equalf(t, tc.expectedAmountOut, amountOut.TokenAmountOut.Amount, "expected amount in %v, got %v", tc.expectedAmountOut.String(), amountOut.TokenAmountOut.Amount.String())
 			assert.Equalf(t, tc.expectedRemainingAmountIn.String(), amountOut.RemainingTokenAmountIn.Amount.String(), "expected remaining amount in %v, got %v", tc.expectedRemainingAmountIn.String(), amountOut.RemainingTokenAmountIn.Amount.String())
-			assert.Equalf(t, tc.expectedFee, amountOut.Fee.Amount, "expected fee %v, got %v", tc.expectedFee, amountOut.Fee.Amount)
 		})
 	}
 }
@@ -184,7 +183,7 @@ func TestPoolSimulator_MinSwapAmount(t *testing.T) {
 	sim, err := NewPoolSimulator(poolEntity)
 	require.NoError(t, err)
 
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
 			Amount: bignumber.NewBig10("786892"),
@@ -193,7 +192,7 @@ func TestPoolSimulator_MinSwapAmount(t *testing.T) {
 	})
 	require.ErrorIs(t, err, shared.ErrQuoteSwapAmountTooSmall)
 
-	amountOut, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	amountOut, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{
 			Token:  "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e",
 			Amount: bignumber.NewBig10("1000000"),
@@ -235,8 +234,8 @@ func sLGNSPool(t *testing.T, tmpl, baseBalance, quoteBalance string) *PoolSimula
 	return sim
 }
 
-func sell(sim *PoolSimulator, tokenIn, tokenOut string, amountIn int64) (*pool.CalcAmountOutResult, error) {
-	return sim.CalcAmountOut(pool.CalcAmountOutParams{
+func sell(sim *PoolSimulator, tokenIn, tokenOut string, amountIn int64) (*testutil.CalcAmountOutResult, error) {
+	return sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: big.NewInt(amountIn)},
 		TokenOut:      tokenOut,
 	})
@@ -282,15 +281,15 @@ func TestPoolSimulator_UnsyncedBalance(t *testing.T) {
 		sim := sLGNSPool(t, sLGNSPool2, "30619877020013478", "500020")
 		got, err := sell(sim, sLGNS, wmatic, 113203)
 		require.NoError(t, err)
-		sim.UpdateBalance(pool.UpdateBalanceParams{
-			TokenAmountIn: pool.TokenAmount{Token: sLGNS, Amount: big.NewInt(113203)}, TokenAmountOut: *got.TokenAmountOut, Fee: *got.Fee, SwapInfo: got.SwapInfo,
+		sim.UpdateBalance(testutil.UpdateBalanceParams{
+			TokenAmountIn: pool.TokenAmount{Token: sLGNS, Amount: big.NewInt(113203)}, TokenAmountOut: *got.TokenAmountOut, SwapInfo: got.SwapInfo,
 		})
 
 		synced := sLGNSPool(t, sLGNSPool2, "", "")
 		want, err := sell(synced, sLGNS, wmatic, 213203)
 		require.NoError(t, err)
-		synced.UpdateBalance(pool.UpdateBalanceParams{
-			TokenAmountIn: pool.TokenAmount{Token: sLGNS, Amount: big.NewInt(213203)}, TokenAmountOut: *want.TokenAmountOut, Fee: *want.Fee, SwapInfo: want.SwapInfo,
+		synced.UpdateBalance(testutil.UpdateBalanceParams{
+			TokenAmountIn: pool.TokenAmount{Token: sLGNS, Amount: big.NewInt(213203)}, TokenAmountOut: *want.TokenAmountOut, SwapInfo: want.SwapInfo,
 		})
 
 		assert.Equal(t, synced.Info.Reserves, sim.Info.Reserves)

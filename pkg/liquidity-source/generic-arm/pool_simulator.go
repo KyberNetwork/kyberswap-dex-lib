@@ -1,10 +1,8 @@
 package genericarm
 
 import (
-	"math/big"
 	"slices"
 
-	"github.com/KyberNetwork/blockchain-toolkit/number"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -13,11 +11,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	TradeRate0             *uint256.Int
 	TradeRate1             *uint256.Int
 	PriceScale             *uint256.Int
@@ -40,15 +37,13 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      lo.Map(p.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(p.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:                    sim,
 		supportedSwapType:      extra.SwapTypes,
 		armType:                extra.ArmType,
 		hasWithdrawalQueue:     extra.HasWithdrawalQueue,
@@ -64,7 +59,7 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenAmountIn = param.TokenAmountIn
 		tokenOut      = param.TokenOut
@@ -75,12 +70,9 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &tokenAmountIn.Amount
 
-	if amountIn.Cmp(number.Zero) <= 0 {
+	if amountIn.IsZero() {
 		return nil, ErrInsufficientInputAmount
 	}
 
@@ -104,7 +96,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrUnsupportedArmType
 	}
 
-	reserveOut := uint256.MustFromBig(p.Info.Reserves[indexOut])
+	reserveOut := p.Info.Reserves[indexOut].Clone()
 	if p.hasWithdrawalQueue && common.HexToAddress(tokenOut).Cmp(p.LiquidityAsset) == 0 {
 		//uint256 outstandingWithdrawals = withdrawsQueued - withdrawsClaimed;
 		//amount + outstandingWithdrawals <= IERC20(liquidityAsset).balanceOf(address(this)),
@@ -115,14 +107,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInsufficientLiquidity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: big.NewInt(0),
+			Amount: *amountOut,
 		},
 		Gas: int64(lo.Ternary(swapType == ZeroToOne, p.gas.ZeroToOne, p.gas.OneToZero)),
 	}, nil
@@ -132,8 +120,8 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 // swaps between the liquidity asset (index 0) and one of its N base assets (indices 1..N) - a star
 // topology, no base-to-base swaps - each priced and converted independently via baseAssetConfigs().
 func (p *PoolSimulator) calcAmountOutPricable4626(
-	tokenAmountIn pool.TokenAmount, tokenOut string, indexIn, indexOut int, amountIn *uint256.Int,
-) (*pool.CalcAmountOutResult, error) {
+	tokenAmountIn pool.TokenAmt, tokenOut string, indexIn, indexOut int, amountIn *uint256.Int,
+) (*pool.CalcAmtOutResult, error) {
 	if (indexIn == 0) == (indexOut == 0) {
 		// Either both sides are the liquidity asset (indexIn == indexOut == 0, invalid) or neither
 		// side is (a base-to-base swap, unsupported on-chain).
@@ -165,7 +153,7 @@ func (p *PoolSimulator) calcAmountOutPricable4626(
 		return nil, ErrInsufficientLiquidity
 	}
 
-	reserveOut := uint256.MustFromBig(p.Info.Reserves[indexOut])
+	reserveOut := p.Info.Reserves[indexOut].Clone()
 	if p.hasWithdrawalQueue && indexOut == 0 {
 		reserveOut.Sub(reserveOut, p.WithdrawsQueued).Add(reserveOut, p.WithdrawsClaimed)
 	}
@@ -173,14 +161,10 @@ func (p *PoolSimulator) calcAmountOutPricable4626(
 		return nil, ErrInsufficientLiquidity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: big.NewInt(0),
+			Amount: *amountOut,
 		},
 		Gas: int64(lo.Ternary(indexIn == 0, p.gas.ZeroToOne, p.gas.OneToZero)),
 	}, nil
@@ -219,14 +203,14 @@ func scaleDecimals(out, amount *uint256.Int, fromDecimals, toDecimals uint8) *ui
 	return out.Div(amount, big256.TenPow(fromDecimals-toDecimals))
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	cloned.BaseAssets = slices.Clone(p.BaseAssets)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn, indexOut := p.GetTokenIndex(params.TokenAmountIn.Token), p.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
@@ -245,25 +229,25 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			baseIdx = indexOut - 1
 		}
 		if baseIdx >= 0 && baseIdx < len(p.BaseAssets) {
-			if output, overflow := uint256.FromBig(params.TokenAmountOut.Amount); !overflow {
-				cfg := p.BaseAssets[baseIdx]
-				if indexIn == 0 {
-					cfg.SellLiquidityRemaining = consumeLiquidityRemaining(cfg.SellLiquidityRemaining, output)
-				} else {
-					cfg.BuyLiquidityRemaining = consumeLiquidityRemaining(cfg.BuyLiquidityRemaining, output)
-				}
-				p.BaseAssets[baseIdx] = cfg
+			output := &params.TokenAmountOut.Amount
+			cfg := p.BaseAssets[baseIdx]
+			if indexIn == 0 {
+				cfg.SellLiquidityRemaining = consumeLiquidityRemaining(cfg.SellLiquidityRemaining, output)
+			} else {
+				cfg.BuyLiquidityRemaining = consumeLiquidityRemaining(cfg.BuyLiquidityRemaining, output)
 			}
+			p.BaseAssets[baseIdx] = cfg
 		}
 	}
 
-	p.Info.Reserves[indexIn] = new(big.Int).Add(p.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	p.Info.Reserves[indexOut] = new(big.Int).Sub(p.Info.Reserves[indexOut], params.TokenAmountOut.Amount)
+	in, out := &p.Info.Reserves[indexIn], &p.Info.Reserves[indexOut]
+	in.Add(in, &params.TokenAmountIn.Amount)
+	out.Sub(out, &params.TokenAmountOut.Amount) // CalcAmtOut keeps amountOut below the reserve
 }
 
 // consumeLiquidityRemaining mirrors the on-chain decrement (remaining -= amountOut) copy-on-write:
 // it returns the new counter value without mutating the input. The saturating guard only protects
-// against uint256 wrap when UpdateBalance is fed amounts that were never quoted (a CalcAmountOut-
+// against uint256 wrap when UpdateState is fed amounts that were never quoted (a CalcAmtOut-
 // derived output always passed the Gt check against this same counter).
 func consumeLiquidityRemaining(remaining, output *uint256.Int) *uint256.Int {
 	if remaining == nil {

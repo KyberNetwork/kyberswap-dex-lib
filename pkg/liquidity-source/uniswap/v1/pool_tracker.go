@@ -9,6 +9,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -113,8 +114,8 @@ func (d *PoolTracker) getReserves(
 	poolAddress string,
 	tokens []*entity.PoolToken,
 	overrides map[common.Address]gethclient.OverrideAccount,
-) ([]*big.Int, *big.Int, error) {
-	var reserves = make([]*big.Int, len(tokens))
+) ([]*uint256.Int, *big.Int, error) {
+	var reserves = make([]*uint256.Int, len(tokens))
 
 	req := d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)
 

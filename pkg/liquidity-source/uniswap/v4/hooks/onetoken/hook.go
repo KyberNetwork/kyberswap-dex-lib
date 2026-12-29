@@ -13,7 +13,6 @@ package onetoken
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -61,11 +60,11 @@ type Hook struct {
 // (nothing to price), so we refuse rather than quote it fee-free.
 func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawMessage, error) {
 	var (
-		launchTime  = new(big.Int)
+		launchTime  uint256.Int
 		overrideRaw uint16
 		feeBps      uint16
 		snipeTax    uint16
-		snipeWindow = new(big.Int)
+		snipeWindow uint256.Int
 	)
 	poolID := common.HexToHash(param.Pool.Address)
 	target := hexutil.Encode(param.HookAddress[:])
@@ -78,7 +77,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	if _, err := req.Aggregate(); err != nil {
 		return nil, err
 	}
-	if launchTime.Sign() == 0 {
+	if launchTime.IsZero() {
 		return nil, ErrNotLaunched
 	}
 
@@ -90,8 +89,8 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	h.Extra = Extra{
 		FeeBps:      int64(feeBps),
 		SnipeTaxBps: int64(snipeTax),
-		SnipeWindow: snipeWindow.Int64(),
-		LaunchTime:  launchTime.Int64(),
+		SnipeWindow: int64(snipeWindow.Uint64()),
+		LaunchTime:  int64(launchTime.Uint64()),
 		OverrideBps: overrideBps,
 	}
 	return json.Marshal(h)

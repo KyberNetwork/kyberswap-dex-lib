@@ -5,13 +5,16 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	pooltracker "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	pooltracker "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
 )
 
 type PoolTracker struct {
@@ -76,8 +79,8 @@ func (t *PoolTracker) GetNewPoolState(
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
 	p.Reserves = []string{
-		baseReserve.String(),  // Base token available to buy (from asks)
-		quoteReserve.String(), // Quote token available to buy (from bids)
+		baseReserve.Dec(),  // Base token available to buy (from asks)
+		quoteReserve.Dec(), // Quote token available to buy (from bids)
 	}
 
 	if t.blockNumber != nil {
@@ -92,14 +95,14 @@ func (t *PoolTracker) GetNewPoolState(
 func (t *PoolTracker) getOrderBook(ctx context.Context, orderBookAddr string) (OrderBook, error) {
 	maxCount := uint32(maxOrderBookLevels)
 
-	var bestBidOffer *big.Int
+	var bestBidOffer *uint256.Int
 
 	orderBook := OrderBook{
 		Bids: make([]OrderBookLevel, 0, maxCount),
 		Asks: make([]OrderBookLevel, 0, maxCount),
 	}
 
-	decodeLevels := func(raw []*big.Int, out *[]OrderBookLevel) uint64 {
+	decodeLevels := func(raw []*uint256.Int, out *[]OrderBookLevel) uint64 {
 		if len(raw) == 0 || raw[0] == nil {
 			return 0
 		}
@@ -114,14 +117,14 @@ func (t *PoolTracker) getOrderBook(ctx context.Context, orderBookAddr string) (O
 		decoded := 0
 		for i := 1; i <= bucketCount && decoded < count; i++ {
 			p1, q1, p2, q2 := decodeDepthChartBucket(raw[i])
-			if p1.Sign() > 0 && q1.Sign() > 0 {
+			if !p1.IsZero() && !q1.IsZero() {
 				*out = append(*out, OrderBookLevel{Price: p1, Quantity: q1})
 			}
 			decoded++
 			if decoded >= count {
 				break
 			}
-			if p2.Sign() > 0 && q2.Sign() > 0 {
+			if !p2.IsZero() && !q2.IsZero() {
 				*out = append(*out, OrderBookLevel{Price: p2, Quantity: q2})
 			}
 			decoded++
@@ -136,7 +139,7 @@ func (t *PoolTracker) getOrderBook(ctx context.Context, orderBookAddr string) (O
 	needBestBidOffer := true
 
 	for !buyDone || !sellDone || needBestBidOffer {
-		var buyRaw, sellRaw []*big.Int
+		var buyRaw, sellRaw []*uint256.Int
 		req := t.ethrpcClient.NewRequest().SetContext(ctx)
 
 		if needBestBidOffer {
@@ -192,12 +195,12 @@ func (t *PoolTracker) getOrderBook(ctx context.Context, orderBookAddr string) (O
 	}
 
 	// When depth charts gave no levels, use best bid/ask from bestBidOffer
-	if (len(orderBook.Bids) == 0 || len(orderBook.Asks) == 0) && bestBidOffer != nil && bestBidOffer.Sign() > 0 {
+	if (len(orderBook.Bids) == 0 || len(orderBook.Asks) == 0) && bestBidOffer != nil && !bestBidOffer.IsZero() {
 		sellPrice, sellQty, buyPrice, buyQty := decodeBestBidOffer(bestBidOffer)
-		if len(orderBook.Bids) == 0 && buyPrice != nil && buyPrice.Sign() > 0 && buyQty != nil && buyQty.Sign() > 0 {
+		if len(orderBook.Bids) == 0 && buyPrice != nil && !buyPrice.IsZero() && buyQty != nil && !buyQty.IsZero() {
 			orderBook.Bids = append(orderBook.Bids, OrderBookLevel{Price: buyPrice, Quantity: buyQty})
 		}
-		if len(orderBook.Asks) == 0 && sellPrice != nil && sellPrice.Sign() > 0 && sellQty != nil && sellQty.Sign() > 0 {
+		if len(orderBook.Asks) == 0 && sellPrice != nil && !sellPrice.IsZero() && sellQty != nil && !sellQty.IsZero() {
 			orderBook.Asks = append(orderBook.Asks, OrderBookLevel{Price: sellPrice, Quantity: sellQty})
 		}
 	}
@@ -205,10 +208,10 @@ func (t *PoolTracker) getOrderBook(ctx context.Context, orderBookAddr string) (O
 	return orderBook, nil
 }
 
-func (t *PoolTracker) fetchDynamicParams(ctx context.Context, poolAddress string) (*big.Int, *big.Int, *big.Int, bool, *big.Int, error) {
-	var orderBookConfigPacked *big.Int
+func (t *PoolTracker) fetchDynamicParams(ctx context.Context, poolAddress string) (*uint256.Int, *uint256.Int, *uint256.Int, bool, *uint256.Int, error) {
+	var orderBookConfigPacked *uint256.Int
 	var isHalted bool
-	var minOrderQuantity *big.Int
+	var minOrderQuantity *uint256.Int
 
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{
@@ -244,7 +247,7 @@ func (t *PoolTracker) fetchDynamicParams(ctx context.Context, poolAddress string
 	return takerFeeRaw, fromMaxFee, toMaxFee, isHalted, minOrderQuantity, nil
 }
 
-func (t *PoolTracker) calculateLiquidity(orderBook OrderBook, staticExtra StaticExtra, tokens []*entity.PoolToken) (*big.Int, *big.Int) {
+func (t *PoolTracker) calculateLiquidity(orderBook OrderBook, staticExtra StaticExtra, tokens []*entity.PoolToken) (*uint256.Int, *uint256.Int) {
 	buyDec := uint8(18)
 	payDec := uint8(18)
 	if len(tokens) >= 2 {
@@ -252,8 +255,8 @@ func (t *PoolTracker) calculateLiquidity(orderBook OrderBook, staticExtra Static
 		payDec = tokens[1].Decimals
 	}
 
-	baseReserve := new(big.Int)
-	quoteReserve := new(big.Int)
+	baseReserve := new(uint256.Int)
+	quoteReserve := new(uint256.Int)
 
 	// Reserves[0] (Base) is what taker can GET = sum of asks
 	for _, ask := range orderBook.Asks {
@@ -263,7 +266,7 @@ func (t *PoolTracker) calculateLiquidity(orderBook OrderBook, staticExtra Static
 
 	// Reserves[1] (Quote) is what taker can GET = sum of (bids * prices)
 	for _, bid := range orderBook.Bids {
-		quoteAmount := new(big.Int).Mul(bid.Quantity, bid.Price)
+		quoteAmount := new(uint256.Int).Mul(bid.Quantity, bid.Price)
 		quoteAmount.Div(quoteAmount, PricePrecisionMultiplier)
 		quoteAmountRaw := scaleAmountDecimals(quoteAmount, staticExtra.BuyTokenPositionDecimals, payDec)
 		quoteReserve.Add(quoteReserve, quoteAmountRaw)

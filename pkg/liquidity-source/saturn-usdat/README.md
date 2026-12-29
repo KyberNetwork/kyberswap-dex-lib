@@ -14,7 +14,7 @@ address = USDat, tokens `[USDC, USDat]`; only USDC -> USDat exists on-chain (the
 `SwapFacility.swap(USDC, USDat, amount, recipient)` wraps USDC with no fee. The simulator ports
 `MultiMint._convertAmounts` (floor when scaling down, checked multiply when scaling up) and the
 cap check `assetCap >= assetBalanceOf + amount`. Decimals dust is refunded and returned as
-`RemainingTokenAmountIn`. `UpdateBalance` adds the pulled USDC to `assetBalanceOf`.
+`RemainingTokenAmountIn`. `UpdateState` adds the pulled USDC to `assetBalanceOf`.
 
 The tracker reads the cap, balance, decimals, allowed-asset, pause and approved-extension flags in
 one multicall. Reserves report the remaining capacity on both sides, or zero when a flag would

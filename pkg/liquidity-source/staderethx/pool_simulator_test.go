@@ -9,6 +9,7 @@ import (
 
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
@@ -16,16 +17,16 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	testCases := []struct {
 		name              string
 		poolSimulator     *PoolSimulator
-		param             poolpkg.CalcAmountOutParams
+		param             testutil.CalcAmountOutParams
 		expectedAmountOut *big.Int
 		expectedError     error
 	}{
 		{
 			name: "it should return correct amount",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, ETHx},
-				},
+				}},
 				paused:          false,
 				minDeposit:      uint256.MustFromDecimal("100000000000000"),
 				maxDeposit:      uint256.MustFromDecimal("10000000000000000000000"),
@@ -33,7 +34,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalETHXSupply: uint256.MustFromDecimal("118600315516947203976686"),
 				totalETHBalance: uint256.MustFromDecimal("123620470619443769071059"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("10000000000000000000000"),
 					Token:  WETH,
@@ -45,9 +46,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return correct amount",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, ETHx},
-				},
+				}},
 				paused:          false,
 				minDeposit:      uint256.MustFromDecimal("100000000000000"),
 				maxDeposit:      uint256.MustFromDecimal("10000000000000000000000"),
@@ -55,7 +56,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalETHXSupply: uint256.MustFromDecimal("118600315516947203976686"),
 				totalETHBalance: uint256.MustFromDecimal("123620470619443769071059"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("10000000023132132100"),
 					Token:  WETH,
@@ -67,9 +68,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return ErrInvalidDepositAmount when amountIn > maxDeposit",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, ETHx},
-				},
+				}},
 				paused:          false,
 				minDeposit:      uint256.MustFromDecimal("100000000000000"),
 				maxDeposit:      uint256.MustFromDecimal("10000000000000000000000"),
@@ -77,7 +78,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalETHXSupply: uint256.MustFromDecimal("118600315516947203976686"),
 				totalETHBalance: uint256.MustFromDecimal("123620470619443769071059"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("10000000000000000000001"),
 					Token:  WETH,
@@ -89,9 +90,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return ErrInvalidDepositAmount when amountIn < minDeposit",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, ETHx},
-				},
+				}},
 				paused:          false,
 				minDeposit:      uint256.MustFromDecimal("100000000000000"),
 				maxDeposit:      uint256.MustFromDecimal("10000000000000000000000"),
@@ -99,7 +100,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalETHXSupply: uint256.MustFromDecimal("118600315516947203976686"),
 				totalETHBalance: uint256.MustFromDecimal("123620470619443769071059"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("99999999999999"),
 					Token:  WETH,
@@ -111,9 +112,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return ErrInvalidTokenIn",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, ETHx},
-				},
+				}},
 				paused:          false,
 				minDeposit:      uint256.MustFromDecimal("100000000000000"),
 				maxDeposit:      uint256.MustFromDecimal("10000000000000000000000"),
@@ -121,7 +122,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalETHXSupply: uint256.MustFromDecimal("118600315516947203976686"),
 				totalETHBalance: uint256.MustFromDecimal("123620470619443769071059"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("99999999999999"),
 					Token:  ETHx,
@@ -133,9 +134,9 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		{
 			name: "it should return ErrInvalidTokenOut",
 			poolSimulator: &PoolSimulator{
-				Info: poolpkg.PoolInfo{
+				Sim: poolpkg.Sim{Info: poolpkg.SimInfo{
 					Tokens: []string{WETH, ETHx},
-				},
+				}},
 				paused:          false,
 				minDeposit:      uint256.MustFromDecimal("100000000000000"),
 				maxDeposit:      uint256.MustFromDecimal("10000000000000000000000"),
@@ -143,7 +144,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				totalETHXSupply: uint256.MustFromDecimal("118600315516947203976686"),
 				totalETHBalance: uint256.MustFromDecimal("123620470619443769071059"),
 			},
-			param: poolpkg.CalcAmountOutParams{
+			param: testutil.CalcAmountOutParams{
 				TokenAmountIn: poolpkg.TokenAmount{
 					Amount: bignumber.NewBig("99999999999999"),
 					Token:  WETH,
@@ -156,7 +157,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.poolSimulator.CalcAmountOut(tc.param)
+			result, err := testutil.LegacySim{IPoolSim: tc.poolSimulator}.CalcAmountOut(tc.param)
 
 			assert.Equal(t, tc.poolSimulator.CanSwapTo(tc.poolSimulator.Info.Tokens[0]), []string{})
 			assert.Equal(t, tc.poolSimulator.CanSwapTo(tc.poolSimulator.Info.Tokens[1]), []string{WETH})

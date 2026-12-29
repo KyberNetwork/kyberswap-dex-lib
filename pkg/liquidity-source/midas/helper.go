@@ -1,11 +1,7 @@
 package midas
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/logger"
-	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 )
 
 func newVault(state *VaultState, vaultType VaultType, tokenDecimals map[string]uint8) (IDepositVault, IRedemptionVault, error) {
@@ -26,10 +22,4 @@ func newVault(state *VaultState, vaultType VaultType, tokenDecimals map[string]u
 		logger.Errorf("not supported vault %v", vaultType)
 		return nil, nil, ErrNotSupported
 	}
-}
-
-func toU256Slice(s []*big.Int) []*uint256.Int {
-	return lo.Map(s, func(b *big.Int, _ int) *uint256.Int {
-		return uint256.MustFromBig(b)
-	})
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,7 +33,7 @@ func twapStateOf(tw *MqTwapInfo) *TwapState {
 	s := &TwapState{Tick: tw.Tick, Index: tw.ObservationIndex, Cardinality: tw.ObservationCardinality,
 		Obs: map[int]Observation{}}
 	for _, o := range tw.ObservationsRead {
-		s.Obs[o.Index] = Observation{Timestamp: o.BlockTimestamp.Uint64(), TickCumulative: o.TickCumulative.Copy(),
+		s.Obs[o.Index] = Observation{Timestamp: o.BlockTimestamp.Uint64(), TickCumulative: o.TickCumulative.Signed(),
 			Initialized: o.Initialized}
 	}
 	return s
@@ -110,8 +111,8 @@ func TestMqWholeSwap(t *testing.T) {
 			r0, err := Quote(fixtureConfig(base, FinalisedRules), marketOf(t, base), inputOf(base))
 			require.NoError(t, err)
 			eq(t, q.QuoteAtT.AmountOut.Copy(), r0.AmountOut, c.ID, "quote at t")
-			bps := new(big.Int).Mul(new(big.Int).Sub(res.AmountOut, r0.AmountOut), bigBps)
-			bps.Quo(bps, r0.AmountOut)
+			bps := new(big.Int).Mul(new(big.Int).Sub(res.AmountOut.ToBig(), r0.AmountOut.ToBig()), bigBps.ToBig())
+			bps.Quo(bps, r0.AmountOut.ToBig())
 			require.Equal(t, fmt.Sprint(int64(q.DriftBps)), bps.String(), c.ID, "drift bps")
 			drift++
 		}
@@ -129,15 +130,17 @@ func TestMqPricingRefusals(t *testing.T) {
 	m := marketOf(t, c)
 	conv, err := m.Mq.ConversionTwapUsdg18(m.Timestamp)
 	require.NoError(t, err)
-	usdg := m.Mq.UsdgUsd.Answer // 8 decimals
+	usdg := m.Mq.UsdgUsd.Answer.ToBig() // 8 decimals
 	// pick ETH/USD so ref = conv*(1 +- 300bps) at the boundary: ref = eth*1e18/usdg (both 8 dec)
-	ethFor := func(ref *big.Int) *big.Int { return mulDiv(ref, usdg, bigE18) }
+	ethFor := func(ref *big.Int) *int256.Int {
+		return i256b(new(big.Int).Quo(new(big.Int).Mul(ref, usdg), bigE18.ToBig()))
+	}
 	at := func(bps int64, up bool) *big.Int {
 		f := big.NewInt(10_000 + bps)
 		if !up {
 			f = big.NewInt(10_000 - bps)
 		}
-		return mulDiv(conv, f, bigBps)
+		return new(big.Int).Quo(new(big.Int).Mul(conv.ToBig(), f), bigBps.ToBig())
 	}
 	var pcf *MqError
 	m.Mq.EthUsd.Answer = ethFor(at(320, true))
@@ -181,7 +184,7 @@ func mqMarketOf(c *Case) *MqMarket {
 	conv := legPoolOf(&q.Conversion)
 	conv.Kind = KindV3
 	feed := func(f MqFeedInfo) *FeedState {
-		return &FeedState{Answer: f.FeedAnswer.Copy(), Decimals: f.FeedDecimals, UpdatedAt: f.FeedUpdatedAt.Uint64()}
+		return &FeedState{Answer: f.FeedAnswer.Signed(), Decimals: f.FeedDecimals, UpdatedAt: f.FeedUpdatedAt.Uint64()}
 	}
 	return &MqMarket{Weth: q.Weth, ConvPool: q.ConversionPool, ConvFactory: q.Conversion.Factory, Conv: conv,
 		ConvTwap: twapFor(c, q.ConversionPool), EthUsdFeed: q.EthUsdFeed.Address, UsdgUsdFeed: q.UsdgUsdFeed.Address,

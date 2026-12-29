@@ -3,7 +3,6 @@ package stable
 import (
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve/base"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -33,8 +31,7 @@ var (
 // PoolSimulator mirrors curve/base's swap math (lista's StableSwap is a Curve StableSwap fork) in
 // uint256, plus the oracle price check lista runs after every swap.
 type PoolSimulator struct {
-	pool.Pool
-	reserves     []uint256.Int // pool.Info.Reserves as uint256
+	pool.Sim
 	rates        []uint256.Int
 	multipliers  []uint256.Int
 	initialA     uint256.Int
@@ -72,16 +69,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	s := &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:     strings.ToLower(entityPool.Address),
-			SwapFee:     bignumber.NewBig10(extra.SwapFee),
 			Exchange:    entityPool.Exchange,
 			Type:        entityPool.Type,
 			Tokens:      make([]string, n),
-			Reserves:    make([]*big.Int, n),
+			Reserves:    make([]uint256.Int, n),
 			BlockNumber: entityPool.BlockNumber,
 		}},
-		reserves:           make([]uint256.Int, n),
 		rates:              make([]uint256.Int, n),
 		multipliers:        make([]uint256.Int, n),
 		initialATime:       extra.InitialATime,
@@ -89,35 +84,39 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		gas:                base.DefaultGas.Exchange,
 		decimals:           make([]uint8, n),
 		isNativeCoins:      staticExtra.IsNativeCoins,
-		oraclePrices:       [2]*uint256.Int{uint256.MustFromBig(extra.OraclePrices[0]), uint256.MustFromBig(extra.OraclePrices[1])},
-		priceDiffThreshold: [2]*uint256.Int{uint256.MustFromBig(extra.PriceDiffThreshold[0]), uint256.MustFromBig(extra.PriceDiffThreshold[1])},
+		oraclePrices:       extra.OraclePrices,
+		priceDiffThreshold: extra.PriceDiffThreshold,
+	}
+	for _, v := range []*uint256.Int{s.oraclePrices[0], s.oraclePrices[1], s.priceDiffThreshold[0],
+		s.priceDiffThreshold[1]} {
+		if v == nil {
+			return nil, errInvalidState
+		}
 	}
 	s.nCoins.SetUint64(uint64(n))
-	aPrecision := big.NewInt(1)
+	aPrecision := "1"
 	if len(staticExtra.APrecision) > 0 {
-		aPrecision = bignumber.NewBig10(staticExtra.APrecision)
+		aPrecision = staticExtra.APrecision
 	}
 	for i, token := range entityPool.Tokens {
 		s.Info.Tokens[i] = token.Address
 		s.decimals[i] = token.Decimals
-		s.Info.Reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
-		if err := setU256(&s.reserves[i], s.Info.Reserves[i]); err != nil {
+		if err := setU256(&s.Info.Reserves[i], entityPool.Reserves[i]); err != nil {
 			return nil, err
 		}
-		if err := setU256(&s.multipliers[i], bignumber.NewBig10(staticExtra.PrecisionMultipliers[i])); err != nil {
+		if err := setU256(&s.multipliers[i], staticExtra.PrecisionMultipliers[i]); err != nil {
 			return nil, err
 		}
-		if err := setU256(&s.rates[i], bignumber.NewBig10(staticExtra.Rates[i])); err != nil {
+		if err := setU256(&s.rates[i], staticExtra.Rates[i]); err != nil {
 			return nil, err
 		}
 	}
 	for _, f := range []struct {
 		dst *uint256.Int
-		src *big.Int
+		src string
 	}{
-		{&s.initialA, bignumber.NewBig10(extra.InitialA)}, {&s.futureA, bignumber.NewBig10(extra.FutureA)},
-		{&s.swapFee, s.Info.SwapFee}, {&s.adminFee, bignumber.NewBig10(extra.AdminFee)},
-		{&s.aPrecision, aPrecision},
+		{&s.initialA, extra.InitialA}, {&s.futureA, extra.FutureA}, {&s.swapFee, extra.SwapFee},
+		{&s.adminFee, extra.AdminFee}, {&s.aPrecision, aPrecision},
 	} {
 		if err := setU256(f.dst, f.src); err != nil {
 			return nil, err
@@ -126,29 +125,25 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	return s, nil
 }
 
-func setU256(dst *uint256.Int, src *big.Int) error {
-	if src == nil || src.Sign() < 0 || dst.SetFromBig(src) {
+func setU256(dst *uint256.Int, src string) error {
+	if dst.SetFromDecimal(src) != nil {
 		return errInvalidState
 	}
 	return nil
 }
 
-func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (t *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *t
 	cloned.Info.Reserves = slices.Clone(t.Info.Reserves)
-	cloned.reserves = slices.Clone(t.reserves)
 	return &cloned
 }
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	i, j := t.GetTokenIndex(param.TokenAmountIn.Token), t.GetTokenIndex(param.TokenOut)
 	if i < 0 || j < 0 {
 		return nil, fmt.Errorf("tokenIndexFrom %v or TokenOutIndex %v is not correct", i, j)
 	}
-	var dx uint256.Int
-	if param.TokenAmountIn.Amount.Sign() < 0 || dx.SetFromBig(param.TokenAmountIn.Amount) {
-		return nil, errInvalidState
-	}
+	dx := param.TokenAmountIn.Amount
 	var dy, fee uint256.Int
 	if err := t.getDy(i, j, &dx, &dy, &fee); err != nil {
 		return nil, err
@@ -158,35 +153,31 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	var updatedBalances [maxCoins]uint256.Int
-	t.prepareUpdateBalance(i, j, &dx, &dy, updatedBalances[:len(t.reserves)])
-	if err := t.checkPriceDiff(updatedBalances[:len(t.reserves)]); err != nil {
+	t.prepareUpdateBalance(i, j, &dx, &dy, updatedBalances[:len(t.Info.Reserves)])
+	if err := t.checkPriceDiff(updatedBalances[:len(t.Info.Reserves)]); err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: dy.ToBig()},
-		Fee:            &pool.TokenAmount{Token: param.TokenOut, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: dy},
 		Gas:            t.gas,
 	}, nil
 }
 
-// UpdateBalance is curve/base's: the output side also loses the admin share of the swap fee, taken
+// UpdateState is curve/base's: the output side also loses the admin share of the swap fee, taken
 // as outputAmount * fee / FEE_DENOMINATOR * admin_fee / FEE_DENOMINATOR.
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	var in, out, adminShare uint256.Int
-	in.SetFromBig(params.TokenAmountIn.Amount)
-	out.SetFromBig(params.TokenAmountOut.Amount)
+func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	var out, adminShare uint256.Int
+	out.Set(&params.TokenAmountOut.Amount)
 	adminShare.Div(adminShare.Mul(&out, &t.swapFee), feeDenominator)
 	adminShare.Div(adminShare.Mul(&adminShare, &t.adminFee), feeDenominator)
 	out.Add(&out, &adminShare)
 	for i, token := range t.Info.Tokens {
 		if token == params.TokenAmountIn.Token {
-			t.reserves[i].Add(&t.reserves[i], &in)
-			t.Info.Reserves[i] = t.reserves[i].ToBig()
+			t.Info.Reserves[i].Add(&t.Info.Reserves[i], &params.TokenAmountIn.Amount)
 		}
 		if token == params.TokenAmountOut.Token {
-			t.reserves[i].Sub(&t.reserves[i], &out)
-			t.Info.Reserves[i] = t.reserves[i].ToBig()
+			t.Info.Reserves[i].Sub(&t.Info.Reserves[i], &out)
 		}
 	}
 }
@@ -230,9 +221,9 @@ func (t *PoolSimulator) prepareUpdateBalance(i, j int, dx, dy *uint256.Int, upda
 	big256.MulDivDown(&out, &out, &t.adminFee, fd)
 	out.Add(dy, &out) // balance decrease = user output + admin fee portion
 
-	copy(updatedBalances, t.reserves)
-	updatedBalances[i].Add(&t.reserves[i], dx)
-	updatedBalances[j].Sub(&t.reserves[j], &out)
+	copy(updatedBalances, t.Info.Reserves)
+	updatedBalances[i].Add(&t.Info.Reserves[i], dx)
+	updatedBalances[j].Sub(&t.Info.Reserves[j], &out)
 }
 
 func (t *PoolSimulator) checkPriceDiff(updatedBalances []uint256.Int) error {

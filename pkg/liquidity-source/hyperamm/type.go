@@ -50,7 +50,7 @@ type MetaInfo struct {
 	IsZeroToOne     bool   `json:"0,omitempty"`
 }
 
-// SwapInfo carries the fee-adjusted input consumed by UpdateBalance.
+// SwapInfo carries the fee-adjusted input consumed by UpdateState.
 type SwapInfo struct {
 	AmountInAfterFee *uint256.Int `json:"a"`
 }

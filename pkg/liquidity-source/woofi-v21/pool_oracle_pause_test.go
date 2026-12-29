@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -64,7 +65,7 @@ func u(s string) *uint256.Int { return number.NewUint256(s) }
 // simulator must not quote while the same snapshot quotes fine when unpaused.
 func TestPoolSimulator_OraclePaused(t *testing.T) {
 	t.Parallel()
-	params := poolpkg.CalcAmountOutParams{
+	params := testutil.CalcAmountOutParams{
 		TokenAmountIn: poolpkg.TokenAmount{Token: testWeth, Amount: bignumber.NewBig("304999404452284472")},
 		TokenOut:      testUsdc,
 	}

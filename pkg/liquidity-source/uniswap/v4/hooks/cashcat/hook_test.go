@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -18,7 +19,7 @@ import (
 func feeHook() *Hook {
 	return &Hook{
 		Hook:    &uniswapv4.BaseHook{Exchange: valueobject.ExchangeUniswapV4Cashcat},
-		FeeRate: big.NewInt(30000), // 3.0%: pool 0x6f0e... on Robinhood (CashCatHookV2.currentFeeRate)
+		FeeRate: uint256.NewInt(30000), // 3.0%: pool 0x6f0e... on Robinhood (CashCatHookV2.currentFeeRate)
 	}
 }
 
@@ -143,7 +144,7 @@ func TestTrack_PassthroughAndNilRPC(t *testing.T) {
 		HookExtra: uniswapv4.HookExtra(`{"f":30000}`),
 	})
 	require.NoError(t, err)
-	require.JSONEq(t, `{"f":30000}`, string(out))
+	require.JSONEq(t, `{"f":"30000"}`, string(out))
 
 	_, err = (&Hook{}).Track(t.Context(), &uniswapv4.HookParam{})
 	require.ErrorIs(t, err, ErrNotCalibrated)

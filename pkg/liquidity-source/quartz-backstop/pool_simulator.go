@@ -13,7 +13,7 @@ import (
 // the payout asset, and only that direction exists. It reproduces quoteInstantExit on the
 // tracked snapshot to the wei, in uint256 only.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	Kind    uint8
 	MinFace *uint256.Int
@@ -54,8 +54,13 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		}
 	}
 
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Pool:    pool.FromEntity(p),
+		Sim:     sim,
 		Extra:   extra,
 		Kind:    staticExtra.Kind,
 		MinFace: staticExtra.MinFace,

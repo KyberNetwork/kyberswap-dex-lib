@@ -1,12 +1,11 @@
 package erc4626
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // SupplyReadByLimits reports whether AddLimitCalls already reads totalSupply into state.TotalSupply.
@@ -21,7 +20,7 @@ func AddLimitCalls(addFn func(*ethrpc.Call, []any), vaultAddr, shareAddr string,
 	// a bool decodes as uint256 and stays nil when the vault has no such view
 	for _, c := range []struct {
 		method string
-		out    **big.Int
+		out    **uint256.Int
 	}{
 		{VaultV2MethodCanReceiveShares, &state.CanReceiveShares},
 		{VaultV2MethodCanSendShares, &state.CanSendShares},
@@ -44,9 +43,9 @@ func AddLimitCalls(addFn func(*ethrpc.Call, []any), vaultAddr, shareAddr string,
 // Morpho VaultV2 open to any account (its maxDeposit is always 0 by design), or a vault configured with
 // IgnoreZeroMaxDeposit. Any other 0 means deposits revert (cap reached, frozen, gated, ...).
 func (s *PoolState) ResolveMaxDeposit(cfg VaultCfg) {
-	if s.MaxDeposit == nil || (s.MaxDeposit.Sign() == 0 && (cfg.IgnoreZeroMaxDeposit || s.openVaultV2())) {
+	if s.MaxDeposit == nil || (s.MaxDeposit.IsZero() && (cfg.IgnoreZeroMaxDeposit || s.openVaultV2())) {
 		s.MaxDeposit = s.TotalAssets
-	} else if s.MaxDeposit.Cmp(bignumber.MaxUint128) > 0 {
+	} else if s.MaxDeposit.Gt(big256.UMaxU128) {
 		s.MaxDeposit = nil // no limit
 	}
 }
@@ -54,8 +53,8 @@ func (s *PoolState) ResolveMaxDeposit(cfg VaultCfg) {
 // openVaultV2 reports a VaultV2 that lets any account deposit and pass the shares on: deposit checks
 // canReceiveShares(onBehalf) and canSendAssets(msg.sender), and the transfer out checks canSendShares.
 func (s *PoolState) openVaultV2() bool {
-	for _, v := range []*big.Int{s.CanReceiveShares, s.CanSendShares, s.CanSendAssets} {
-		if v == nil || v.Sign() == 0 {
+	for _, v := range []*uint256.Int{s.CanReceiveShares, s.CanSendShares, s.CanSendAssets} {
+		if v == nil || v.IsZero() {
 			return false
 		}
 	}
@@ -72,14 +71,14 @@ func (s *PoolState) ResolveLimits(cfg VaultCfg) error {
 		if s.RawPaused == nil {
 			return errors.Wrap(ErrReadFailed, cfg.DepositsPausedMethod)
 		}
-		s.Paused = s.RawPaused.Sign() != 0
+		s.Paused = !s.RawPaused.IsZero()
 	}
 	if cfg.MaxSupplyMethod != "" {
 		if s.MaxSupply == nil || s.TotalSupply == nil {
 			return errors.Wrap(ErrReadFailed, cfg.MaxSupplyMethod)
 		}
-		s.MintHeadroom = new(big.Int)
-		if s.MaxSupply.Cmp(s.TotalSupply) > 0 {
+		s.MintHeadroom = new(uint256.Int)
+		if s.MaxSupply.Gt(s.TotalSupply) {
 			s.MintHeadroom.Sub(s.MaxSupply, s.TotalSupply)
 		}
 	}

@@ -10,7 +10,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-resty/resty/v2"
 	"github.com/goccy/go-json"
-	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"github.com/samber/lo"
@@ -84,8 +83,8 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte)
 			})
 		staticExtraBytes, _ := json.Marshal(StaticExtra{
 			PricePrecision:     uint64(params[i].PricePrecision),
-			SizePrecision:      uint256.MustFromBig(params[i].SizePrecision),
-			BaseSizeMultiplier: uint256.MustFromBig(params[i].BaseSizeMultiplier),
+			SizePrecision:      params[i].SizePrecision,
+			BaseSizeMultiplier: params[i].BaseSizeMultiplier,
 			QuoteDecimals:      params[i].QuoteTokenDecimals,
 			HasNative:          native,
 		})

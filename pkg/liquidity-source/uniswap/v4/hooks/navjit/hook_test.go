@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -231,11 +233,11 @@ func TestGetReserves_ReportsTheTopRungs(t *testing.T) {
 }
 
 func TestToLadder_StopsAtTheFirstRevertOrNonMonotoneRung(t *testing.T) {
-	in := []*big.Int{big.NewInt(1), big.NewInt(10), big.NewInt(100), big.NewInt(1000)}
-	out := []quoteResult{{big.NewInt(2), big.NewInt(5)}, {big.NewInt(20), big.NewInt(5)},
-		{big.NewInt(200), big.NewInt(5)}, {big.NewInt(2000), big.NewInt(5)}}
+	in := []*uint256.Int{uint256.NewInt(1), uint256.NewInt(10), uint256.NewInt(100), uint256.NewInt(1000)}
+	out := []quoteResult{{uint256.NewInt(2), uint256.NewInt(5)}, {uint256.NewInt(20), uint256.NewInt(5)},
+		{uint256.NewInt(200), uint256.NewInt(5)}, {uint256.NewInt(2000), uint256.NewInt(5)}}
 	assert.Len(t, toLadder(in, out, []bool{true, true, false, true}), 2, "a revert ends the ladder")
-	out[2].AmountOut = big.NewInt(20)
+	out[2].AmountOut = uint256.NewInt(20)
 	assert.Len(t, toLadder(in, out, []bool{true, true, true, true}), 2, "a flat rung ends the ladder")
 	assert.Len(t, toLadder(in, out, []bool{false, true, true, true}), 0)
 }
@@ -265,10 +267,10 @@ func newTestPool(tb testing.TB) entity.Pool {
 	staticExtra, _ := json.Marshal(uniswapv4.StaticExtra{Fee: 0, TickSpacing: 1, HooksAddress: HookAddresses[0]})
 	sqrt, _ := new(big.Int).SetString("79438280045202668386950967478741068", 10) // tick 276377, ~1 LOT = $1.00
 	extra, _ := json.Marshal(uniswapv4.Extra{Extra: &uniswapv3.Extra{
-		Liquidity: big.NewInt(4_917_000_000_000_000), SqrtPriceX96: sqrt, TickSpacing: 1, Tick: big.NewInt(276377),
+		Liquidity: uint256.NewInt(4_917_000_000_000_000), SqrtPriceX96: uint256.MustFromBig(sqrt), TickSpacing: 1, Tick: lo.ToPtr(276377),
 		Ticks: []uniswapv3.Tick{
-			{Index: 276277, LiquidityGross: big.NewInt(4_917_000_000_000_000), LiquidityNet: big.NewInt(4_917_000_000_000_000)},
-			{Index: 276477, LiquidityGross: big.NewInt(4_917_000_000_000_000), LiquidityNet: big.NewInt(-4_917_000_000_000_000)},
+			{Index: 276277, LiquidityGross: uint256.NewInt(4_917_000_000_000_000), LiquidityNet: int256.NewInt(4_917_000_000_000_000)},
+			{Index: 276477, LiquidityGross: uint256.NewInt(4_917_000_000_000_000), LiquidityNet: int256.NewInt(-4_917_000_000_000_000)},
 		}}, HookExtra: hookExtra})
 	ep := entity.Pool{
 		Address:     "0x8327ac000f8b77d690b8315290ba7dcb4834b12b377b0367234b3d6661f20056",
@@ -303,7 +305,7 @@ func TestPoolSimulator_UsesThePlugin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "991370", res.TokenAmountOut.Amount.String())
 
-	inRes, err := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{
+	inRes, err := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: lot, Amount: big.NewInt(1e18)}, TokenIn: usdg})
 	require.NoError(t, err)
 	// raw = ceil(1e18 * 1e6 / 999850) = 1000150022503375507; in = ceil(raw * 1e6 / 991667573448564743)

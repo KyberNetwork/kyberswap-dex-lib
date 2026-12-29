@@ -25,6 +25,7 @@ import (
 	sourcePool "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const aggregateABI = `[{"name":"aggregate","type":"function","stateMutability":"nonpayable",
@@ -310,13 +311,13 @@ func TestPoolTracker_UsddPsmVatState(t *testing.T) {
 			p, err := NewPoolSimulator(got)
 			require.NoError(t, err)
 			joinWad := amountBig("1707367171985377788200214")
-			res, err := p.CalcAmountOut(sourcePool.CalcAmountOutParams{
+			res, err := testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: sourcePool.TokenAmount{Token: usdd, Amount: joinWad},
 				TokenOut:      usdt,
 			})
 			require.NoError(t, err)
 			assert.Equal(t, joinWad, res.TokenAmountOut.Amount)
-			_, err = p.CalcAmountOut(sourcePool.CalcAmountOutParams{
+			_, err = testutil.LegacySim{IPoolSim: p}.CalcAmountOut(testutil.CalcAmountOutParams{
 				TokenAmountIn: sourcePool.TokenAmount{Token: usdd, Amount: new(big.Int).Add(joinWad, big.NewInt(1))},
 				TokenOut:      usdt,
 			})

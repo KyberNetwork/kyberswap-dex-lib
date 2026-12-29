@@ -59,7 +59,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		BaseFeeBps:             int64(raw.BaseFeeBps),
 		AntiSnipeStartTotalBps: int64(raw.AntiSnipeStartTotalBps),
 		AntiSnipeWindowSeconds: int64(raw.AntiSnipeWindowSeconds),
-		LaunchTime:             raw.LaunchTime.Int64(),
+		LaunchTime:             int64(raw.LaunchTime),
 	}
 	return json.Marshal(h)
 }

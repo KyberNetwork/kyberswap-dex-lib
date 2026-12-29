@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -23,9 +24,7 @@ func dynamicSnapshot(t *testing.T, factor uint64) (*PoolSimulator, entity.Pool) 
 		t.Fatal(err)
 	}
 	var packed uint256.Int
-	if packed.SetFromBig(e.DexVariables2) {
-		t.Fatal("invalid packed state")
-	}
+	packed.Set(e.DexVariables2)
 	putPackedBits(&packed, 152, 4, 1)
 	putPackedBits(&packed, 156, 12, 600)
 	putPackedBits(&packed, 168, 8, factor)
@@ -35,7 +34,7 @@ func dynamicSnapshot(t *testing.T, factor uint64) (*PoolSimulator, entity.Pool) 
 	putPackedBits(&packed, 209, 20, 0)
 	putPackedBits(&packed, 229, 15, e.SnapshotTimestamp&32767)
 	putPackedBits(&packed, 244, 12, 0)
-	e.DexVariables2 = packed.ToBig()
+	e.DexVariables2 = packed.Clone()
 	b, err := json.Marshal(e)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +50,7 @@ func dynamicSnapshot(t *testing.T, factor uint64) (*PoolSimulator, entity.Pool) 
 func TestDynamicConstantFeeMatchesStaticAndPreservesClone(t *testing.T) {
 	static, p := snapshotSimulator(t)
 	dynamic, _ := dynamicSnapshot(t, 0)
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
 	original, err := static.CalcAmountOut(params)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +71,7 @@ func TestDynamicConstantFeeMatchesStaticAndPreservesClone(t *testing.T) {
 		t.Fatal("quote mutated dynamic state")
 	}
 	clone := dynamic.CloneState().(*PoolSimulator)
-	dynamic.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *quote.TokenAmountOut, SwapInfo: quote.SwapInfo})
+	dynamic.UpdateBalance(testutil.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *quote.TokenAmountOut, SwapInfo: quote.SwapInfo})
 	if before.Eq(&dynamic.V3Pool.dynamicPacked) {
 		t.Fatal("dynamic state not updated")
 	}
@@ -120,9 +119,9 @@ func TestDynamicOracleFixture(t *testing.T) {
 	sim, p := dynamicSnapshot(t, 20)
 	putPackedBits(&sim.V3Pool.dynamicPacked, 176, 16, 10)
 	putPackedBits(&sim.V3Pool.dynamicPacked, 192, 16, 200)
-	forward := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
-	reverse := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: big.NewInt(10_000_000)}, TokenOut: p.Tokens[0].Address}
-	check := func(params pool.CalcAmountOutParams, wantOut int64, wantState string) {
+	forward := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(1_000_000_000)}, TokenOut: p.Tokens[1].Address}
+	reverse := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[1].Address, Amount: big.NewInt(10_000_000)}, TokenOut: p.Tokens[0].Address}
+	check := func(params testutil.CalcAmountOutParams, wantOut int64, wantState string) {
 		t.Helper()
 		q, err := sim.CalcAmountOut(params)
 		if err != nil {
@@ -251,7 +250,7 @@ func TestDynamicD4OracleFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adjusted := amountToAdjusted(big.NewInt(100_000_000), c.Token0NumeratorPrecision, c.Token0DenominatorPrecision, c.Token0BorrowExchangePrice)
+	adjusted := amountToAdjusted(big.NewInt(100_000_000), c.Token0NumeratorPrecision, c.Token0DenominatorPrecision, c.Token0BorrowExchangePrice.ToBig())
 	var normalized uint256.Int
 	if normalized.SetFromBig(adjusted) {
 		t.Fatal("input overflow")
@@ -269,7 +268,7 @@ func TestDynamicD4OracleFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lpFee := adjustedToAmount(result.lpFeeOut.ToBig(), c.Token1NumeratorPrecision, c.Token1DenominatorPrecision, c.Token1BorrowExchangePrice)
+	lpFee := adjustedToAmount(result.lpFeeOut.ToBig(), c.Token1NumeratorPrecision, c.Token1DenominatorPrecision, c.Token1BorrowExchangePrice.ToBig())
 	if lpFee.Cmp(big.NewInt(1010)) != 0 || !result.protocolFeeOut.IsZero() {
 		t.Fatalf("fee legs: LP %s protocol %s", lpFee, &result.protocolFeeOut)
 	}
@@ -277,7 +276,7 @@ func TestDynamicD4OracleFixture(t *testing.T) {
 		in           int
 		amount, want int64
 	}{{0, 100_000_000, 99_971_351}, {1, 10_000_000, 10_001_696}} {
-		q, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[tc.in].Address, Amount: big.NewInt(tc.amount)}, TokenOut: p.Tokens[1-tc.in].Address})
+		q, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[tc.in].Address, Amount: big.NewInt(tc.amount)}, TokenOut: p.Tokens[1-tc.in].Address})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -304,12 +303,10 @@ func TestD4ProtocolCutOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	var packed uint256.Int
-	if packed.SetFromBig(f.Extra.DexVariables2) {
-		t.Fatal("packed state overflow")
-	}
+	packed.Set(f.Extra.DexVariables2)
 	putPackedBits(&packed, 24, 6, 63)
 	putPackedBits(&packed, 0, 12, 123)
-	f.Extra.DexVariables2 = packed.ToBig()
+	f.Extra.DexVariables2 = packed.Clone()
 	extra, err := json.Marshal(f.Extra)
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +324,7 @@ func TestD4ProtocolCutOracle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	adjusted := amountToAdjusted(big.NewInt(100_000_000), c.Token0NumeratorPrecision, c.Token0DenominatorPrecision, c.Token0BorrowExchangePrice)
+	adjusted := amountToAdjusted(big.NewInt(100_000_000), c.Token0NumeratorPrecision, c.Token0DenominatorPrecision, c.Token0BorrowExchangePrice.ToBig())
 	var amount uint256.Int
 	if amount.SetFromBig(adjusted) {
 		t.Fatal("input overflow")
@@ -349,12 +346,12 @@ func TestD4ProtocolCutOracle(t *testing.T) {
 		amount *uint256.Int
 		want   int64
 	}{{&r.protocolFeeOut, 12933}, {&r.lpFeeOut, 373}} {
-		got := adjustedToAmount(leg.amount.ToBig(), c.Token1NumeratorPrecision, c.Token1DenominatorPrecision, c.Token1BorrowExchangePrice)
+		got := adjustedToAmount(leg.amount.ToBig(), c.Token1NumeratorPrecision, c.Token1DenominatorPrecision, c.Token1BorrowExchangePrice.ToBig())
 		if got.Cmp(big.NewInt(leg.want)) != 0 {
 			t.Fatalf("fee %s want %d", got, leg.want)
 		}
 	}
-	q, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(100_000_000)}, TokenOut: p.Tokens[1].Address})
+	q, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p.Tokens[0].Address, Amount: big.NewInt(100_000_000)}, TokenOut: p.Tokens[1].Address})
 	if err != nil {
 		t.Fatal(err)
 	}

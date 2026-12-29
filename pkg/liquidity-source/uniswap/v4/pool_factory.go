@@ -4,14 +4,15 @@ import (
 	"context"
 	"time"
 
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
-	abis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
@@ -33,12 +34,15 @@ func NewPoolFactory(config *Config) *PoolFactory {
 }
 
 func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error) {
-	p, err := poolManagerFilterer.ParseInitialize(event)
-	if err != nil {
+	if len(event.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+		return nil, uniswapv3.ErrMalformedLog
+	}
+	var p initializeEvent
+	if err := ethrpcabi.UnpackLog(&poolManagerABI, &p, "Initialize", &event); err != nil {
 		return nil, err
 	}
 
-	return f.newPool(p, event.BlockNumber)
+	return f.newPool(&p, event.BlockNumber)
 }
 
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
@@ -66,7 +70,7 @@ func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, log e
 	return nil, nil
 }
 
-func (f *PoolFactory) newPool(p *abis.UniswapV4PoolManagerInitialize, blockNbr uint64) (*entity.Pool, error) {
+func (f *PoolFactory) newPool(p *initializeEvent, blockNbr uint64) (*entity.Pool, error) {
 	chainId := f.cfg.ChainID
 	hook, _ := GetHook(p.Hooks, &HookParam{
 		Cfg: f.cfg,
@@ -74,18 +78,18 @@ func (f *PoolFactory) newPool(p *abis.UniswapV4PoolManagerInitialize, blockNbr u
 
 	poolAddress := hexutil.Encode(p.Id[:])
 
-	swapFee, _ := p.Fee.Float64()
+	swapFee := float64(p.Fee)
 	extraBytes, _ := json.Marshal(Extra{
 		Extra: &uniswapv3.Extra{
 			SqrtPriceX96: p.SqrtPriceX96,
-			TickSpacing:  p.TickSpacing.Uint64(),
-			Tick:         p.Tick,
+			TickSpacing:  uint64(max(p.TickSpacing, -p.TickSpacing)),
+			Tick:         lo.ToPtr(int(p.Tick)),
 		},
 	})
 	staticExtra := StaticExtra{
 		IsNative:               [2]bool{valueobject.IsZeroAddress(p.Currency0), valueobject.IsZeroAddress(p.Currency1)},
-		Fee:                    uint32(p.Fee.Uint64()),
-		TickSpacing:            int32(p.TickSpacing.Int64()),
+		Fee:                    p.Fee,
+		TickSpacing:            p.TickSpacing,
 		HooksAddress:           p.Hooks,
 		UniversalRouterAddress: common.HexToAddress(f.cfg.UniversalRouterAddress),
 		Permit2Address:         common.HexToAddress(f.cfg.Permit2Address),

@@ -4,10 +4,6 @@ import (
 	"bytes"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/samber/lo"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/algebra/v1/abis"
 )
 
 var (
@@ -17,11 +13,6 @@ var (
 	algebraV1DataStorageOperatorABI       abi.ABI
 	algebraV1DirFeeDataStorageOperatorABI abi.ABI
 	ticklensABI                           abi.ABI
-)
-
-var (
-	poolFilterer    *abis.PoolFilterer
-	factoryFilterer *abis.FactoryFilterer
 )
 
 func init() {
@@ -44,7 +35,4 @@ func init() {
 			panic(err)
 		}
 	}
-
-	poolFilterer = lo.Must(abis.NewPoolFilterer(common.Address{}, nil))
-	factoryFilterer = lo.Must(abis.NewFactoryFilterer(common.Address{}, nil))
 }

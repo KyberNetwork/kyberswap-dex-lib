@@ -1,7 +1,7 @@
 package liquid
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -25,10 +25,10 @@ type Config struct {
 }
 
 type Extra struct {
-	IsTellerPaused  bool       `json:"tellerIsPaused"`
-	ShareLockPeriod uint64     `json:"shareLockPeriod,omitempty"`
-	AssetData       []Asset    `json:"assetData"`
-	RateInQuote     []*big.Int `json:"rateInQuote"`
+	IsTellerPaused  bool           `json:"tellerIsPaused"`
+	ShareLockPeriod uint64         `json:"shareLockPeriod,omitempty"`
+	AssetData       []Asset        `json:"assetData"`
+	RateInQuote     []*uint256.Int `json:"rateInQuote"`
 }
 
 type Asset struct {

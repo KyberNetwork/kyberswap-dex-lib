@@ -1,8 +1,6 @@
 package twocryptong
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -13,13 +11,13 @@ const VersionV3 = "v3.0.0"
 
 // V3RPC receives v3.0.0's profit and fee-split views and, for a known policy, the policy's state and immutables.
 type V3RPC struct {
-	LpXcpProfit, ReservedProfitFraction, AdminFee *big.Int
+	LpXcpProfit, ReservedProfitFraction, AdminFee *uint256.Int
 
 	policyQueried string
 	State         struct {
-		LastUpdateTs, LastPrices, FastEma, SlowEma, PriceScale *big.Int
+		LastUpdateTs, LastPrices, FastEma, SlowEma, PriceScale *uint256.Int
 	}
-	FastHalfLife, SlowHalfLife, Kappa, Deadband, MinCap, MaxCap *big.Int
+	FastHalfLife, SlowHalfLife, Kappa, Deadband, MinCap, MaxCap *uint256.Int
 }
 
 // PreviousPolicy is the policy a stored pool state recorded, or "".
@@ -70,19 +68,18 @@ func AddV3Calls(add func(*ethrpc.Call, []any), poolAddress, previousPolicy strin
 // Apply stores the reads in extra, after Version and Policy are set: the v3.0.0 fields and the step range
 // [adjustment_step_min, adjustment_step_max] from packed_rebalancing_params, and the policy state when complete
 // and still the pool's policy.
-func (r *V3RPC) Apply(extra *Extra, rebalancingParams *big.Int) {
+func (r *V3RPC) Apply(extra *Extra, rebalancingParams *uint256.Int) {
 	if extra.Version != VersionV3 {
 		return
 	}
 	if r.LpXcpProfit != nil && r.ReservedProfitFraction != nil && r.AdminFee != nil {
-		extra.LpXcpProfit = uint256.MustFromBig(r.LpXcpProfit)
-		extra.ReservedProfitFraction = uint256.MustFromBig(r.ReservedProfitFraction)
-		extra.AdminFee = uint256.MustFromBig(r.AdminFee)
+		extra.LpXcpProfit = r.LpXcpProfit
+		extra.ReservedProfitFraction = r.ReservedProfitFraction
+		extra.AdminFee = r.AdminFee
 	}
 	if rebalancingParams != nil {
-		packed := uint256.MustFromBig(rebalancingParams)
-		extra.AdjustmentStepMin = new(uint256.Int).Rsh(packed, 128)
-		extra.AdjustmentStepMax = new(uint256.Int).Rsh(packed, 64)
+		extra.AdjustmentStepMin = new(uint256.Int).Rsh(rebalancingParams, 128)
+		extra.AdjustmentStepMax = new(uint256.Int).Rsh(rebalancingParams, 64)
 		extra.AdjustmentStepMax.And(extra.AdjustmentStepMax, uint256.NewInt(^uint64(0)))
 	}
 	s := &r.State
@@ -92,16 +89,16 @@ func (r *V3RPC) Apply(extra *Extra, rebalancingParams *big.Int) {
 		return
 	}
 	extra.TwocryptoPolicy = &TwocryptoPolicyState{
-		LastUpdateTs: s.LastUpdateTs.Int64(),
-		LastPrices:   uint256.MustFromBig(s.LastPrices),
-		FastEma:      uint256.MustFromBig(s.FastEma),
-		SlowEma:      uint256.MustFromBig(s.SlowEma),
-		PriceScale:   uint256.MustFromBig(s.PriceScale),
-		FastHalfLife: uint256.MustFromBig(r.FastHalfLife),
-		SlowHalfLife: uint256.MustFromBig(r.SlowHalfLife),
-		Kappa:        uint256.MustFromBig(r.Kappa),
-		Deadband:     uint256.MustFromBig(r.Deadband),
-		MinCap:       uint256.MustFromBig(r.MinCap),
-		MaxCap:       uint256.MustFromBig(r.MaxCap),
+		LastUpdateTs: int64(s.LastUpdateTs.Uint64()),
+		LastPrices:   s.LastPrices,
+		FastEma:      s.FastEma,
+		SlowEma:      s.SlowEma,
+		PriceScale:   s.PriceScale,
+		FastHalfLife: r.FastHalfLife,
+		SlowHalfLife: r.SlowHalfLife,
+		Kappa:        r.Kappa,
+		Deadband:     r.Deadband,
+		MinCap:       r.MinCap,
+		MaxCap:       r.MaxCap,
 	}
 }

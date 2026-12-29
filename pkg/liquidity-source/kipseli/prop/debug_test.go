@@ -13,6 +13,8 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -92,16 +94,16 @@ func TestKipseliDebug_QuoteVsSim(t *testing.T) {
 		}
 	}
 
-	limit := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim.CalculateLimit()))
+	limit := swaplimit.NewInventory(DexType, sim.CalcLimit())
 
 	for _, dir := range directions {
 		snap, err := fetchSnapshot(context.Background(), rpcClient, common.HexToAddress(testRouterAddr),
-			tracker.cfg.dest(), []common.Address{dir.tokenIn, dir.tokenOut}, [][]*big.Int{amounts}, titan.State{})
+			tracker.cfg.dest(), []common.Address{dir.tokenIn, dir.tokenOut}, [][]*uint256.Int{lo.Map(amounts, func(a *big.Int, _ int) *uint256.Int { return uint256.MustFromBig(a) })}, titan.State{})
 		require.NoError(t, err)
 
 		for i, amt := range amounts {
 			t.Run(fmt.Sprintf("%s_%s", dir.label, amt.String()), func(t *testing.T) {
-				quoterOut := snap.AmountsOut[0][i]
+				quoterOut := snap.AmountsOut[0][i].ToBig()
 
 				simRes, simErr := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: dir.tokenIn.Hex(), Amount: amt}, dir.tokenOut.Hex(), limit)
 
@@ -114,8 +116,8 @@ func TestKipseliDebug_QuoteVsSim(t *testing.T) {
 
 				if simErr != nil || simRes == nil {
 					outIdx := sim.GetTokenIndex(hexutil.Encode(dir.tokenOut[:]))
-					if outIdx >= 0 && quoterOut.Cmp(sim.GetReserves()[outIdx]) >= 0 {
-						t.Logf("quoter %s >= reserve %s → exceeds inventory", quoterOut, sim.GetReserves()[outIdx])
+					if outIdx >= 0 && quoterOut.Cmp(sim.GetReserves()[outIdx].ToBig()) >= 0 {
+						t.Logf("quoter %s >= reserve %s → exceeds inventory", quoterOut, &sim.GetReserves()[outIdx])
 						return
 					}
 					t.Errorf("quoter OK (out=%s) but simulator failed: %v", quoterOut, simErr)
@@ -145,7 +147,7 @@ func TestKipseliMergeSwap(t *testing.T) {
 	numSwaps := 20
 	totalAmount := new(big.Int).Mul(amountPerSwap, big.NewInt(int64(numSwaps)))
 
-	limit1 := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim1.CalculateLimit()))
+	limit1 := swaplimit.NewInventory(DexType, sim1.CalcLimit())
 	totalOut1 := new(big.Int)
 	var err1 error
 	for i := range numSwaps {
@@ -156,15 +158,15 @@ func TestKipseliMergeSwap(t *testing.T) {
 			break
 		}
 		totalOut1.Add(totalOut1, res.TokenAmountOut.Amount)
-		sim1.UpdateBalance(pool.UpdateBalanceParams{
-			TokenAmountIn:  pool.TokenAmount{Token: tokenIn, Amount: amountPerSwap},
-			TokenAmountOut: *res.TokenAmountOut,
-			SwapLimitBig:   pool.AsSwapLimitBig(limit1),
+		sim1.UpdateState(pool.UpdateStateParams{
+			TokenAmountIn:  pool.TokenAmt{Token: tokenIn, Amount: *uint256.MustFromBig(amountPerSwap)},
+			TokenAmountOut: pool.TokenAmt{Token: res.TokenAmountOut.Token, Amount: *uint256.MustFromBig(res.TokenAmountOut.Amount)},
+			SwapLimit:      limit1,
 		})
 	}
 
 	sim2Typed := sim2.(*PoolSimulator)
-	res2, err2 := testutil.CalcAmountOutNative(sim2Typed, pool.TokenAmount{Token: tokenIn, Amount: totalAmount}, tokenOut, swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(sim2Typed.CalculateLimit())))
+	res2, err2 := testutil.CalcAmountOutNative(sim2Typed, pool.TokenAmount{Token: tokenIn, Amount: totalAmount}, tokenOut, swaplimit.NewInventory(DexType, sim2Typed.CalcLimit()))
 
 	if err2 != nil {
 		if err1 == nil {

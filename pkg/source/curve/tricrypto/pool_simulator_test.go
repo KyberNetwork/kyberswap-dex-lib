@@ -43,8 +43,8 @@ func TestCalcAmountOut(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -86,8 +86,8 @@ func TestUpdateBalance(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			amountIn := pool.TokenAmount{Token: tc.in, Amount: big.NewInt(tc.inAmount)}
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: amountIn,
 					TokenOut:      tc.out,
 				})
@@ -95,7 +95,7 @@ func TestUpdateBalance(t *testing.T) {
 			require.Nil(t, err)
 
 			fmt.Println(out.TokenAmountOut)
-			p.UpdateBalance(pool.UpdateBalanceParams{
+			p.UpdateBalance(testutil.UpdateBalanceParams{
 				TokenAmountIn:  amountIn,
 				TokenAmountOut: *out.TokenAmountOut,
 				Fee:            *out.Fee,
@@ -104,7 +104,7 @@ func TestUpdateBalance(t *testing.T) {
 
 			fmt.Println(p.Info.Reserves)
 			for i, expBalance := range tc.expectedBalances {
-				assert.Equal(t, p.Info.Reserves[i], bignumber.NewBig10(expBalance))
+				assert.Equal(t, p.Info.Reserves[i].ToBig(), bignumber.NewBig10(expBalance))
 			}
 		})
 	}
@@ -129,7 +129,7 @@ func TestCloneState(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, p, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: p}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1000)},
 		TokenOut:      "C",
 	}, nil)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -84,8 +85,8 @@ func TestWithStateTakesTheHooksExchange(t *testing.T) {
 	sqrtPriceOne, _ := new(big.Int).SetString("79228162514264337593543950336", 10)
 	tracker := &PoolTracker{config: &Config{}}
 	p := entity.Pool{Address: "0xpool", Exchange: DexType}
-	result := &FetchRPCResult{Liquidity: big.NewInt(0), TickSpacing: 10,
-		Slot0: Slot0Data{SqrtPriceX96: sqrtPriceOne, Tick: big.NewInt(0)}}
+	result := &FetchRPCResult{Liquidity: new(uint256.Int), TickSpacing: 10,
+		Slot0: Slot0Data{SqrtPriceX96: uint256.MustFromBig(sqrtPriceOne), Tick: 0}}
 
 	got, err := tracker.withState(t.Context(), p, result, &BaseHook{Exchange: DexType + "-dynamic"},
 		&HookParam{Cfg: tracker.config, Pool: &p}, nil, poolpkg.GetNewPoolStateParams{}, 0, logger.WithFields(nil))

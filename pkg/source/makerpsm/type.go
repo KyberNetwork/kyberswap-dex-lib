@@ -1,7 +1,7 @@
 package makerpsm
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -22,31 +22,31 @@ type Token struct {
 }
 
 type PSM struct {
-	TIn        *big.Int       `json:"tIn"`
-	TOut       *big.Int       `json:"tOut"`
+	TIn        *uint256.Int   `json:"tIn"`
+	TOut       *uint256.Int   `json:"tOut"`
 	Vat        *Vat           `json:"vat"`
 	VatAddress common.Address `json:"-"`
 	ILK        [32]byte       `json:"-"`
 
-	To18ConversionFactor *big.Int
+	To18ConversionFactor *uint256.Int
 	BlockNumber          uint64 `json:"-"`
 	HasBlockNumber       bool   `json:"-"`
 }
 
 type Vat struct {
-	ILK            ILK      `json:"ilk"`
-	Debt           *big.Int `json:"debt"` // Total Dai Issued    [rad]
-	Line           *big.Int `json:"line"` // Total Debt Ceiling  [rad]
-	BlockNumber    uint64   `json:"-"`
-	HasBlockNumber bool     `json:"-"`
+	ILK            ILK          `json:"ilk"`
+	Debt           *uint256.Int `json:"debt"` // Total Dai Issued    [rad]
+	Line           *uint256.Int `json:"line"` // Total Debt Ceiling  [rad]
+	BlockNumber    uint64       `json:"-"`
+	HasBlockNumber bool         `json:"-"`
 }
 
 type ILK struct {
-	Art  *big.Int `json:"art"`  // Total Normalised Debt     [wad]
-	Rate *big.Int `json:"rate"` // Accumulated Rates         [ray]
-	Line *big.Int `json:"line"` // Debt Ceiling              [rad]
-	Spot *big.Int `json:"-"`
-	Dust *big.Int `json:"-"`
+	Art  *uint256.Int `json:"art"`  // Total Normalised Debt     [wad]
+	Rate *uint256.Int `json:"rate"` // Accumulated Rates         [ray]
+	Line *uint256.Int `json:"line"` // Debt Ceiling              [rad]
+	Spot *uint256.Int `json:"-"`
+	Dust *uint256.Int `json:"-"`
 }
 
 type Extra struct {

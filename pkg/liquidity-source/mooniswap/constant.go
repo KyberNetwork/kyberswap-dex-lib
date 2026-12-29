@@ -31,4 +31,5 @@ var (
 	ErrInvalidAmountIn       = errors.New("invalid amount in")
 	ErrInsufficientLiquidity = errors.New("insufficient liquidity")
 	ErrZeroAmount            = errors.New("zero amount")
+	ErrStateUnread           = errors.New("failed to read pool state")
 )

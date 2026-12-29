@@ -2,14 +2,17 @@ package liquid
 
 import (
 	"errors"
-	"math/big"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 var (
@@ -22,10 +25,10 @@ var (
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra       Extra
 	staticExtra StaticExtra
-	ONE_SHARE   *big.Int
+	ONE_SHARE   *uint256.Int
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -41,18 +44,17 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:         sim,
 		extra:       extra,
 		staticExtra: staticExtra,
-		ONE_SHARE:   bignumber.TenPowInt(entityPool.Tokens[0].Decimals),
+		ONE_SHARE:   big256.TenPow(entityPool.Tokens[0].Decimals),
 	}, nil
 }
 
@@ -81,7 +83,7 @@ func (s *PoolSimulator) CanSwapFrom(token string) []string {
 	return nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.extra.IsTellerPaused {
 		return nil, ErrPaused
 	} else if s.extra.ShareLockPeriod > 0 {
@@ -105,34 +107,35 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	rate := s.extra.RateInQuote[indexIn-1]
-	if rate == nil || rate.Sign() <= 0 { // getRateInQuoteSafe reverts while the accountant is paused
+	if rate == nil || rate.IsZero() { // getRateInQuoteSafe reverts while the accountant is paused
 		return nil, ErrInvalidRate
 	}
 
-	var shares, tmp big.Int
-	bignumber.MulDivDown(&shares, param.TokenAmountIn.Amount, s.ONE_SHARE, rate)
+	var shares, tmp uint256.Int
+	if _, overflow := shares.MulDivOverflow(&param.TokenAmountIn.Amount, s.ONE_SHARE, rate); overflow {
+		return nil, number.ErrOverflow
+	}
 
 	if asset.SharePremium > 0 {
-		bignumber.MulDivDown(
-			&shares,
-			&shares,
-			tmp.Sub(bignumber.BasisPoint, big.NewInt(int64(asset.SharePremium))),
-			bignumber.BasisPoint,
-		)
+		// a premium above 100% would make the shares negative
+		if _, underflow := tmp.SubOverflow(big256.UBasisPoint, uint256.NewInt(uint64(asset.SharePremium))); underflow {
+			if !shares.IsZero() {
+				return nil, ErrMinimumMintNotMet
+			}
+		} else {
+			shares.MulDivOverflow(&shares, &tmp, big256.UBasisPoint)
+		}
 	}
 
-	if shares.Sign() < 0 {
-		return nil, ErrMinimumMintNotMet
-	}
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: &shares},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: shares},
 		Gas:            lo.Ternary(s.staticExtra.SimpleTeller, simpleTellerGas, defaultGas),
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(param pool.UpdateBalanceParams) {}
+func (s *PoolSimulator) UpdateState(pool.UpdateStateParams) {}
+
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	approval := s.staticExtra.LiquidRefer

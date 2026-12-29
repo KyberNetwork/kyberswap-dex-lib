@@ -2,7 +2,6 @@ package skypsm
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -65,8 +64,8 @@ func (t *PoolTracker) getNewPoolState(
 
 	blockTimestamp := uint64(time.Now().Unix()) + sky.Blocktime
 
-	var rate *big.Int
-	balances := make([]*big.Int, len(p.Tokens))
+	var rate *uint256.Int
+	balances := make([]*uint256.Int, len(p.Tokens))
 	calls := t.ethrpcClient.NewRequest().SetContext(ctx)
 	if overrides != nil {
 		calls.SetOverrides(overrides)
@@ -75,7 +74,7 @@ func (t *PoolTracker) getNewPoolState(
 		ABI:    ssrOracleABI,
 		Target: staticExtra.RateProvider,
 		Method: ssrOracleMethodGetConversionRate,
-		Params: []any{new(big.Int).SetUint64(blockTimestamp)},
+		Params: []any{uint256.NewInt(blockTimestamp)},
 	}, []any{&rate})
 	for i, token := range p.Tokens {
 		calls.AddCall(&ethrpc.Call{
@@ -92,7 +91,7 @@ func (t *PoolTracker) getNewPoolState(
 	p.BlockNumber = resp.BlockNumber.Uint64()
 
 	extraBytes, err := json.Marshal(Extra{
-		Rate:           uint256.MustFromBig(rate),
+		Rate:           rate,
 		BlockTimestamp: blockTimestamp,
 	})
 	if err != nil {

@@ -13,6 +13,7 @@ type Tick = int32
 
 var (
 	ErrInvalidTick = errors.New("invalid tick")
+	ErrOverflow    = errors.New("overflow")
 
 	MaxTick Tick = 1<<19 - 1
 	MinTick      = -MaxTick
@@ -127,6 +128,10 @@ func BaseToQuote(tick Tick, base *uint256.Int, roundingUp bool) (*uint256.Int, e
 	res, err := ToPrice(tick)
 	if err != nil {
 		return nil, err
+	}
+	// the contract's base * price is checked
+	if _, overflow := new(uint256.Int).MulOverflow(base, res); overflow {
+		return nil, ErrOverflow
 	}
 
 	return u256.MulDivRounding(res, base, res, q96, roundingUp), nil

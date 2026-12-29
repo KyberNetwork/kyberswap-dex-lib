@@ -125,7 +125,7 @@ func TestPerTxMaxBuyTokens(t *testing.T) {
 		if c.want == nil {
 			assert.Nil(t, got, "elapsed %d", c.elapsed)
 		} else {
-			assert.Equal(t, c.want, got, "elapsed %d", c.elapsed)
+			assert.Equal(t, c.want.String(), got.Dec(), "elapsed %d", c.elapsed)
 		}
 	}
 }

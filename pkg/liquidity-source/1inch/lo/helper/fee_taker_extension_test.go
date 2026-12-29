@@ -2,10 +2,10 @@
 package helper
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	util "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/1inch/lo/helper/utils"
@@ -16,8 +16,8 @@ func TestCalculateTakingAmount(t *testing.T) {
 		name         string
 		feeTakerEx   FeeTakerExtension
 		takerAddress common.Address
-		takingAmount *big.Int
-		expected     *big.Int
+		takingAmount *uint256.Int
+		expected     *uint256.Int
 	}{
 		{
 			name: "normal case, taker is in white list",
@@ -44,8 +44,8 @@ func TestCalculateTakingAmount(t *testing.T) {
 				},
 			},
 			takerAddress: common.HexToAddress("0x3"),
-			takingAmount: big.NewInt(100_000_000),
-			expected:     big.NewInt(101_000_000),
+			takingAmount: uint256.NewInt(100_000_000),
+			expected:     uint256.NewInt(101_000_000),
 		},
 	}
 
@@ -62,8 +62,8 @@ func TestCalculateResolverFee(t *testing.T) {
 		name         string
 		feeTakerEx   FeeTakerExtension
 		takerAddress common.Address
-		resolverFee  *big.Int
-		expected     *big.Int
+		resolverFee  *uint256.Int
+		expected     *uint256.Int
 	}{
 		{
 			name: "normal case, taker is in white list",
@@ -89,8 +89,8 @@ func TestCalculateResolverFee(t *testing.T) {
 				},
 			},
 			takerAddress: common.HexToAddress("0x3"),
-			resolverFee:  big.NewInt(100_000_000),
-			expected:     big.NewInt(1_000_000),
+			resolverFee:  uint256.NewInt(100_000_000),
+			expected:     uint256.NewInt(1_000_000),
 		},
 	}
 
@@ -107,8 +107,8 @@ func TestCalculateIntegratorFee(t *testing.T) {
 		name          string
 		feeTakerEx    FeeTakerExtension
 		takerAddress  common.Address
-		integratorFee *big.Int
-		expected      *big.Int
+		integratorFee *uint256.Int
+		expected      *uint256.Int
 	}{
 		{
 			name: "normal case, taker is in white list",
@@ -137,8 +137,8 @@ func TestCalculateIntegratorFee(t *testing.T) {
 				},
 			},
 			takerAddress:  common.HexToAddress("0x4"),
-			integratorFee: big.NewInt(100_000_000),
-			expected:      big.NewInt(500_000),
+			integratorFee: uint256.NewInt(100_000_000),
+			expected:      uint256.NewInt(500_000),
 		},
 	}
 
@@ -155,8 +155,8 @@ func TestGetProtocolFee(t *testing.T) {
 		name         string
 		feeTakerEx   FeeTakerExtension
 		takerAddress common.Address
-		protocolFee  *big.Int
-		expected     *big.Int
+		protocolFee  *uint256.Int
+		expected     *uint256.Int
 	}{
 		{
 			name: "normal case, taker is in white list",
@@ -189,8 +189,8 @@ func TestGetProtocolFee(t *testing.T) {
 				},
 			},
 			takerAddress: common.HexToAddress("0x4"),
-			protocolFee:  big.NewInt(100_000_000),
-			expected:     big.NewInt(500_000 + 1_000_000),
+			protocolFee:  uint256.NewInt(100_000_000),
+			expected:     uint256.NewInt(500_000 + 1_000_000),
 		},
 	}
 
@@ -210,8 +210,8 @@ func TestNewFeeTakerExtension(t *testing.T) {
 	feeTakerExtension, err := NewFeeTakerFromExtension(extension)
 	assert.NoError(t, err)
 	resolver := common.HexToAddress("0xBEEf02961503351625926Ea9a11AE13B29F5c555")
-	originTakingAmount := big.NewInt(24565559816)
-	assert.Equal(t, new(big.Int).SetInt64(24688387616), feeTakerExtension.GetTakingAmount(resolver, originTakingAmount), "taking amount should be 100000001")
+	originTakingAmount := uint256.NewInt(24565559816)
+	assert.Equal(t, uint256.NewInt(24688387616), feeTakerExtension.GetTakingAmount(resolver, originTakingAmount), "taking amount should be 100000001")
 }
 
 func TestDecodeExtension(t *testing.T) {

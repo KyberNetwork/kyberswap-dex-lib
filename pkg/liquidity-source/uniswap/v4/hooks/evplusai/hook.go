@@ -3,7 +3,6 @@ package evplusai
 import (
 	"context"
 	"errors"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -56,15 +55,15 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 }, HookAddress)
 
 type slot0 struct {
-	SqrtPriceX96 *big.Int
-	Tick         *big.Int
-	ProtocolFee  *big.Int
-	LpFee        *big.Int
+	SqrtPriceX96 *uint256.Int
+	Tick         int32
+	ProtocolFee  uint32
+	LpFee        uint32
 }
 
 type feeState struct {
-	ZeroForOneFee *big.Int
-	OneForZeroFee *big.Int
+	ZeroForOneFee *uint256.Int
+	OneForZeroFee *uint256.Int
 	ObservedAt    uint64
 	ExpiresAt     uint64
 	Sequence      uint64
@@ -80,7 +79,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	target := hexutil.Encode(param.HookAddress[:])
 	var registered bool
 	var result struct{ State feeState }
-	var timestamp *big.Int
+	var timestamp *uint256.Int
 	_, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).
 		SetOverrides(param.Overrides).
 		AddCall(&ethrpc.Call{ABI: hookABI, Target: target, Method: "registered", Params: []any{id}}, []any{&registered}).

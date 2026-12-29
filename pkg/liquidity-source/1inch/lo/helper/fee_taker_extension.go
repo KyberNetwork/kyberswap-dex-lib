@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/1inch/lo/helper/decode"
 	util "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/1inch/lo/helper/utils"
@@ -120,31 +120,31 @@ func NewFeeTakerFromExtension(extension Extension) (FeeTakerExtension, error) {
 }
 
 // GetTakingAmount return taking amount with fee applied
-func (f *FeeTakerExtension) GetTakingAmount(taker common.Address, takingAmount *big.Int) *big.Int {
+func (f *FeeTakerExtension) GetTakingAmount(taker common.Address, takingAmount *uint256.Int) *uint256.Int {
 	return f.feeCalculator.GetTakingAmount(taker, takingAmount)
 }
 
 // GetMakingAmount return making amount with fee applied
-func (f *FeeTakerExtension) GetMakingAmount(taker common.Address, makingAmount *big.Int) *big.Int {
+func (f *FeeTakerExtension) GetMakingAmount(taker common.Address, makingAmount *uint256.Int) *uint256.Int {
 	return f.feeCalculator.GetMakingAmount(taker, makingAmount)
 }
 
 // GetResolverFee which resolver pays to resolver fee receiver
-func (f *FeeTakerExtension) GetResolverFee(taker common.Address, takingAmount *big.Int) *big.Int {
+func (f *FeeTakerExtension) GetResolverFee(taker common.Address, takingAmount *uint256.Int) *uint256.Int {
 	return f.feeCalculator.GetResolverFee(taker, takingAmount)
 }
 
 // GetIntegratorFee which integrator gets to integrator wallet
-func (f *FeeTakerExtension) GetIntegratorFee(taker common.Address, takingAmount *big.Int) *big.Int {
+func (f *FeeTakerExtension) GetIntegratorFee(taker common.Address, takingAmount *uint256.Int) *uint256.Int {
 	return f.feeCalculator.GetIntegratorFee(taker, takingAmount)
 }
 
 // GetProtocolShareOfIntegratorFee which protocol gets as share from integrator fee
-func (f *FeeTakerExtension) GetProtocolShareOfIntegratorFee(taker common.Address, takingAmount *big.Int) *big.Int {
+func (f *FeeTakerExtension) GetProtocolShareOfIntegratorFee(taker common.Address, takingAmount *uint256.Int) *uint256.Int {
 	return f.feeCalculator.GetProtocolShareOfIntegratorFee(taker, takingAmount)
 }
 
 // GetProtocolFee which protocol gets as share from resolver fee
-func (f *FeeTakerExtension) GetProtocolFee(taker common.Address, takingAmount *big.Int) *big.Int {
+func (f *FeeTakerExtension) GetProtocolFee(taker common.Address, takingAmount *uint256.Int) *uint256.Int {
 	return f.feeCalculator.GetProtocolFee(taker, takingAmount)
 }

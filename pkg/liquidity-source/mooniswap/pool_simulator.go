@@ -1,7 +1,6 @@
 package mooniswap
 
 import (
-	"math/big"
 	"slices"
 
 	"github.com/goccy/go-json"
@@ -10,12 +9,11 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	fee         *uint256.Int
 	slippageFee *uint256.Int
 	balAdd      [2]*uint256.Int
@@ -37,17 +35,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, _ int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:         sim,
 		fee:         extra.Fee,
 		slippageFee: extra.SlippageFee,
 		balAdd:      [2]*uint256.Int{extra.BalAdd0, extra.BalAdd1},
@@ -56,15 +50,15 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn := s.GetTokenIndex(param.TokenAmountIn.Token)
 	indexOut := s.GetTokenIndex(param.TokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := &param.TokenAmountIn.Amount
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -76,33 +70,31 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrZeroAmount
 	}
 
-	reserveOut, _ := uint256.FromBig(s.Info.Reserves[indexOut])
-	if !amountOut.Lt(reserveOut) {
+	if !amountOut.Lt(&s.Info.Reserves[indexOut]) {
 		return nil, ErrInsufficientLiquidity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[indexOut], Amount: *amountOut},
 		Gas:            defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn := s.GetTokenIndex(params.TokenAmountIn.Token)
 	indexOut := s.GetTokenIndex(params.TokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
 		return
 	}
 
-	amtIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
-	amtOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
+	amtIn, amtOut := &params.TokenAmountIn.Amount, &params.TokenAmountOut.Amount
 
 	s.balAdd[indexIn] = new(uint256.Int).Add(s.balAdd[indexIn], amtIn)
+	// amtOut < balRem: calcAmountOut takes a fraction of it.
 	s.balRem[indexOut] = new(uint256.Int).Sub(s.balRem[indexOut], amtOut)
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.balAdd = [2]*uint256.Int{
 		new(uint256.Int).Set(s.balAdd[0]),

@@ -7,10 +7,10 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
@@ -39,9 +39,9 @@ type Hook struct {
 }
 
 type Bucket struct {
-	TickLower int      `json:"l"`
-	TickUpper int      `json:"u"`
-	Liquidity *big.Int `json:"L"`
+	TickLower int          `json:"l"`
+	TickUpper int          `json:"u"`
+	Liquidity *uint256.Int `json:"L"`
 }
 
 type Extra struct {
@@ -50,9 +50,9 @@ type Extra struct {
 }
 
 type bucketRPC struct {
-	TickLower *big.Int
-	TickUpper *big.Int
-	L         *big.Int
+	TickLower int32 // int24
+	TickUpper int32 // int24
+	L         *uint256.Int
 }
 
 func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
@@ -73,10 +73,10 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 
 	var (
 		buckets     []bucketRPC
-		totalShares *big.Int
+		totalShares *uint256.Int
 		paused      bool
 		moveGas     uint32
-		deferred    *big.Int
+		deferred    *uint256.Int
 		vaultHex    = hexutil.Encode(vault[:])
 	)
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).AddCall(&ethrpc.Call{
@@ -96,32 +96,32 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 	// With positions deferred, the next swap first releases them and runs up to 4 more yield moves, which GasLimit
 	// does not cover.
 	h.Extra = Extra{
-		Paused: globalPaused || paused || totalShares.Sign() == 0 ||
-			cmp.Or(moveGas, defaultMoveGas) > maxYieldMoveGas || deferred.Sign() != 0,
+		Paused: globalPaused || paused || totalShares.IsZero() ||
+			cmp.Or(moveGas, defaultMoveGas) > maxYieldMoveGas || !deferred.IsZero(),
 	}
 	for _, b := range buckets {
-		if b.L.Sign() > 0 {
-			h.Buckets = append(h.Buckets, Bucket{int(b.TickLower.Int64()), int(b.TickUpper.Int64()), b.L})
+		if !b.L.IsZero() {
+			h.Buckets = append(h.Buckets, Bucket{int(b.TickLower), int(b.TickUpper), b.L})
 		}
 	}
 	return json.Marshal(h.Extra)
 }
 
 // Ticks turns the buckets, which may overlap, into the CL ticks and active liquidity they make.
-func (h *Hook) Ticks(tick int) (*big.Int, []cl.Tick) {
-	liquidity := new(big.Int)
+func (h *Hook) Ticks(tick int) (*uint256.Int, []cl.Tick) {
+	liquidity := new(uint256.Int)
 	byIndex := make(map[int]cl.Tick, 2*len(h.Buckets))
-	add := func(index int, gross *big.Int, upper bool) {
+	add := func(index int, gross *uint256.Int, upper bool) {
 		t, ok := byIndex[index]
 		if !ok {
-			t = cl.Tick{Index: index, LiquidityGross: new(big.Int), LiquidityNet: new(big.Int)}
+			t = cl.Tick{Index: index, LiquidityGross: new(uint256.Int), LiquidityNet: new(int256.Int)}
 			byIndex[index] = t
 		}
 		t.LiquidityGross.Add(t.LiquidityGross, gross)
 		if upper {
-			t.LiquidityNet.Sub(t.LiquidityNet, gross)
+			t.LiquidityNet.Sub(t.LiquidityNet, (*int256.Int)(gross)) // uint128, so never negative
 		} else {
-			t.LiquidityNet.Add(t.LiquidityNet, gross)
+			t.LiquidityNet.Add(t.LiquidityNet, (*int256.Int)(gross))
 		}
 	}
 	for _, b := range h.Buckets {

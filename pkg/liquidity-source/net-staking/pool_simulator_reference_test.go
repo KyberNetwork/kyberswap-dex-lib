@@ -101,7 +101,7 @@ func liveState(index *uint256.Int) refState {
 func checkAgainstRef(t *testing.T, sim *PoolSimulator, st refState, in, out string, amt *big.Int) {
 	t.Helper()
 	want := refCalcAmountOut(st, in, out, amt)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt},
 		TokenOut:      out,
 	})
@@ -147,8 +147,8 @@ var invariantPairs = [][2]string{
 	{testNETAddress, testWSNETAddress}, {testWSNETAddress, testNETAddress},
 }
 
-func quoteOut(s *PoolSimulator, in, out string, amt *big.Int) (*pool.CalcAmountOutResult, error) {
-	return s.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
+func quoteOut(s *PoolSimulator, in, out string, amt *big.Int) (*testutil.CalcAmountOutResult, error) {
+	return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: out})
 }
 
 // A clone's swap leaves the original's quote, and concurrent quotes agree, for every pair.
@@ -156,10 +156,12 @@ func TestCloneStateAndConcurrentQuotes(t *testing.T) {
 	t.Parallel()
 	s := newSimulator(t, indexLive)
 	for _, p := range invariantPairs {
-		params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p[0], Amount: big.NewInt(1e9)},
+		params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: p[0], Amount: big.NewInt(1e9)},
 			TokenOut: p[1]}
-		testutil.TestCloneState(t, s, params, nil)
-		_, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) { return s.CalcAmountOut(params) })
+		testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: s}, params, nil)
+		_, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params)
+		})
 		require.NoError(t, err)
 	}
 }

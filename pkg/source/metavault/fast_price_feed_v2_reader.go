@@ -2,12 +2,12 @@ package metavault
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type FastPriceFeedV2Reader struct {
@@ -85,8 +85,8 @@ func (r *FastPriceFeedV2Reader) readTokenData(
 
 	tokensLen := len(tokens)
 
-	prices := make([]*big.Int, tokensLen)
-	maxCumulativeDeltaDiffs := make([]*big.Int, tokensLen)
+	prices := make([]*uint256.Int, tokensLen)
+	maxCumulativeDeltaDiffs := make([]*uint256.Int, tokensLen)
 	priceData := make([]PriceDataItem, tokensLen)
 
 	rpcRequest := r.ethrpcClient.NewRequest().SetContext(ctx)

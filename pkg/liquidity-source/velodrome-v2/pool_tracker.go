@@ -5,6 +5,10 @@ import (
 	"math/big"
 	"time"
 
+	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
+
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -98,10 +102,10 @@ func (d *PoolTracker) getPoolData(
 ) (ReserveData, bool, uint64, *big.Int, error) {
 	var (
 		isPaused          bool
-		fee               *big.Int
+		fee               *uint256.Int
 		getReservesResult = GetReservesResult{
-			Reserve0: big.NewInt(0),
-			Reserve1: big.NewInt(0),
+			Reserve0: new(uint256.Int),
+			Reserve1: new(uint256.Int),
 		}
 	)
 
@@ -144,6 +148,9 @@ func (d *PoolTracker) updatePool(
 	fee uint64,
 	taxInfo *tokentax.TaxInfo,
 	blockNumber uint64) (entity.Pool, error) {
+	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil { // getReserves failed in the multicall
+		return pool, uniswapv2.ErrGetReservesUndecoded
+	}
 
 	poolExtra := PoolExtra{
 		IsPaused: isPaused,

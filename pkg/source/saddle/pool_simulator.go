@@ -2,7 +2,6 @@ package saddle
 
 import (
 	"errors"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -16,9 +15,8 @@ import (
 var errNoOutput = errors.New("i'm dead here")
 
 type PoolSimulator struct {
-	pool.Pool
-	reserves    []uint256.Int // pool.Info.Reserves as uint256
-	swapFee     uint256.Int   // pool.Info.SwapFee as uint256
+	pool.Sim
+	swapFee     uint256.Int
 	Multipliers []uint256.Int
 	// extra fields
 	InitialA           uint256.Int
@@ -31,6 +29,11 @@ type PoolSimulator struct {
 	LpSupply           uint256.Int
 	Paused             bool
 	gas                Gas
+}
+
+// SwapInfo carries the swap fee from CalcAmtOut to UpdateState.
+type SwapInfo struct {
+	fee uint256.Int
 }
 
 var _ = pool.RegisterFactory0(DexTypeSaddle, NewPoolSimulator)
@@ -51,7 +54,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, errInvalidAmount
 	}
 	s := &PoolSimulator{
-		reserves:     make([]uint256.Int, numTokens),
 		Multipliers:  make([]uint256.Int, numTokens),
 		InitialATime: extra.InitialATime,
 		FutureATime:  extra.FutureATime,
@@ -60,13 +62,12 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		gas:          DefaultGas,
 	}
 	tokens := make([]string, numTokens)
-	reserves := make([]*big.Int, numTokens)
+	reserves := make([]uint256.Int, numTokens)
 	for i := range numTokens {
 		tokens[i] = entityPool.Tokens[i].Address
-		if err := s.reserves[i].SetFromDecimal(entityPool.Reserves[i]); err != nil {
+		if err := reserves[i].SetFromDecimal(entityPool.Reserves[i]); err != nil {
 			return nil, err
 		}
-		reserves[i] = s.reserves[i].ToBig()
 		if err := s.Multipliers[i].SetFromDecimal(staticExtra.PrecisionMultipliers[i]); err != nil {
 			return nil, err
 		}
@@ -87,31 +88,25 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		s.DefaultWithdrawFee.Clear()
 	}
 
-	s.Pool = pool.Pool{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			SwapFee:     s.swapFee.ToBig(),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
-	}
+	s.Sim = pool.Sim{Info: pool.SimInfo{
+		Address:     strings.ToLower(entityPool.Address),
+		Exchange:    entityPool.Exchange,
+		Type:        entityPool.Type,
+		Tokens:      tokens,
+		Reserves:    reserves,
+		BlockNumber: entityPool.BlockNumber,
+	}}
 	return s, nil
 }
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if t.Paused {
 		return nil, ErrPoolPaused
 	}
 
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
-	var amountIn uint256.Int
-	if err := toU256(&amountIn, tokenAmountIn.Amount); err != nil {
-		return nil, err
-	}
+	amountIn := tokenAmountIn.Amount
 	a, err := getAPrecise(t.FutureATime, &t.FutureA, t.InitialATime, &t.InitialA)
 	if err != nil {
 		return nil, err
@@ -120,40 +115,40 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	var gas int64
 	if tokenAmountIn.Token == t.LpToken {
 		// withdraw
-		var tokenIndexTo = t.Info.GetTokenIndex(tokenOut)
+		var tokenIndexTo = t.GetTokenIndex(tokenOut)
 		if tokenIndexTo < 0 {
 			return nil, errNoOutput
 		}
-		if err := calculateWithdrawOneToken(t.reserves, t.Multipliers, &a, &t.swapFee, &t.DefaultWithdrawFee,
+		if err := calculateWithdrawOneToken(t.Info.Reserves, t.Multipliers, &a, &t.swapFee, &t.DefaultWithdrawFee,
 			&t.LpSupply, tokenIndexTo, &amountIn, &amountOut, &fee); err != nil {
 			return nil, err
 		}
 		gas = t.gas.RemoveLiquidity
 	} else if tokenOut == t.LpToken {
 		// deposit
-		var tokenIndexFrom = t.Info.GetTokenIndex(tokenAmountIn.Token)
+		var tokenIndexFrom = t.GetTokenIndex(tokenAmountIn.Token)
 		if tokenIndexFrom < 0 {
 			return nil, errNoOutput
 		}
 		var amountsArr [maxTokens]uint256.Int
-		if len(t.reserves) > maxTokens {
+		if len(t.Info.Reserves) > maxTokens {
 			return nil, errTooManyTokens
 		}
-		amounts := amountsArr[:len(t.reserves)]
+		amounts := amountsArr[:len(t.Info.Reserves)]
 		amounts[tokenIndexFrom] = amountIn
-		if err := calculateTokenAmount(t.reserves, t.Multipliers, &a, &t.DefaultWithdrawFee, &t.LpSupply, amounts,
+		if err := calculateTokenAmount(t.Info.Reserves, t.Multipliers, &a, &t.DefaultWithdrawFee, &t.LpSupply, amounts,
 			true, &amountOut); err != nil {
 			return nil, err
 		}
 		gas = t.gas.AddLiquidity
 	} else {
 		// swap from token to token
-		var tokenIndexFrom = t.Info.GetTokenIndex(tokenAmountIn.Token)
-		var tokenIndexTo = t.Info.GetTokenIndex(tokenOut)
+		var tokenIndexFrom = t.GetTokenIndex(tokenAmountIn.Token)
+		var tokenIndexTo = t.GetTokenIndex(tokenOut)
 		if tokenIndexFrom < 0 || tokenIndexTo < 0 {
 			return nil, errNoOutput
 		}
-		if err := calculateSwap(t.reserves, t.Multipliers, &a, &t.swapFee, tokenIndexFrom, tokenIndexTo, &amountIn,
+		if err := calculateSwap(t.Info.Reserves, t.Multipliers, &a, &t.swapFee, tokenIndexFrom, tokenIndexTo, &amountIn,
 			&amountOut, &fee); err != nil {
 			return nil, err
 		}
@@ -162,30 +157,27 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if amountOut.IsZero() {
 		return nil, errNoOutput
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: fee.ToBig()},
-		SwapInfo:       pool.FeeSwapInfo{Fee: &pool.TokenAmount{Token: tokenOut, Amount: fee.ToBig()}},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
+		SwapInfo:       SwapInfo{fee: fee},
 		Gas:            gas,
 	}, nil
 }
 
-func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (t *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *t
 	cloned.Info.Reserves = slices.Clone(t.Info.Reserves)
-	cloned.reserves = slices.Clone(t.reserves)
 	return &cloned
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	input, output, fee := params.TokenAmountIn, params.TokenAmountOut, pool.SwapInfoFee(params.SwapInfo)
-	var inputAmount, outputAmount, adminShare uint256.Int
-	inputAmount.SetFromBig(input.Amount)
-	outputAmount.SetFromBig(output.Amount)
+func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	input, output := params.TokenAmountIn, params.TokenAmountOut
+	info, _ := params.SwapInfo.(SwapInfo)
+	inputAmount, outputAmount := input.Amount, output.Amount
+	var adminShare uint256.Int
 	if input.Token == t.LpToken {
 		// withdraw: output = output + fee * adminFee
-		adminShare.SetFromBig(fee.Amount)
-		adminShare.MulDivOverflow(&adminShare, &t.AdminFee, feeDenominator)
+		adminShare.MulDivOverflow(&info.fee, &t.AdminFee, feeDenominator)
 		outputAmount.Add(&outputAmount, &adminShare)
 		t.LpSupply.Sub(&t.LpSupply, &inputAmount)
 	} else if output.Token == t.LpToken {
@@ -200,12 +192,10 @@ func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 	for i := range t.Info.Tokens {
 		if t.Info.Tokens[i] == input.Token {
-			t.reserves[i].Add(&t.reserves[i], &inputAmount)
-			t.Info.Reserves[i] = t.reserves[i].ToBig()
+			t.Info.Reserves[i].Add(&t.Info.Reserves[i], &inputAmount)
 		}
 		if t.Info.Tokens[i] == output.Token {
-			t.reserves[i].Sub(&t.reserves[i], &outputAmount)
-			t.Info.Reserves[i] = t.reserves[i].ToBig()
+			t.Info.Reserves[i].Sub(&t.Info.Reserves[i], &outputAmount)
 		}
 	}
 }

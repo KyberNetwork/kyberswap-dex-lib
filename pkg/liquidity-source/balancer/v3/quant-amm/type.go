@@ -1,8 +1,7 @@
 package quantamm
 
 import (
-	"math/big"
-
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
@@ -30,14 +29,14 @@ type RpcResult struct {
 
 type DynamicDataRpc struct {
 	DynamicData struct {
-		BalancesLiveScaled18            []*big.Int
-		TokenRates                      []*big.Int
-		TotalSupply                     *big.Int
+		BalancesLiveScaled18            []*uint256.Int
+		TokenRates                      []*uint256.Int
+		TotalSupply                     *uint256.Int
 		IsPoolInitialized               bool
 		IsPoolPaused                    bool
 		IsPoolInRecoveryMode            bool
-		FirstFourWeightsAndMultipliers  []*big.Int
-		SecondFourWeightsAndMultipliers []*big.Int
+		FirstFourWeightsAndMultipliers  []*int256.Int
+		SecondFourWeightsAndMultipliers []*int256.Int
 		LastUpdateTime                  uint64
 		LastInteropTime                 uint64
 	}
@@ -46,13 +45,13 @@ type DynamicDataRpc struct {
 type ImmutableDataRpc struct {
 	ImmutableData struct {
 		Tokens                   []common.Address
-		OracleStalenessThreshold *big.Int
-		PoolRegistry             *big.Int
-		RuleParameters           [][]*big.Int
+		OracleStalenessThreshold *uint256.Int
+		PoolRegistry             *uint256.Int
+		RuleParameters           [][]*int256.Int
 		Lambda                   []uint64
 		EpsilonMax               uint64
 		AbsoluteWeightGuardRail  uint64
 		UpdateInterval           uint64
-		MaxTradeSizeRatio        *big.Int
+		MaxTradeSizeRatio        *uint256.Int
 	}
 }

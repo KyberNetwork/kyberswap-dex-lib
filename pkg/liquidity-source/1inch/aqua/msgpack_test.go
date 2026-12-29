@@ -1,8 +1,6 @@
 package oneinchaqua_test
 
 import (
-	"context"
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -45,28 +43,28 @@ func TestMsgpackRoundTrip(t *testing.T) {
 	sim, err := oneinchaqua.NewPoolSimulator(e)
 	require.NoError(t, err)
 
-	quote := func(s pool.IPoolSimulator) *pool.CalcAmountOutResult {
-		res, err := pool.DefaultCalcAmtOut(context.Background(), s, pool.TokenAmount{Token: e.Tokens[0].Address, Amount: e18(10).ToBig()}, e.Tokens[1].Address, nil)
+	quote := func(s pool.IPoolSim) *pool.CalcAmtOutResult {
+		res, err := s.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: e.Tokens[0].Address, Amount: *e18(10)},
+			TokenOut: e.Tokens[1].Address})
 		require.NoError(t, err)
 		return res
 	}
 	first := quote(sim)
 	// A swap changes the state; the encoded and decoded simulator carries the changed state.
-	sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: pool.TokenAmount{Token: e.Tokens[0].Address, Amount: e18(10).ToBig()},
-		TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee, SwapInfo: first.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{TokenAmountIn: pool.TokenAmt{Token: e.Tokens[0].Address, Amount: *e18(10)},
+		TokenAmountOut: *first.TokenAmountOut, SwapInfo: first.SwapInfo})
 
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"p": sim})
+	encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{"p": sim})
 	require.NoError(t, err)
-	decoded, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	decoded, err := msgpack.DecodePoolSimsMap(encoded)
 	require.NoError(t, err)
-	back := decoded["p"]
+	back := decoded["p"].(*oneinchaqua.PoolSimulator)
 	a, b := quote(sim), quote(back)
 	require.Equal(t, a.TokenAmountOut.Amount, b.TokenAmountOut.Amount)
-	require.Equal(t, a.Fee.Amount, b.Fee.Amount)
+	require.Equal(t, a.SwapInfo.(*oneinchaqua.SwapInfo).FeeCollected, b.SwapInfo.(*oneinchaqua.SwapInfo).FeeCollected)
 	require.Equal(t, a.Gas, b.Gas)
 	require.NotEqual(t, first.TokenAmountOut.Amount, b.TokenAmountOut.Amount, "the swap is in the decoded state")
-	require.Equal(t, sim.CalculateLimit(), back.CalculateLimit())
+	require.Equal(t, sim.CalcLimit(), back.CalcLimit())
 	require.Equal(t, sim.GetMetaInfo("", ""), back.GetMetaInfo("", ""))
 	require.Equal(t, sim.GetReserves(), back.GetReserves())
-	var _ *big.Int
 }

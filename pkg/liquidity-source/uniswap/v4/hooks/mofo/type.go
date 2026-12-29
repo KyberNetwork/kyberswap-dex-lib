@@ -1,12 +1,12 @@
 package mofo
 
-import "math/big"
+import "github.com/holiman/uint256"
 
 // poolInfoRaw is the ethrpc.Call decode target for MofoHook's `pools` public mapping getter, field order matching
-// hookABI's outputs (uint24 and uint40 decode as *big.Int).
+// hookABI's outputs (uint24 and uint40 decode into *uint256.Int).
 type poolInfoRaw struct {
-	FeePips           *big.Int
-	LaunchedAt        *big.Int
+	FeePips           *uint256.Int
+	LaunchedAt        *uint256.Int
 	CoinIsCurrency1   bool
-	BirthSqrtPriceX96 *big.Int
+	BirthSqrtPriceX96 *uint256.Int
 }

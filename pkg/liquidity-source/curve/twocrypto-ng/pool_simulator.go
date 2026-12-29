@@ -2,7 +2,6 @@ package twocryptong
 
 import (
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -16,15 +15,13 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	precisionMultipliers []uint256.Int
-	Reserves             []uint256.Int // same as pool.Reserves but use uint256.Int
 
 	Extra       Extra
 	StaticExtra StaticExtra
@@ -58,16 +55,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	var tokens = make([]string, numTokens)
-	var reservesBI = make([]*big.Int, numTokens)
-
-	sim.Reserves = make([]uint256.Int, numTokens)
+	var reserves = make([]uint256.Int, numTokens)
 	sim.precisionMultipliers = make([]uint256.Int, numTokens)
 
 	for i := range numTokens {
 		tokens[i] = entityPool.Tokens[i].Address
 
-		reservesBI[i] = bignumber.NewBig10(entityPool.Reserves[i])
-		if err := sim.Reserves[i].SetFromDecimal(entityPool.Reserves[i]); err != nil {
+		if err := reserves[i].SetFromDecimal(entityPool.Reserves[i]); err != nil {
 			return nil, err
 		}
 
@@ -77,17 +71,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		)
 	}
 
-	sim.Pool = pool.Pool{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			SwapFee:     bignumber.ZeroBI,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reservesBI,
-			BlockNumber: entityPool.BlockNumber,
-		},
-	}
+	sim.Sim = pool.Sim{Info: pool.SimInfo{
+		Address:     strings.ToLower(entityPool.Address),
+		Exchange:    entityPool.Exchange,
+		Type:        entityPool.Type,
+		Tokens:      tokens,
+		Reserves:    reserves,
+		BlockNumber: entityPool.BlockNumber,
+	}}
 
 	sim.gas = DefaultGas
 
@@ -147,43 +138,52 @@ func (t *PoolSimulator) v3Refusal() error {
 	return nil
 }
 
-func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	amountOut, _, swapInfo, err := t.quoteExactIn(param.TokenAmountIn.Token, param.TokenOut, &param.TokenAmountIn.Amount)
+	if err != nil {
+		return nil, err
+	}
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: amountOut},
+		Gas:            t.gas,
+		SwapInfo:       swapInfo,
+	}, nil
+}
+
+// quoteExactIn returns the amount out, its fee (in tokenOut) and the state after the swap.
+func (t *PoolSimulator) quoteExactIn(tokenIn, tokenOut string, amount *uint256.Int) (amountOut, fee uint256.Int,
+	swapInfo SwapInfo, err error) {
 	v3 := t.v3Native()
 	if v3 {
 		if err := t.v3Refusal(); err != nil {
-			return nil, err
+			return amountOut, fee, swapInfo, err
 		}
 	}
-	tokenAmountIn := param.TokenAmountIn
-	tokenOut := param.TokenOut
 
-	var tokenIndexFrom = t.Info.GetTokenIndex(tokenAmountIn.Token)
-	var tokenIndexTo = t.Info.GetTokenIndex(tokenOut)
+	var tokenIndexFrom = t.GetTokenIndex(tokenIn)
+	var tokenIndexTo = t.GetTokenIndex(tokenOut)
 	if tokenIndexFrom < 0 || tokenIndexTo < 0 {
-		return nil, fmt.Errorf("tokenIndexFrom %v or tokenIndexTo %v is not correct",
+		return amountOut, fee, swapInfo, fmt.Errorf("tokenIndexFrom %v or tokenIndexTo %v is not correct",
 			tokenIndexFrom, tokenIndexTo)
 	}
 
-	var amountOut, fee, amount uint256.Int
-	amount.SetFromBig(tokenAmountIn.Amount)
-	var swapInfo SwapInfo
-	err := t.GetDy(
+	err = t.GetDy(
 		tokenIndexFrom,
 		tokenIndexTo,
-		&amount,
+		amount,
 		&amountOut, &fee, &swapInfo.K0, swapInfo.Xp[:],
 	)
 	if err != nil {
-		return nil, err
+		return amountOut, fee, swapInfo, err
 	} else if amountOut.IsZero() {
-		return nil, ErrZero
+		return amountOut, fee, swapInfo, ErrZero
 	}
 	if v3 {
 		if t.v3PostTradeTracked() {
 			A, gamma := t._A_gamma()
 			err = t.exchangeV3(A, gamma, tokenIndexTo, &amountOut, &fee, &swapInfo)
 		} else {
-			// Without the full v3.0.0 state only the amount out is known: UpdateBalance marks the state after
+			// Without the full v3.0.0 state only the amount out is known: UpdateState marks the state after
 			// it as not quotable. _assert_balance runs on the balances GetDy leaves; the pool checks after moving
 			// its admin fee out and, on a rebalance, at the new price_scale, so a trade within that margin of
 			// 1000:1 may pass here and revert on chain.
@@ -192,14 +192,9 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			}
 		}
 		if err != nil {
-			return nil, err
+			return amountOut, fee, swapInfo, err
 		}
-		return &pool.CalcAmountOutResult{
-			TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-			Fee:            &pool.TokenAmount{Token: tokenOut, Amount: fee.ToBig()},
-			Gas:            t.gas,
-			SwapInfo:       swapInfo,
-		}, nil
+		return amountOut, fee, swapInfo, nil
 	}
 	A, gamma := t._A_gamma()
 	if t.isV21d() {
@@ -210,62 +205,59 @@ func (t *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			&swapInfo.XcpProfit, &swapInfo.D, &swapInfo.VirtualPrice)
 	}
 	if err != nil {
-		return nil, errors.WithMessage(err, "tweak price")
+		return amountOut, fee, swapInfo, errors.WithMessage(err, "tweak price")
 	}
 
 	if t.isV3() && !balanceOK(swapInfo.Xp[:]) {
-		return nil, ErrUnsafeXi
+		return amountOut, fee, swapInfo, ErrUnsafeXi
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: fee.ToBig(),
-		},
-		Gas:      t.gas,
-		SwapInfo: swapInfo,
+	return amountOut, fee, swapInfo, nil
+}
+
+func (t *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	amountIn, _, swapInfo, err := t.quoteExactOut(param.TokenIn, param.TokenAmountOut.Token, &param.TokenAmountOut.Amount)
+	if err != nil {
+		return nil, err
+	}
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: param.TokenIn, Amount: amountIn},
+		Gas:           t.gas,
+		SwapInfo:      swapInfo,
 	}, nil
 }
 
-func (t *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// quoteExactOut returns the amount in, the fee (in tokenOut) and GetDx's swap state.
+func (t *PoolSimulator) quoteExactOut(tokenIn, tokenOut string, amountOut *uint256.Int) (amountIn, feeDy uint256.Int,
+	swapInfo SwapInfo, err error) {
 	if t.v3Native() {
 		// v3.0.0's get_dx is not checked against the chain.
 		if t.stateAfterTrade {
-			return nil, ErrStateAfterTrade
+			return amountIn, feeDy, swapInfo, ErrStateAfterTrade
 		}
-		return nil, ErrPoolVersionNotSupported
+		return amountIn, feeDy, swapInfo, ErrPoolVersionNotSupported
 	}
-	tokenIn := param.TokenIn
-	tokenAmountOut := param.TokenAmountOut
 
-	var tokenIndexFrom = t.Info.GetTokenIndex(tokenIn)
-	var tokenIndexTo = t.Info.GetTokenIndex(tokenAmountOut.Token)
+	var tokenIndexFrom = t.GetTokenIndex(tokenIn)
+	var tokenIndexTo = t.GetTokenIndex(tokenOut)
 	if tokenIndexFrom < 0 || tokenIndexTo < 0 {
-		return nil, fmt.Errorf("tokenIndexFrom %v or tokenIndexTo %v is not correct",
+		return amountIn, feeDy, swapInfo, fmt.Errorf("tokenIndexFrom %v or tokenIndexTo %v is not correct",
 			tokenIndexFrom, tokenIndexTo)
 	}
 
-	var amountIn, feeDy, amountOut uint256.Int
-	amountOut.SetFromBig(tokenAmountOut.Amount)
-
-	var swapInfo SwapInfo
-	err := t.GetDx(
+	err = t.GetDx(
 		tokenIndexFrom,
 		tokenIndexTo,
-		&amountOut,
+		amountOut,
 		&amountIn,
 		&feeDy,
 		&swapInfo.K0,
 		swapInfo.Xp[:],
 	)
 	if err != nil {
-		return nil, err
+		return amountIn, feeDy, swapInfo, err
 	} else if amountIn.IsZero() {
-		return nil, ErrZero
+		return amountIn, feeDy, swapInfo, ErrZero
 	}
 	// tweak_price only prevents small swaps. commented out as needed updates were not implemented in GetDx
 	// A, gamma := t._A_gamma()
@@ -275,53 +267,36 @@ func (t *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	// 	return nil, errors.WithMessage(err, "tweak price")
 	// }
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountOut.Token,
-			Amount: feeDy.ToBig(),
-		},
-		Gas:      t.gas,
-		SwapInfo: swapInfo,
-	}, nil
+	return amountIn, feeDy, swapInfo, nil
 }
 
-func (t *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (t *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *t
 	cloned.Info.Reserves = slices.Clone(t.Info.Reserves)
-	cloned.Reserves = slices.Clone(t.Reserves)
 	cloned.Extra.XcpProfit = t.Extra.XcpProfit
 	cloned.Extra.D = t.Extra.D
 	cloned.Extra.VirtualPrice = t.Extra.VirtualPrice
 	return &cloned
 }
 
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
-		logger.Warnf("failed to UpdateBalance for curve-twocrypto-ng %v %v pool, wrong swapInfo type", t.Info.Address,
+		logger.Warnf("failed to UpdateState for curve-twocrypto-ng %v %v pool, wrong swapInfo type", t.Info.Address,
 			t.Info.Exchange)
 		return
 	}
 
-	input, output := params.TokenAmountIn, params.TokenAmountOut
-	inputAmount, outputAmount := input.Amount, output.Amount
+	input, output := &params.TokenAmountIn, &params.TokenAmountOut
 	inputIndex, outputIndex := t.GetTokenIndex(input.Token), t.GetTokenIndex(output.Token)
 
-	t.Info.Reserves[inputIndex] = new(big.Int).Add(t.Info.Reserves[inputIndex], inputAmount)
-	t.Reserves[inputIndex] = *new(uint256.Int).Add(&t.Reserves[inputIndex], number.SetFromBig(inputAmount))
-
-	t.Info.Reserves[outputIndex] = new(big.Int).Sub(t.Info.Reserves[outputIndex], outputAmount)
-	t.Reserves[outputIndex] = *new(uint256.Int).Sub(&t.Reserves[outputIndex], number.SetFromBig(outputAmount))
+	t.Info.Reserves[inputIndex].Add(&t.Info.Reserves[inputIndex], &input.Amount)
+	t.Info.Reserves[outputIndex].Sub(&t.Info.Reserves[outputIndex], &output.Amount)
 
 	if t.v3Native() {
 		// The admin share of the fee leaves the balances.
 		if !swapInfo.AdminFee.IsZero() {
-			t.Info.Reserves[outputIndex] = new(big.Int).Sub(t.Info.Reserves[outputIndex], swapInfo.AdminFee.ToBig())
-			t.Reserves[outputIndex] = *new(uint256.Int).Sub(&t.Reserves[outputIndex], &swapInfo.AdminFee)
+			t.Info.Reserves[outputIndex].Sub(&t.Info.Reserves[outputIndex], &swapInfo.AdminFee)
 		}
 		if !swapInfo.V3Exact {
 			// The state after the trade is not known: keep the balances, refuse quotes on this state.

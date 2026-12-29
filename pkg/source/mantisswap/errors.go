@@ -12,4 +12,6 @@ var (
 	ErrLpLimitReach        = errors.New("lp limit reached")
 	ErrBeNegative          = errors.New("can not be negative")
 	ErrPoolIsPaused        = errors.New("pool is paused")
+	ErrMathOverflow        = errors.New("math overflow")
+	ErrDivByZero           = errors.New("division by zero")
 )

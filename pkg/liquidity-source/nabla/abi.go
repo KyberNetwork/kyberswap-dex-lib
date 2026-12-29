@@ -5,10 +5,6 @@ import (
 	_ "embed"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/samber/lo"
-
-	abis "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/nabla/abi"
 )
 
 var (
@@ -18,8 +14,6 @@ var (
 	curveABI    abi.ABI
 	oracleABI   abi.ABI
 	feeProvABI  abi.ABI
-
-	swapPoolFilterer = lo.Must(abis.NewNablaSwapPoolFilterer(common.Address{}, nil))
 )
 
 func init() {

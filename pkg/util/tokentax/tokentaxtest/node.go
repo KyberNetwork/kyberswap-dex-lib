@@ -4,10 +4,10 @@
 package tokentaxtest
 
 import (
-	"math/big"
 	"sync/atomic"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
@@ -17,13 +17,13 @@ import (
 // Tax is one token's entry of the probe's result.
 type Tax = struct {
 	Status  uint8
-	BuyBps  *big.Int
-	SellBps *big.Int
+	BuyBps  *uint256.Int
+	SellBps *uint256.Int
 }
 
 // Probed is the entry of a token with status and rates.
-func Probed(status uint8, buy, sell int64) Tax {
-	return Tax{Status: status, BuyBps: big.NewInt(buy), SellBps: big.NewInt(sell)}
+func Probed(status uint8, buy, sell uint64) Tax {
+	return Tax{Status: status, BuyBps: uint256.NewInt(buy), SellBps: uint256.NewInt(sell)}
 }
 
 // Answer answers a probe run with taxes, one per token probed.

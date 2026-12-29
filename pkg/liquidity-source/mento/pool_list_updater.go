@@ -2,7 +2,6 @@ package mento
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -26,10 +26,10 @@ type PoolsListUpdaterMetadata struct {
 
 // poolMetadata mirrors FPMM.metadata()'s named outputs.
 type poolMetadata struct {
-	Dec0 *big.Int
-	Dec1 *big.Int
-	R0   *big.Int
-	R1   *big.Int
+	Dec0 *uint256.Int
+	Dec1 *uint256.Int
+	R0   *uint256.Int
+	R1   *uint256.Int
 	T0   common.Address
 	T1   common.Address
 }
@@ -126,7 +126,7 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, addresses []common.Add
 	pools := make([]entity.Pool, 0, len(addresses))
 	for i, addr := range addresses {
 		meta := metas[i]
-		if meta.Dec0 == nil || meta.Dec1 == nil || meta.Dec0.Sign() == 0 || meta.Dec1.Sign() == 0 {
+		if meta.Dec0 == nil || meta.Dec1 == nil || meta.Dec0.IsZero() || meta.Dec1.IsZero() {
 			logger.WithFields(logger.Fields{"dex": u.config.DexID, "pool": addr.Hex()}).Warn("metadata() returned zero decimals, skipping")
 			continue
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"math/big"
 
+	"github.com/holiman/uint256"
+
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 )
 
@@ -11,7 +13,7 @@ import (
 type lensSnapshot struct {
 	block     uint64
 	tick      int
-	liquidity *big.Int
+	liquidity *uint256.Int
 	ticks     []Tick
 }
 

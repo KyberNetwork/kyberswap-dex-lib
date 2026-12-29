@@ -6,11 +6,13 @@ import (
 	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -99,8 +101,8 @@ func (t *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, para
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
 		return entity.Pool{}, 0, err
 	}
-	if extra.Liquidity.Cmp(snap.liquidity) != 0 || extra.Tick.Int64() != int64(snap.tick) ||
-		extra.SqrtPriceX96.Cmp(snap.sqrtPriceX96) != 0 || int(staticExtra.TickSpacing) != snap.tickSpacing {
+	if !extra.Liquidity.Eq(snap.liquidity) || *extra.Tick != snap.tick ||
+		!extra.SqrtPriceX96.Eq(snap.sqrtPriceX96) || int(staticExtra.TickSpacing) != snap.tickSpacing {
 		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: the state read and the lens disagree",
 			p.Address, snap.block)
 	}
@@ -149,10 +151,10 @@ func (t *PoolTracker) fetchRPCData(
 		DexPoolState DexPoolState
 	}
 
-	var token0ExchangePricesAndConfig, token1ExchangePricesAndConfig, tokenReserves *big.Int
+	var token0ExchangePricesAndConfig, token1ExchangePricesAndConfig, tokenReserves *uint256.Int
 	var tokenBase [2]struct{ State TokenBaseState }
-	var liquidityStatus *big.Int
-	var userSupply, userBorrow [2]*big.Int
+	var liquidityStatus *uint256.Int
+	var userSupply, userBorrow [2]*uint256.Int
 
 	token0 := lo.Ternary(
 		staticExtra.IsNative[0],
@@ -167,8 +169,8 @@ func (t *PoolTracker) fetchRPCData(
 	dexKey := DexKey{
 		Token0:      token0,
 		Token1:      token1,
-		Fee:         big.NewInt(int64(staticExtra.Fee)),
-		TickSpacing: big.NewInt(int64(staticExtra.TickSpacing)),
+		Fee:         uint256.NewInt(uint64(staticExtra.Fee)),
+		TickSpacing: uint256.NewInt(uint64(staticExtra.TickSpacing)),
 		Controller:  common.HexToAddress(staticExtra.Controller),
 	}
 
@@ -176,7 +178,7 @@ func (t *PoolTracker) fetchRPCData(
 		ABI:    abis.ResolverABI,
 		Target: t.config.Resolver,
 		Method: "getDexPoolState",
-		Params: []any{big.NewInt(int64(dexType)), dexKey},
+		Params: []any{uint256.NewInt(uint64(dexType)), dexKey},
 	}, []any{&res})
 
 	token0Slot := calculateMappingStorageSlot(LIQUIDITY_EXCHANGE_PRICES_MAPPING_SLOT, token0)
@@ -204,7 +206,7 @@ func (t *PoolTracker) fetchRPCData(
 	}, []any{&tokenReserves})
 
 	if staticExtra.TrackLiquidityLimits {
-		req.AddCall(&ethrpc.Call{ABI: abis.LiquidityABI, Target: t.config.Liquidity, Method: "readFromStorage", Params: []any{common.BigToHash(big.NewInt(1))}}, []any{&liquidityStatus})
+		req.AddCall(&ethrpc.Call{ABI: abis.LiquidityABI, Target: t.config.Liquidity, Method: "readFromStorage", Params: []any{common.Hash{31: 1}}}, []any{&liquidityStatus})
 		for i, token := range []common.Address{token0, token1} {
 			for j, slot := range []uint64{8, 9} {
 				outer := calculateMappingStorageSlot(slot, common.HexToAddress(t.config.Dex))
@@ -235,7 +237,7 @@ func (t *PoolTracker) fetchRPCData(
 	extra := Extra{
 		Liquidity:    res.DexPoolState.DexPoolStateRaw.DexVariables2Unpacked.ActiveLiquidity,
 		SqrtPriceX96: res.DexPoolState.DexPoolStateRaw.DexVariablesUnpacked.CurrentSqrtPriceX96,
-		Tick:         res.DexPoolState.DexPoolStateRaw.DexVariablesUnpacked.CurrentTick,
+		Tick:         intPtr(res.DexPoolState.DexPoolStateRaw.DexVariablesUnpacked.CurrentTick),
 
 		DexVariables2:                 res.DexPoolState.DexPoolStateRaw.DexVariables2Packed,
 		Token0ExchangePricesAndConfig: token0ExchangePricesAndConfig,
@@ -247,11 +249,11 @@ func (t *PoolTracker) fetchRPCData(
 	}
 
 	if staticExtra.TrackLiquidityLimits {
-		extra.FloatBalance = [2]*big.Int{tokenBase[0].State.FloatBalance, tokenBase[1].State.FloatBalance}
-		extra.MaxCap = [2]*big.Int{tokenBase[0].State.MaxCap, tokenBase[1].State.MaxCap}
-		extra.UnaccountedBorrow = [2]*big.Int{tokenBase[0].State.UnaccountedBorrow, tokenBase[1].State.UnaccountedBorrow}
-		extra.SwapOutWithdraw = [2]*big.Int{tokenBase[0].State.AvailableForSwapOutWithdraw, tokenBase[1].State.AvailableForSwapOutWithdraw}
-		extra.SwapOutBorrow = [2]*big.Int{tokenBase[0].State.AvailableForSwapOutBorrow, tokenBase[1].State.AvailableForSwapOutBorrow}
+		extra.FloatBalance = [2]*uint256.Int{tokenBase[0].State.FloatBalance, tokenBase[1].State.FloatBalance}
+		extra.MaxCap = [2]*uint256.Int{tokenBase[0].State.MaxCap, tokenBase[1].State.MaxCap}
+		extra.UnaccountedBorrow = [2]*int256.Int{tokenBase[0].State.UnaccountedBorrow, tokenBase[1].State.UnaccountedBorrow}
+		extra.SwapOutWithdraw = [2]*uint256.Int{tokenBase[0].State.AvailableForSwapOutWithdraw, tokenBase[1].State.AvailableForSwapOutWithdraw}
+		extra.SwapOutBorrow = [2]*uint256.Int{tokenBase[0].State.AvailableForSwapOutBorrow, tokenBase[1].State.AvailableForSwapOutBorrow}
 		if liquidityStatus == nil {
 			return Extra{}, ErrUnsupportedLiquidityState
 		}
@@ -328,12 +330,21 @@ func withState(p entity.Pool, extra Extra) (entity.Pool, error) {
 	}
 
 	_, dexType := parseFluidDexV2PoolAddress(p.Address)
-	reserve0 := adjustedToAmount(reserve0Adjusted, c.Token0NumeratorPrecision, c.Token0DenominatorPrecision,
-		lo.Ternary(dexType == D3_MODULE, c.Token0SupplyExchangePrice, c.Token0BorrowExchangePrice))
-	reserve1 := adjustedToAmount(reserve1Adjusted, c.Token1NumeratorPrecision, c.Token1DenominatorPrecision,
-		lo.Ternary(dexType == D3_MODULE, c.Token1SupplyExchangePrice, c.Token1BorrowExchangePrice))
+	v0 := newTokenVars(c.Token0NumeratorPrecision, c.Token0DenominatorPrecision, c.Token0SupplyExchangePrice, c.Token0BorrowExchangePrice)
+	v1 := newTokenVars(c.Token1NumeratorPrecision, c.Token1DenominatorPrecision, c.Token1SupplyExchangePrice, c.Token1BorrowExchangePrice)
+	var reserve0, reserve1 uint256.Int
+	v0.toAmount(&reserve0, reserve0Adjusted, v0.price(dexType == D3_MODULE))
+	v1.toAmount(&reserve1, reserve1Adjusted, v1.price(dexType == D3_MODULE))
 
 	p.Extra = string(extraBytes)
-	p.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
+	p.Reserves = entity.PoolReserves{reserve0.Dec(), reserve1.Dec()}
 	return p, nil
+}
+
+// intPtr keeps nil for a failed read. Extra.tick stays a JSON number for the ticks readers.
+func intPtr(v *int256.Int) *int {
+	if v == nil {
+		return nil
+	}
+	return new(int(v.Int64()))
 }

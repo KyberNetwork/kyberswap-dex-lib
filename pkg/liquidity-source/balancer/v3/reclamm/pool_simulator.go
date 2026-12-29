@@ -28,7 +28,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*base.PoolSimulator, error) {
 		return nil, err
 	}
 
-	return base.NewPoolSimulator(params, extra.Extra, &staticExtra, &PoolSimulator{
+	swapper := &PoolSimulator{
 		lastVirtualBalances:       extra.LastVirtualBalances,
 		dailyPriceShiftBase:       extra.DailyPriceShiftBase,
 		lastTimestamp:             extra.LastTimestamp,
@@ -38,7 +38,14 @@ func NewPoolSimulator(params pool.FactoryParams) (*base.PoolSimulator, error) {
 		endFourthRootPriceRatio:   extra.EndFourthRootPriceRatio,
 		priceRatioUpdateStartTime: extra.PriceRatioUpdateStartTime,
 		priceRatioUpdateEndTime:   extra.PriceRatioUpdateEndTime,
-	}, nil)
+	}
+	// The first swap of a block stores the virtual balances and later ones in it reuse them, so compute them once,
+	// from the balances before any swap. An empty or uninitialized pool has none and does not quote.
+	if len(extra.LastVirtualBalances) == len(extra.BalancesLiveScaled18) {
+		swapper.virtualBalances, _ = swapper.computeCurrentVirtualBalances(extra.BalancesLiveScaled18)
+	}
+
+	return base.NewPoolSimulator(params, extra.Extra, &staticExtra, swapper, nil)
 }
 
 type PoolSimulator struct {
@@ -51,6 +58,8 @@ type PoolSimulator struct {
 	endFourthRootPriceRatio   *uint256.Int
 	priceRatioUpdateStartTime *uint256.Int
 	priceRatioUpdateEndTime   *uint256.Int
+
+	virtualBalances *math.VirtualBalancesResult
 }
 
 func (p *PoolSimulator) BaseGas() int64 {
@@ -58,13 +67,10 @@ func (p *PoolSimulator) BaseGas() int64 {
 }
 
 func (p *PoolSimulator) OnSwap(param shared.PoolSwapParams) (*uint256.Int, error) {
-	// Compute current virtual balances
-	virtualBalancesResult, err := p.computeCurrentVirtualBalances(param.BalancesScaled18)
-	if err != nil {
-		return nil, err
+	virtualBalancesResult := p.virtualBalances
+	if virtualBalancesResult == nil {
+		return nil, shared.ErrInvalidExtra
 	}
-
-	// In SC it does: if (changed) _setLastVirtualBalances, but we don't need that as lastVirtualBalances isn't relevant going forward
 
 	if param.Kind == shared.ExactIn {
 		amountCalculatedScaled18, err := math.ReClammMath.ComputeOutGivenIn(

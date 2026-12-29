@@ -12,7 +12,7 @@ import (
 // packExchangePrices mirrors the Liquidity exchangePricesAndConfig layout used by
 // the upstream LiquidityCalcs tests (fluid-contracts liquidityCalcsCalcExchangePrices.t.sol).
 // A ratio is stored as mode (bit 0: 1 = invert) | ratio << 1.
-func packExchangePrices(rate, fee, utilization, threshold, lastTimestamp, supplyPrice, borrowPrice, supplyRatio, borrowRatio uint64) *big.Int {
+func packExchangePrices(rate, fee, utilization, threshold, lastTimestamp, supplyPrice, borrowPrice, supplyRatio, borrowRatio uint64) *uint256.Int {
 	v := new(big.Int)
 	put := func(value uint64, offset uint) { v.Or(v, new(big.Int).Lsh(new(big.Int).SetUint64(value), offset)) }
 	put(rate, 0)
@@ -24,7 +24,7 @@ func packExchangePrices(rate, fee, utilization, threshold, lastTimestamp, supply
 	put(borrowPrice, BITS_EXCHANGE_PRICES_BORROW_EXCHANGE_PRICE)
 	put(supplyRatio, BITS_EXCHANGE_PRICES_SUPPLY_RATIO)
 	put(borrowRatio, BITS_EXCHANGE_PRICES_BORROW_RATIO)
-	return v
+	return uint256.MustFromBig(v)
 }
 
 const (
@@ -42,14 +42,14 @@ func TestCalcExchangePricesRevertsOnZeroPrice(t *testing.T) {
 
 func TestCalcExchangePricesNoGrowth(t *testing.T) {
 	now := uint64(5000 * 86400)
-	for name, cfg := range map[string]*big.Int{
+	for name, cfg := range map[string]*uint256.Int{
 		"zero borrow rate": packExchangePrices(0, 5000, 8000, 100, now-halfYear, precision1e12, precision1e12, 0, 0),
 		"no time passed":   packExchangePrices(1000, 5000, 8000, 100, now, precision1e12, precision1e12, 0, 0),
 	} {
 		supply, borrow, err := _calcExchangePrice(cfg, now)
 		require.NoError(t, err, name)
-		require.Equal(t, int64(precision1e12), supply.Int64(), name)
-		require.Equal(t, int64(precision1e12), borrow.Int64(), name)
+		require.Equal(t, int64(precision1e12), int64(supply.Uint64()), name)
+		require.Equal(t, int64(precision1e12), int64(borrow.Uint64()), name)
 	}
 	_, _, err := _calcExchangePrice(packExchangePrices(1000, 5000, 8000, 100, 10, precision1e12, precision1e12, 0, 0), 9)
 	require.ErrorIs(t, err, ErrFluidLiquidityCalcsError, "last update in the future")
@@ -75,8 +75,8 @@ func TestCalcExchangePricesUpstreamVector(t *testing.T) {
 		precision1e12, precision1e12, ratio(2*ether, supplyRaw), ratio(ether, borrowRaw))
 	supply, borrow, err := _calcExchangePrice(cfg, now)
 	require.NoError(t, err)
-	require.Equal(t, int64(1_050_000_000_000), borrow.Int64())
-	require.Equal(t, int64(1_020_000_000_000), supply.Int64())
+	require.Equal(t, int64(1_050_000_000_000), int64(borrow.Uint64()))
+	require.Equal(t, int64(1_020_000_000_000), int64(supply.Uint64()))
 
 	supplyRaw = div(supplyRaw, precision1e12, supply.Uint64())
 	borrowRaw = div(borrowRaw, precision1e12, borrow.Uint64())
@@ -84,8 +84,8 @@ func TestCalcExchangePricesUpstreamVector(t *testing.T) {
 		supply.Uint64(), borrow.Uint64(), ratio(2*ether, supplyRaw), ratio(ether, borrowRaw))
 	supply, borrow, err = _calcExchangePrice(cfg, now)
 	require.NoError(t, err)
-	require.Equal(t, int64(1_102_500_000_000), borrow.Int64())
-	require.InDelta(t, 1_041_000_000_000, supply.Int64(), 1e7)
+	require.Equal(t, int64(1_102_500_000_000), int64(borrow.Uint64()))
+	require.InDelta(t, 1_041_000_000_000, int64(supply.Uint64()), 1e7)
 }
 
 // Supply and borrow ratio modes (bit 0: 0 = interest free / with interest, 1 = inverse) select
@@ -107,31 +107,31 @@ func TestCalcExchangePricesRatioModes(t *testing.T) {
 		cfg := packExchangePrices(1000, 5000, 7000, 100, now-halfYear, precision1e12, precision1e12, tc.supplyRatio, tc.borrowRatio)
 		supply, borrow, err := _calcExchangePrice(cfg, now)
 		require.NoError(t, err, tc.name)
-		require.Equal(t, tc.wantSupply, supply.Int64(), tc.name)
-		require.Equal(t, int64(1_050_000_000_000), borrow.Int64(), tc.name)
+		require.Equal(t, tc.wantSupply, int64(supply.Uint64()), tc.name)
+		require.Equal(t, int64(1_050_000_000_000), int64(borrow.Uint64()), tc.name)
 	}
 	// A supply ratio of exactly 1 (inverted mode, ratio 0) means no supplier earns yield.
 	cfg := packExchangePrices(1000, 5000, 7000, 100, now-halfYear, precision1e12, precision1e12, 1, 0)
 	supply, borrow, err := _calcExchangePrice(cfg, now)
 	require.NoError(t, err)
-	require.Equal(t, int64(precision1e12), supply.Int64())
-	require.Equal(t, int64(1_050_000_000_000), borrow.Int64())
+	require.Equal(t, int64(precision1e12), int64(supply.Uint64()))
+	require.Equal(t, int64(1_050_000_000_000), int64(borrow.Uint64()))
 }
 
 func TestCalculateVarsDecimals(t *testing.T) {
-	pack := func(d0, d1 uint64) *big.Int {
+	pack := func(d0, d1 uint64) *uint256.Int {
 		v := new(big.Int)
 		v.Or(v, new(big.Int).Lsh(new(big.Int).SetUint64(d0), BITS_DEX_V2_VARIABLES2_TOKEN_0_DECIMALS))
-		return v.Or(v, new(big.Int).Lsh(new(big.Int).SetUint64(d1), BITS_DEX_V2_VARIABLES2_TOKEN_1_DECIMALS))
+		return uint256.MustFromBig(v.Or(v, new(big.Int).Lsh(new(big.Int).SetUint64(d1), BITS_DEX_V2_VARIABLES2_TOKEN_1_DECIMALS)))
 	}
 	cfg := packExchangePrices(0, 0, 0, 0, 0, precision1e12, precision1e12, 0, 0)
 	// 6 decimals scale up by 1e3, 15 is the storage code for 18 decimals and scales down by 1e9.
 	c, err := _calculateVars(pack(6, 15), cfg, cfg, 1)
 	require.NoError(t, err)
-	require.Equal(t, int64(1000), c.Token0NumeratorPrecision.Int64())
-	require.Equal(t, int64(1), c.Token0DenominatorPrecision.Int64())
-	require.Equal(t, int64(1), c.Token1NumeratorPrecision.Int64())
-	require.Equal(t, int64(1_000_000_000), c.Token1DenominatorPrecision.Int64())
+	require.Equal(t, int64(1000), int64(c.Token0NumeratorPrecision.Uint64()))
+	require.Equal(t, int64(1), int64(c.Token0DenominatorPrecision.Uint64()))
+	require.Equal(t, int64(1), int64(c.Token1NumeratorPrecision.Uint64()))
+	require.Equal(t, int64(1_000_000_000), int64(c.Token1DenominatorPrecision.Uint64()))
 
 	zero := packExchangePrices(0, 0, 0, 0, 0, 0, precision1e12, 0, 0)
 	_, err = _calculateVars(pack(6, 6), zero, cfg, 1)
@@ -178,8 +178,7 @@ func TestFixedWidthConversionMatchesBigInt(t *testing.T) {
 		num, den := _calculateNumeratorAndDenominatorPrecisions(decimals)
 		supply := new(big.Int).SetUint64(rng.Uint64()>>uint(rng.IntN(24)) | 1_000_000_000_000)
 		borrow := new(big.Int).SetUint64(rng.Uint64()>>uint(rng.IntN(24)) | 1_000_000_000_000)
-		v, overflow := newTokenVars(num, den, supply, borrow)
-		require.False(t, overflow)
+		v := newTokenVars(num, den, uint256.MustFromBig(supply), uint256.MustFromBig(borrow))
 
 		amount := new(big.Int).Rsh(new(big.Int).SetBytes(randomBytes(rng, 16)), uint(rng.IntN(100)))
 		var amount256, got uint256.Int
@@ -204,11 +203,20 @@ func randomBytes(rng *rand.Rand, n int) []byte {
 }
 
 func TestTokenVarsPriceSelection(t *testing.T) {
-	v, overflow := newTokenVars(big.NewInt(1), big.NewInt(1), big.NewInt(7), big.NewInt(9))
-	require.False(t, overflow)
+	v := newTokenVars(uint256.NewInt(1), uint256.NewInt(1), uint256.NewInt(7), uint256.NewInt(9))
 	require.Equal(t, uint64(7), v.price(true).Uint64())
 	require.Equal(t, uint64(9), v.price(false).Uint64())
-	tooBig := new(big.Int).Lsh(big.NewInt(1), 300)
-	_, overflow = newTokenVars(tooBig, big.NewInt(1), big.NewInt(1), big.NewInt(1))
-	require.True(t, overflow)
+}
+
+// amountToAdjusted and adjustedToAmount are the big.Int reference formulas for tokenVars.
+func amountToAdjusted(amount *big.Int, num, den *uint256.Int, price *big.Int) *big.Int {
+	x := new(big.Int).Mul(amount, EXCHANGE_PRICES_PRECISION.ToBig())
+	x.Mul(x, num.ToBig())
+	return x.Div(x, new(big.Int).Mul(price, den.ToBig()))
+}
+
+func adjustedToAmount(adjusted *big.Int, num, den *uint256.Int, price *big.Int) *big.Int {
+	x := new(big.Int).Mul(adjusted, den.ToBig())
+	x.Mul(x, price)
+	return x.Div(x, new(big.Int).Mul(num.ToBig(), EXCHANGE_PRICES_PRECISION.ToBig()))
 }

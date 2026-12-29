@@ -45,24 +45,24 @@ func TestHeldRepayGuardVectors(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &doc))
 	require.NotEmpty(t, doc.Cases)
-	num := func(s string) *big.Int {
-		v, ok := new(big.Int).SetString(s, 10)
-		require.True(t, ok, s)
+	num := func(s string) *uint256.Int {
+		v, err := uint256.FromDecimal(s)
+		require.NoError(t, err, s)
 		return v
 	}
 	kinds := map[string]int{}
 	for _, c := range doc.Cases {
-		var x, y []*big.Int
+		var x, y []*uint256.Int
 		var probes []sampled
 		for _, p := range c.Points {
 			x, y = append(x, num(p.X)), append(y, num(p.Y))
 			probes = append(probes, sampled{ask: num(p.X), used: num(p.X), out: num(p.Paid), fee: num(p.Label),
 				status: statusPriced})
 		}
-		var legs *[8]*big.Int
+		var legs *[8]*uint256.Int
 		if c.Legs != nil {
 			require.Len(t, c.Legs, 8, c.Name)
-			legs = new([8]*big.Int)
+			legs = new([8]*uint256.Int)
 			for k := range legs {
 				legs[k] = num(c.Legs[k])
 			}
@@ -90,16 +90,16 @@ func TestHeldRepayGuardVectors(t *testing.T) {
 
 // A cut keeps its points, no flat span under its first, and the input ceiling only where it keeps the top.
 func TestCutHeldKeepsOnePiece(t *testing.T) {
-	b := func(v int64) *big.Int { return big.NewInt(v) }
-	s := settled{x: []*big.Int{b(1), b(2), b(3), b(4)}, y: []*big.Int{b(10), b(20), b(30), b(40)},
-		f: []*big.Int{b(0), b(0), b(0), b(0)}, flat: []bool{false, true, true, false}, capped: true}
+	b := func(v uint64) *uint256.Int { return uint256.NewInt(v) }
+	s := settled{x: []*uint256.Int{b(1), b(2), b(3), b(4)}, y: []*uint256.Int{b(10), b(20), b(30), b(40)},
+		f: []*uint256.Int{b(0), b(0), b(0), b(0)}, flat: []bool{false, true, true, false}, capped: true}
 	high := cutHeld(s, 2, 4)
-	require.Equal(t, []*big.Int{b(3), b(4)}, high.x)
+	require.Equal(t, []*uint256.Int{b(3), b(4)}, high.x)
 	require.Equal(t, []bool{false, false}, high.flat, "no span under the first point")
 	require.True(t, high.capped, "the top stays")
 	require.Equal(t, []bool{false, true, true, false}, s.flat, "the settled ladder unchanged")
 	low := cutHeld(s, 0, 2)
-	require.Equal(t, []*big.Int{b(10), b(20)}, low.y)
+	require.Equal(t, []*uint256.Int{b(10), b(20)}, low.y)
 	require.False(t, low.capped, "cut under the ceiling")
 	require.Equal(t, s, cutHeld(s, 0, 4))
 	require.Empty(t, cutHeld(s, 0, 0).x)

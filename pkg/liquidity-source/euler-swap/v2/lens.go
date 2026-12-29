@@ -8,6 +8,8 @@ import (
 	"math/big"
 	"strings"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 
@@ -155,7 +157,7 @@ func (r *lensReplay) exec(req *ethrpc.Request, round int) (*big.Int, error) {
 			continue
 		}
 		for j, unpackABI := range c.UnpackABI {
-			if err := unpackABI.UnpackIntoInterface(c.Output[j], c.Method, results[i].ReturnData); err == nil {
+			if err := ethabi.UnpackIntoInterface(&unpackABI, c.Output[j], c.Method, results[i].ReturnData); err == nil {
 				break
 			}
 		}

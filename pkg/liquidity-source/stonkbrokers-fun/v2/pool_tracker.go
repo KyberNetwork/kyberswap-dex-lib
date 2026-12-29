@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/KyberNetwork/int256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
@@ -37,8 +39,8 @@ func (t *PoolTracker) GetNewPoolState(
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
 		return p, err
 	}
-	launchID, ok := new(big.Int).SetString(staticExtra.LaunchID, 10)
-	if !ok {
+	launchID, err := uint256.FromDecimal(staticExtra.LaunchID)
+	if err != nil {
 		return p, ErrInvalidPoolTokens
 	}
 
@@ -61,8 +63,8 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 
 	extra := Extra{
-		VQuote:       uint256.MustFromBig(lr.VQuote),
-		VToken:       uint256.MustFromBig(lr.VToken),
+		VQuote:       lr.VQuote,
+		VToken:       lr.VToken,
 		SellsEnabled: lr.SellsEnabled,
 		Armed:        lr.Armed,
 		Graduated:    lr.Graduated,
@@ -99,11 +101,11 @@ func (t *PoolTracker) GetNewPoolState(
 func (t *PoolTracker) fetchDirectFeed(ctx context.Context, feed string, blockNumber *big.Int) (*OracleReading, error) {
 	var (
 		roundData struct {
-			RoundId         *big.Int
-			Answer          *big.Int
-			StartedAt       *big.Int
-			UpdatedAt       *big.Int
-			AnsweredInRound *big.Int
+			RoundId         *uint256.Int
+			Answer          *int256.Int
+			StartedAt       *uint256.Int
+			UpdatedAt       *uint256.Int
+			AnsweredInRound *uint256.Int
 		}
 		decimals uint8
 	)
@@ -121,7 +123,7 @@ func (t *PoolTracker) fetchDirectFeed(ctx context.Context, feed string, blockNum
 		return &OracleReading{Ok: false}, nil
 	}
 	return &OracleReading{
-		Answer:    uint256.MustFromBig(roundData.Answer),
+		Answer:    (*uint256.Int)(roundData.Answer),
 		Decimals:  decimals,
 		UpdatedAt: roundData.UpdatedAt.Uint64(),
 		Ok:        true,
@@ -135,8 +137,8 @@ func (t *PoolTracker) fetchTwap(ctx context.Context, twapPool, ethUsdFeed string
 	// nothing: the multicall reports success, the destinations stay empty, and
 	// the len check below then mislabels a perfectly good pool as untradeable.
 	var observed struct {
-		TickCumulatives                    []*big.Int
-		SecondsPerLiquidityCumulativeX128s []*big.Int
+		TickCumulatives                    []int64
+		SecondsPerLiquidityCumulativeX128s []*uint256.Int
 	}
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
 	req.AddCall(&ethrpc.Call{
@@ -165,8 +167,8 @@ func (t *PoolTracker) fetchTwap(ctx context.Context, twapPool, ethUsdFeed string
 	}
 
 	return &TwapReading{
-		TickCumulativeOld: tickCumulatives[0].Int64(),
-		TickCumulativeNow: tickCumulatives[1].Int64(),
+		TickCumulativeOld: tickCumulatives[0],
+		TickCumulativeNow: tickCumulatives[1],
 		EthUsd:            *ethReading,
 		Ok:                true,
 	}, nil

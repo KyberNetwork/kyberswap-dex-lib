@@ -183,14 +183,14 @@ func TestCalcAmountOutWithFeeMatchesOnChain(t *testing.T) {
 			in, out = out, in
 		}
 		a, _ := new(big.Int).SetString(c.amount, 10)
-		res, err := sim.CalcAmountOutWithFee(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: in, Amount: a}, TokenOut: out}, c.fee)
+		res, err := sim.CalcAmtOutWithFee(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: in, Amount: *uint256.MustFromBig(a)}, TokenOut: out}, c.fee)
 		require.NoError(t, err)
-		assert.Equal(t, c.out, res.TokenAmountOut.Amount.String(), "buy=%v amount=%s fee=%d", c.buy, c.amount, c.fee)
+		assert.Equal(t, c.out, res.TokenAmountOut.Amount.Dec(), "buy=%v amount=%s fee=%d", c.buy, c.amount, c.fee)
 	}
 }
 
-// The uint256 CalcAmtOutWithFee must return the same on-chain amounts as the big.Int path.
+// The uint256 CalcAmtOutWithFee must return the on-chain amounts.
 func TestCalcAmtOutWithFeeMatchesOnChain(t *testing.T) {
 	sim := newTestSim(t, testExtra, false, 0)
 	for _, c := range []struct {

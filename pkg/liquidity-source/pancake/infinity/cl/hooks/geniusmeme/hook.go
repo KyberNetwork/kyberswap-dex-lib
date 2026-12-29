@@ -2,7 +2,6 @@ package geniusmeme
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -34,7 +33,7 @@ type Hook struct {
 }
 
 type Extra struct {
-	FeeBps *big.Int `json:"f,omitempty"`
+	FeeBps *uint256.Int `json:"f,omitempty"`
 }
 
 // Track reads hookFeeBps() live rather than hardcoding the documented 2%,
@@ -65,6 +64,6 @@ func (h *Hook) AfterSwap(params *cl.AfterSwapParams) (*cl.AfterSwapResult, error
 	}
 
 	return &cl.AfterSwapResult{
-		HookFee: u256.MulDivDown(new(uint256.Int), unspecifiedAmount, u256.FromBig(h.FeeBps), u256.UBasisPoint),
+		HookFee: u256.MulDivDown(new(uint256.Int), unspecifiedAmount, h.FeeBps, u256.UBasisPoint),
 	}, nil
 }

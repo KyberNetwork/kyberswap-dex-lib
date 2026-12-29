@@ -7,9 +7,10 @@ import (
 	"slices"
 
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/titan"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
@@ -25,9 +26,9 @@ type snapshot struct {
 	QuoteToken     common.Address
 	Quoter         common.Address
 	ListedTokens   []common.Address
-	Balances       []*big.Int
-	Caps           []*big.Int
-	AmountsOut     [][]*big.Int
+	Balances       []*uint256.Int
+	Caps           []*uint256.Int
+	AmountsOut     [][]*uint256.Int
 }
 
 // fetchSnapshot runs KipseliPropLens in one `to`-less eth_call. Pass no tokens
@@ -35,15 +36,15 @@ type snapshot struct {
 // at the block timestamp Titan pushed them for.
 func fetchSnapshot(
 	ctx context.Context, client *ethrpc.Client, router, dest common.Address,
-	tokens []common.Address, amountsIn [][]*big.Int, titanState titan.State,
+	tokens []common.Address, amountsIn [][]*uint256.Int, titanState titan.State,
 ) (*snapshot, error) {
 	if tokens == nil {
 		tokens = []common.Address{}
 	}
 	if amountsIn == nil {
-		amountsIn = [][]*big.Int{}
+		amountsIn = [][]*uint256.Int{}
 	}
-	args, err := lensABI.Pack("", router, dest, tokens, amountsIn)
+	args, err := abi.Pack(&lensABI, "", router, dest, tokens, amountsIn)
 	if err != nil {
 		return nil, err
 	}
@@ -67,9 +68,10 @@ func decodeSnapshot(data []byte) (*snapshot, error) {
 	if len(data) < 4 || !bytes.Equal(data[:4], lensErr.ID[:4]) {
 		return nil, ErrUnexpectedLensRevert
 	}
-	values, err := lensErr.Inputs.Unpack(data[4:])
-	if err != nil {
+	// A single tuple argument unpacks into the first field of the destination struct.
+	var out struct{ Snapshot snapshot }
+	if err := abi.UnpackArgs(lensErr.Inputs, &out, data[4:]); err != nil {
 		return nil, err
 	}
-	return abi.ConvertType(values[0], new(snapshot)).(*snapshot), nil
+	return &out.Snapshot, nil
 }

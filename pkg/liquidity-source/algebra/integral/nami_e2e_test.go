@@ -24,6 +24,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 // TestNamiHistoricalTrackerQuote is an opt-in differential test against the Nami hop in
@@ -53,7 +54,7 @@ func TestNamiHistoricalTrackerQuote(t *testing.T) {
 	require.NotNil(t, state.NamiFee)
 	sim := ps.CloneState().(*PoolSimulator)
 	sim.globalState = state.State
-	sim.liquidity = uint256.MustFromBig(state.Liquidity)
+	sim.liquidity = state.Liquidity
 	sim.dynamicFee = state.DynamicFee
 	sim.volatilityOracle = state.VolatilityOracle
 	sim.timepoints = NewTimepointStorage(state.Timepoints)
@@ -65,7 +66,7 @@ func TestNamiHistoricalTrackerQuote(t *testing.T) {
 	require.NoError(t, err)
 	sim.tickMin, sim.tickMax = -18540, -17800
 	tokens := sim.GetTokens()
-	quote, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(4505817)}, TokenOut: tokens[1]})
+	quote, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(4505817)}, TokenOut: tokens[1]})
 	require.NoError(t, err)
 	require.Equal(t, big.NewInt(728168), quote.TokenAmountOut.Amount)
 	t.Logf("block=%d quote=%s", state.BlockNumber.Uint64(), quote.TokenAmountOut.Amount)

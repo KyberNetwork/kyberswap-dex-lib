@@ -3,7 +3,8 @@ package ironstable
 import (
 	"context"
 	"fmt"
-	"math/big"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -51,7 +52,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	ret := make([]entity.Pool, 0, len(pools))
 	for _, p := range pools {
 		var (
-			multipliers []*big.Int
+			multipliers []*uint256.Int
 			swapStorage SwapStorage
 		)
 

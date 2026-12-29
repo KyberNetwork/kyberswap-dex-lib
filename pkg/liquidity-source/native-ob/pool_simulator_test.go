@@ -28,7 +28,7 @@ func newSim(t *testing.T) *PoolSimulator {
 
 func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, newSim(t), map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: newSim(t)}, map[int]map[int]map[string]string{
 		0: {1: {
 			"11880138176000":      "18086",
 			"69883165741176470":   "106390829",
@@ -44,7 +44,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 
 func TestPoolSimulator_CalcAmountIn(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, newSim(t))
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: newSim(t)})
 }
 
 // A second quote after UpdateBalance must fill what the first left, not the same orders again.
@@ -52,16 +52,16 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 	t.Parallel()
 	sim := newSim(t)
 	tokens := sim.GetTokens()
-	quote := func(s pool.IPoolSimulator, amount int64) *pool.CalcAmountOutResult {
-		res, err := s.(pool.ILegacyCalcAmountOut).CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(amount)}, TokenOut: tokens[0]})
+	quote := func(s pool.IPoolSim, amount int64) *testutil.CalcAmountOutResult {
+		res, err := testutil.CalcAmountOutNative(s,
+			pool.TokenAmount{Token: tokens[1], Amount: big.NewInt(amount)}, tokens[0], nil)
 		require.NoError(t, err)
 		return res
 	}
 
 	clone := sim.CloneState()
 	first := quote(clone, 20_000_000)
-	clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: first.SwapInfo})
+	clone.UpdateState(pool.UpdateStateParams{SwapInfo: first.SwapInfo})
 	second := quote(clone, 20_000_000)
 
 	whole := quote(sim, 40_000_000).TokenAmountOut.Amount

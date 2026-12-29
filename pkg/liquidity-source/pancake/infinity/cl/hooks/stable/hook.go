@@ -3,7 +3,6 @@ package stable
 import (
 	"context"
 	"fmt"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -146,21 +145,18 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 	}
 	hookAddr := param.HookAddress.Hex()
 
-	out := struct {
-		balances            []*big.Int
-		storedRates         []*big.Int
-		totalSupply         *big.Int
-		initialA            *big.Int
-		futureA             *big.Int
-		initialATime        *big.Int
-		futureATime         *big.Int
-		fee                 *big.Int
-		adminFee            *big.Int
-		offpegFeeMultiplier *big.Int
-		nCoins              *big.Int
-	}{
-		initialATime: new(big.Int),
-		futureATime:  new(big.Int),
+	var out struct {
+		balances            []*uint256.Int
+		storedRates         []*uint256.Int
+		totalSupply         *uint256.Int
+		initialA            *uint256.Int
+		futureA             *uint256.Int
+		initialATime        uint256.Int
+		futureATime         uint256.Int
+		fee                 *uint256.Int
+		adminFee            *uint256.Int
+		offpegFeeMultiplier *uint256.Int
+		nCoins              *uint256.Int
 	}
 
 	req := param.RpcClient.NewRequest().SetContext(ctx)
@@ -186,16 +182,16 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 	}
 
 	return json.Marshal(HookExtra{
-		Balances:            lo.Map(out.balances, func(b *big.Int, _ int) string { return b.String() }),
-		Rates:               lo.Map(out.storedRates, func(r *big.Int, _ int) string { return r.String() }),
-		LpSupply:            out.totalSupply.String(),
-		InitialA:            out.initialA.String(),
-		FutureA:             out.futureA.String(),
-		InitialATime:        out.initialATime.Int64(),
-		FutureATime:         out.futureATime.Int64(),
-		SwapFee:             out.fee.String(),
-		AdminFee:            out.adminFee.String(),
-		OffpegFeeMultiplier: out.offpegFeeMultiplier.String(),
+		Balances:            lo.Map(out.balances, func(b *uint256.Int, _ int) string { return b.Dec() }),
+		Rates:               lo.Map(out.storedRates, func(r *uint256.Int, _ int) string { return r.Dec() }),
+		LpSupply:            out.totalSupply.Dec(),
+		InitialA:            out.initialA.Dec(),
+		FutureA:             out.futureA.Dec(),
+		InitialATime:        int64(out.initialATime.Uint64()),
+		FutureATime:         int64(out.futureATime.Uint64()),
+		SwapFee:             out.fee.Dec(),
+		AdminFee:            out.adminFee.Dec(),
+		OffpegFeeMultiplier: out.offpegFeeMultiplier.Dec(),
 	})
 }
 

@@ -3,7 +3,6 @@ package hyfiprop
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -46,25 +45,25 @@ type SwapInfo struct {
 }
 
 type pairConfigRPC struct {
-	TickWidth    *big.Int `abi:"tickWidth"`
-	BaseLiqUnit  *big.Int `abi:"baseLiqUnit"`
-	FeePerSecond *big.Int `abi:"feePerSecond"`
-	BaseIsC0     bool     `abi:"baseIsCurrency0"`
-	ExpireAfter  uint8    `abi:"expireAfterSecs"`
+	TickWidth    *uint256.Int `abi:"tickWidth"`
+	BaseLiqUnit  *uint256.Int `abi:"baseLiqUnit"`
+	FeePerSecond *uint32      `abi:"feePerSecond"` // uint24
+	BaseIsC0     bool         `abi:"baseIsCurrency0"`
+	ExpireAfter  uint8        `abi:"expireAfterSecs"`
 }
 
 type bookRPC struct {
 	Data struct {
-		Tip      *big.Int
-		Progress *big.Int
+		Tip      *uint256.Int
+		Progress *uint256.Int
 		Bid      sideRPC
 		Ask      sideRPC
 	}
 }
 
 type sideRPC struct {
-	WordA *big.Int
-	WordB *big.Int
+	WordA *uint256.Int
+	WordB *uint256.Int
 }
 
 var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv4.Hook {
@@ -105,8 +104,8 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	hookAddr := hexutil.Encode(param.HookAddress[:])
 	var cfg pairConfigRPC
 	var book bookRPC
-	var progress *big.Int
-	var bals [2]*big.Int
+	var progress *uint256.Int
+	var bals [2]*uint256.Int
 	req := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).
 		SetOverrides(param.Overrides).
 		AddCall(&ethrpc.Call{ABI: hyfiABI, Target: hookAddr, Method: "pairConfig",
@@ -133,20 +132,20 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		data.Bid.WordA == nil || data.Bid.WordB == nil || data.Ask.WordA == nil || data.Ask.WordB == nil ||
 		progress == nil || bals[0] == nil || bals[1] == nil {
 		return nil, ErrUnexpectedResponse
-	} else if cfg.TickWidth.Sign() == 0 {
+	} else if cfg.TickWidth.IsZero() {
 		return nil, ErrPairNotConfigured
 	}
-	h.Cfg.TickWidth.SetFromBig(cfg.TickWidth)
-	h.Cfg.BaseLiqUnit.SetFromBig(cfg.BaseLiqUnit)
-	h.Cfg.FeePerSecond = cfg.FeePerSecond.Uint64()
+	h.Cfg.TickWidth = *cfg.TickWidth
+	h.Cfg.BaseLiqUnit = *cfg.BaseLiqUnit
+	h.Cfg.FeePerSecond = uint64(*cfg.FeePerSecond)
 	h.Cfg.BaseIsC0 = cfg.BaseIsC0
 	h.Cfg.ExpireAfter = uint64(cfg.ExpireAfter)
-	h.Tip.SetFromBig(data.Tip)
-	h.Progress.SetFromBig(progress)
+	h.Tip = *data.Tip
+	h.Progress = *progress
 	for i, side := range [2]*sideRPC{&data.Bid, &data.Ask} {
-		h.Ticks[i][0].SetFromBig(side.WordA)
-		h.Ticks[i][1].SetFromBig(side.WordB)
-		h.Inventory[i].SetFromBig(bals[i])
+		h.Ticks[i][0] = *side.WordA
+		h.Ticks[i][1] = *side.WordB
+		h.Inventory[i] = *bals[i]
 	}
 	return json.Marshal(h)
 }
@@ -188,29 +187,23 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 	}
 
 	// CalcIn reverses exact-in (see uniswapv4.BeforeSwapParams): search the min amountIn.
-	amountIn, err := uniswapv4.MinAmountIn(amt.ToBig(), nil, func(amountIn *big.Int) (*big.Int, error) {
-		var in uint256.Int
-		if in.SetFromBig(amountIn) {
-			return nil, ErrOverflow
-		}
-		info, err := quote(&in)
+	amountIn, err := uniswapv4.MinAmountIn(amt, nil, func(amountIn *uint256.Int) (*uint256.Int, error) {
+		info, err := quote(amountIn)
 		if err != nil {
 			return nil, err
 		}
-		return info.AmountOut.ToBig(), nil
+		return &info.AmountOut, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	var in uint256.Int
-	in.SetFromBig(amountIn)
-	info, err := quote(&in)
+	info, err := quote(amountIn)
 	if err != nil {
 		return nil, err
 	}
 	return &uniswapv4.BeforeSwapResult{
 		DeltaSpecified:   new(uint256.Int).Neg(amt),
-		DeltaUnspecified: &in,
+		DeltaUnspecified: amountIn,
 		Gas:              gasBeforeSwap,
 		SwapInfo:         info,
 	}, nil

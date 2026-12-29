@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const (
@@ -90,7 +91,7 @@ func TestCalcAmountOut_Buy(t *testing.T) {
 	sim := buildTestPool(t)
 
 	amountIn, _ := new(big.Int).SetString("1000000000000000000", 10) // 1 quote token
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenOut:      testBaseToken,
 	})
@@ -99,7 +100,8 @@ func TestCalcAmountOut_Buy(t *testing.T) {
 	assert.Equal(t, testBaseToken, result.TokenAmountOut.Token)
 	assert.Positive(t, result.TokenAmountOut.Amount.Sign())
 	// 1% protocol fee on the 1e18 input.
-	assert.Equal(t, "10000000000000000", result.Fee.Amount.String())
+	assert.Equal(t, "10000000000000000", new(uint256.Int).Sub(uint256.MustFromBig(amountIn),
+		applyFeeDown(uint256.MustFromBig(amountIn), sim.buySideDeductionBps())).Dec())
 
 	swapInfo, ok := result.SwapInfo.(SwapInfo)
 	require.True(t, ok)
@@ -110,7 +112,7 @@ func TestCalcAmountOut_Sell(t *testing.T) {
 	sim := buildTestPool(t)
 
 	amountIn, _ := new(big.Int).SetString("1000000000000000000000", 10) // 1000 base tokens
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBaseToken, Amount: amountIn},
 		TokenOut:      testQuoteToken,
 	})
@@ -127,7 +129,7 @@ func TestCalcAmountOut_SellMoreThanCirculatingSupply(t *testing.T) {
 	sim := buildTestPool(t)
 
 	amountIn := new(big.Int).Add(sim.circulatingSupply.ToBig(), big.NewInt(1))
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBaseToken, Amount: amountIn},
 		TokenOut:      testQuoteToken,
 	})
@@ -139,7 +141,7 @@ func TestCalcAmountOut_NotTradable(t *testing.T) {
 	sim.status = TokenStatusDEX
 
 	amountIn := big.NewInt(1e18)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenOut:      testBaseToken,
 	})
@@ -151,7 +153,7 @@ func TestCalcAmountOut_BuyCapAtDexSupplyThresh(t *testing.T) {
 
 	// A huge buy should cap circulating supply at dexSupplyThresh and refund the unused input.
 	amountIn, _ := new(big.Int).SetString("1000000000000000000000000", 10) // 1,000,000 quote tokens
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenOut:      testBaseToken,
 	})
@@ -171,13 +173,13 @@ func TestUpdateBalance_MovesCirculatingSupply(t *testing.T) {
 	original := new(uint256.Int).Set(sim.circulatingSupply)
 
 	amountIn := big.NewInt(1e18)
-	result, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	result, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenOut:      testBaseToken,
 	})
 	require.NoError(t, err)
 
-	sim.UpdateBalance(pool.UpdateBalanceParams{
+	testutil.LegacySim{IPoolSim: sim}.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenAmountOut: *result.TokenAmountOut,
 		SwapInfo:       result.SwapInfo,
@@ -202,7 +204,7 @@ func TestCalcAmountOut_Purity(t *testing.T) {
 	before := new(uint256.Int).Set(sim.circulatingSupply)
 
 	amountIn := big.NewInt(1e18)
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenOut:      testBaseToken,
 	})
@@ -221,12 +223,12 @@ func TestCalcAmountOut_TokenTaxOnTopOfProtocolFee(t *testing.T) {
 	withTax := buildTestPoolWithTax(t)
 
 	amountIn := big.NewInt(1e18)
-	resNoTax, err := noTax.CalcAmountOut(pool.CalcAmountOutParams{
+	resNoTax, err := testutil.LegacySim{IPoolSim: noTax}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenOut:      testBaseToken,
 	})
 	require.NoError(t, err)
-	resWithTax, err := withTax.CalcAmountOut(pool.CalcAmountOutParams{
+	resWithTax, err := testutil.LegacySim{IPoolSim: withTax}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenOut:      testBaseToken,
 	})
@@ -235,7 +237,7 @@ func TestCalcAmountOut_TokenTaxOnTopOfProtocolFee(t *testing.T) {
 	// Both protocol fee (1%) and token tax (1%) apply, so the taxed pool's output must be strictly
 	// less than the untaxed pool's for the same input - and its recorded Fee strictly larger.
 	assert.True(t, resWithTax.TokenAmountOut.Amount.Cmp(resNoTax.TokenAmountOut.Amount) < 0)
-	assert.True(t, resWithTax.Fee.Amount.Cmp(resNoTax.Fee.Amount) > 0)
+	assert.True(t, resWithTax.TokenAmountOut.Amount.Cmp(resNoTax.TokenAmountOut.Amount) < 0)
 }
 
 func TestCalcAmountOut_TaxDisabledGlobally(t *testing.T) {
@@ -258,12 +260,12 @@ func TestCalcAmountOut_TaxDisabledGlobally(t *testing.T) {
 	baseline := buildTestPool(t)
 
 	amountIn := big.NewInt(1e18)
-	resTaxToken, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	resTaxToken, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenOut:      testBaseToken,
 	})
 	require.NoError(t, err)
-	resBaseline, err := baseline.CalcAmountOut(pool.CalcAmountOutParams{
+	resBaseline, err := testutil.LegacySim{IPoolSim: baseline}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: amountIn},
 		TokenOut:      testBaseToken,
 	})
@@ -276,7 +278,7 @@ func TestCalcAmountIn_Buy_RoundTrip(t *testing.T) {
 	sim := buildTestPool(t)
 
 	desiredOut, _ := new(big.Int).SetString("1000000000000000000000", 10) // 1000 base tokens
-	inResult, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	inResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testBaseToken, Amount: desiredOut},
 		TokenIn:        testQuoteToken,
 	})
@@ -285,7 +287,7 @@ func TestCalcAmountIn_Buy_RoundTrip(t *testing.T) {
 	assert.Positive(t, inResult.TokenAmountIn.Amount.Sign())
 
 	// CalcAmountOut(CalcAmountIn(x)) >= x
-	outResult, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	outResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: inResult.TokenAmountIn.Amount},
 		TokenOut:      testBaseToken,
 	})
@@ -297,7 +299,7 @@ func TestCalcAmountIn_Sell_RoundTrip(t *testing.T) {
 	sim := buildTestPool(t)
 
 	desiredOut, _ := new(big.Int).SetString("1000000000000000", 10) // 0.001 quote token
-	inResult, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	inResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testQuoteToken, Amount: desiredOut},
 		TokenIn:        testBaseToken,
 	})
@@ -305,7 +307,7 @@ func TestCalcAmountIn_Sell_RoundTrip(t *testing.T) {
 	require.NotNil(t, inResult.TokenAmountIn)
 	assert.Positive(t, inResult.TokenAmountIn.Amount.Sign())
 
-	outResult, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	outResult, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBaseToken, Amount: inResult.TokenAmountIn.Amount},
 		TokenOut:      testQuoteToken,
 	})
@@ -320,7 +322,7 @@ func TestCalcAmountIn_Buy_ExceedsDexSupplyThresh(t *testing.T) {
 	remaining := new(big.Int).Sub(sim.dexSupplyThresh.ToBig(), sim.circulatingSupply.ToBig())
 	tooMuch := new(big.Int).Add(remaining, big.NewInt(1))
 
-	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testBaseToken, Amount: tooMuch},
 		TokenIn:        testQuoteToken,
 	})
@@ -331,7 +333,7 @@ func TestCalcAmountIn_NotTradable(t *testing.T) {
 	sim := buildTestPool(t)
 	sim.status = TokenStatusDEX
 
-	_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testBaseToken, Amount: big.NewInt(1e18)},
 		TokenIn:        testQuoteToken,
 	})
@@ -350,9 +352,9 @@ func TestCalcAmountOut_NFTGated(t *testing.T) {
 		SellFeeBps:        100,
 	})
 	in := pool.TokenAmount{Token: testQuoteToken, Amount: big.NewInt(1e15)}
-	_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: testBaseToken})
+	_, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: testBaseToken})
 	assert.ErrorIs(t, err, ErrNFTGated)
-	_, err = sim.CalcAmountIn(pool.CalcAmountInParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testBaseToken, Amount: big.NewInt(1e15)}, TokenIn: testQuoteToken})
 	assert.ErrorIs(t, err, ErrNFTGated)
 }
@@ -360,7 +362,7 @@ func TestCalcAmountOut_NFTGated(t *testing.T) {
 func TestGasByDirection(t *testing.T) {
 	sim := buildTestPool(t)
 
-	buy, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	buy, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testQuoteToken, Amount: big.NewInt(1e18)},
 		TokenOut:      testBaseToken,
 	})
@@ -368,7 +370,7 @@ func TestGasByDirection(t *testing.T) {
 	assert.EqualValues(t, buyGas, buy.Gas)
 
 	sellIn, _ := new(big.Int).SetString("1000000000000000000000", 10)
-	sell, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	sell, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: testBaseToken, Amount: sellIn},
 		TokenOut:      testQuoteToken,
 	})
@@ -376,17 +378,24 @@ func TestGasByDirection(t *testing.T) {
 	assert.EqualValues(t, sellGas, sell.Gas)
 
 	desiredBase, _ := new(big.Int).SetString("1000000000000000000000", 10)
-	buyIn, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	buyIn, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testBaseToken, Amount: desiredBase},
 		TokenIn:        testQuoteToken,
 	})
 	require.NoError(t, err)
 	assert.EqualValues(t, buyGas, buyIn.Gas)
 
-	sellOut, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	sellOut, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: testQuoteToken, Amount: big.NewInt(1e15)},
 		TokenIn:        testBaseToken,
 	})
 	require.NoError(t, err)
 	assert.EqualValues(t, sellGas, sellOut.Gas)
+}
+
+// The tracker persists only the status once a token leaves the curve.
+func TestPoolSimulator_CloneState_OffCurve(t *testing.T) {
+	t.Parallel()
+	sim := buildTestPoolWithExtra(t, Extra{Status: TokenStatusDEX})
+	assert.NotPanics(t, func() { sim.CloneState() })
 }

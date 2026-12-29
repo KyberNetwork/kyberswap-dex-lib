@@ -5,11 +5,13 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/common"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestPoolSimulator(t *testing.T) {
@@ -23,8 +25,8 @@ func TestPoolSimulator(t *testing.T) {
 	simulator, err := NewPoolSimulator(entity)
 	assert.NoError(t, err)
 
-	calc := func(out string) (*pool.CalcAmountOutResult, error) {
-		return simulator.CalcAmountOut(pool.CalcAmountOutParams{
+	calc := func(out string) (*testutil.CalcAmountOutResult, error) {
+		return testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: common.STETH, Amount: big.NewInt(1000000000000000000)},
 			TokenOut:      out,
 		})
@@ -45,7 +47,7 @@ func TestPoolSimulator(t *testing.T) {
 	// The guard must still let wstETH in: 1 wstETH unwraps to more than 1 stETH, so it yields more.
 	for out, stETHOut := range map[string]*big.Int{common.EETH: eeth.TokenAmountOut.Amount,
 		common.WEETH: weeth.TokenAmountOut.Amount} {
-		res, err := simulator.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: common.WSTETH, Amount: big.NewInt(1e18)}, TokenOut: out})
 		assert.NoError(t, err)
 		assert.Equal(t, out, res.TokenAmountOut.Token)
@@ -57,12 +59,12 @@ func TestPoolSimulator(t *testing.T) {
 		_, err = calc(out)
 		assert.ErrorIs(t, err, ErrInvalidTokenPair)
 	}
-	_, err = simulator.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: common.EETH, Amount: big.NewInt(1e18)}, TokenOut: common.WEETH})
 	assert.ErrorIs(t, err, ErrInvalidTokenPair)
 
 	// UpdateBalance must move both pooled ether and eETH shares; the old code left shares unchanged.
-	sharesBefore := new(big.Int).Set(simulator.EETH.TotalShares)
-	simulator.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: eeth.SwapInfo})
-	assert.Equal(t, "948595782312992511", new(big.Int).Sub(simulator.EETH.TotalShares, sharesBefore).String())
+	sharesBefore := simulator.EETH.TotalShares.Clone()
+	simulator.UpdateState(pool.UpdateStateParams{SwapInfo: eeth.SwapInfo})
+	assert.Equal(t, "948595782312992511", new(uint256.Int).Sub(simulator.EETH.TotalShares, sharesBefore).Dec())
 }

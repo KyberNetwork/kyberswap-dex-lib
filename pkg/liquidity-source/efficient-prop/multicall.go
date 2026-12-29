@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"math/big"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -56,7 +59,7 @@ func multicallElem(multicall common.Address, calls []call, block *big.Int, o ove
 	out *hexutil.Bytes) (rpc.BatchElem, error) {
 	mc := make([]mcCall, len(calls))
 	for k, c := range calls {
-		data, err := c.abi.Pack(c.method, c.params...)
+		data, err := ethabi.Pack(c.abi, c.method, c.params...)
 		if err != nil {
 			return rpc.BatchElem{}, err
 		}
@@ -123,7 +126,7 @@ func overrideArgs(o override) []any {
 		blockOverride["number"] = hexutil.Uint64(o.number)
 	}
 	if o.precompile {
-		blockOverride["prevRandao"] = common.BigToHash(new(big.Int).SetUint64(o.precompileMs % 1000)).Hex()
+		blockOverride["prevRandao"] = uintHash(o.precompileMs % 1000).Hex()
 	}
 	state := map[string]any{}
 	if o.state != nil {
@@ -133,7 +136,7 @@ func overrideArgs(o override) []any {
 	}
 	if o.baseTimeMs != 0 {
 		state[o.baseTime.Hex()] = map[string]any{"stateDiff": map[string]any{
-			common.Hash{}.Hex(): common.BigToHash(new(big.Int).SetUint64(o.baseTimeMs % 1000)).Hex()}}
+			common.Hash{}.Hex(): uintHash(o.baseTimeMs % 1000).Hex()}}
 	}
 	return []any{state, blockOverride}
 }
@@ -167,14 +170,10 @@ func unpackResults(method string, raw []byte, n int) ([][]byte, error) {
 }
 
 // unpackUint is a call's one uint256 answer; nil where it reverted or answered something else.
-func unpackUint(a *abi.ABI, method string, ret []byte) *big.Int {
-	if ret == nil {
+func unpackUint(a *abi.ABI, method string, ret []byte) *uint256.Int {
+	v := new(uint256.Int)
+	if ret == nil || ethabi.UnpackArgs(a.Methods[method].Outputs, v, ret) != nil {
 		return nil
 	}
-	vals, err := a.Methods[method].Outputs.Unpack(ret)
-	if err != nil || len(vals) == 0 {
-		return nil
-	}
-	v, _ := vals[0].(*big.Int)
 	return v
 }

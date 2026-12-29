@@ -6,13 +6,14 @@ import (
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAddBlockTimestampCall(t *testing.T) {
 	var calls []*ethrpc.Call
 	add := func(c *ethrpc.Call, _ []any) { calls = append(calls, c) }
-	var ts *big.Int
+	var ts *uint256.Int
 	(&Config{}).AddBlockTimestampCall(add, &ts)
 	require.Empty(t, calls, "no multicall, no call")
 	(&Config{MulticallAddress: "0xca11bde05977b3631167028862be2a173976ca11"}).AddBlockTimestampCall(add, &ts)
@@ -24,7 +25,7 @@ func TestAddBlockTimestampCall(t *testing.T) {
 // A timestamp from the batch is used as is, with no read; without one and without a block there is none to read.
 func TestBlockTimestamp(t *testing.T) {
 	client := ethrpc.New("http://127.0.0.1:1") // any read fails
-	got, err := BlockTimestamp(context.Background(), client, nil, big.NewInt(12), big.NewInt(1_795_000_000))
+	got, err := BlockTimestamp(context.Background(), client, nil, big.NewInt(12), uint256.NewInt(1_795_000_000))
 	require.NoError(t, err)
 	require.EqualValues(t, 1_795_000_000, got)
 	_, err = BlockTimestamp(context.Background(), client, nil, nil, nil)

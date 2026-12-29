@@ -2,13 +2,13 @@ package spendle
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -51,7 +51,7 @@ func (t *PoolTracker) getNewPoolState(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (entity.Pool, error) {
 	var extra Extra
-	var reserves [2]*big.Int
+	var reserves [2]uint256.Int
 	request := t.ethrpcClient.R().SetContext(ctx).SetOverrides(overrides).AddCall(&ethrpc.Call{
 		ABI:    StakedPendleABI,
 		Target: p.Address,

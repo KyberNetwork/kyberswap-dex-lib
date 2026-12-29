@@ -195,7 +195,7 @@ pinned to that block:
   of the input: at a sampled size the simulator pays the door's answer, between two sizes the floored chord, and under
   the smallest or past the largest nothing. A fill is all or nothing: the front refuses an order its walk does not take
   whole.
-- **Exact-out (`CalcAmountIn`).** Inverts `CalcAmountOut` through the public exact-in entry under the same gates,
+- **Exact-out (`CalcAmtIn`).** Inverts `CalcAmtOut` through the public exact-in entry under the same gates,
   custody and shared swap limits, returning the least input whose quote reaches the requested output (or
   `RemainingTokenAmountOut` where capped); `CanSwapFrom`/`CanSwapTo` list only quotable directions.
 - A size the pool pays from its own tokens is no more than it holds of the output token; a routed size draws the rest

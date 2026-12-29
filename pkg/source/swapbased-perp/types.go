@@ -1,5 +1,7 @@
 package swapbasedperp
 
+import "github.com/holiman/uint256"
+
 type VaultAddress struct {
 	Vault string `json:"vault"`
 }
@@ -16,3 +18,8 @@ const (
 	secondaryPriceFeedVersion1 SecondaryPriceFeedVersion = 1
 	secondaryPriceFeedVersion2 SecondaryPriceFeedVersion = 2
 )
+
+// SwapInfo carries the fee from CalcAmtOut to UpdateState.
+type SwapInfo struct {
+	Fee uint256.Int `json:"-"`
+}

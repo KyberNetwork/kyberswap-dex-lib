@@ -1,7 +1,6 @@
 package v2
 
 import (
-	"math/big"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -11,11 +10,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	trading, launchExecuted bool
 
@@ -53,28 +51,33 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, v := range []*uint256.Int{extra.BuyTax, extra.SellTax, extra.KLast, extra.ReserveA, extra.ReserveB,
+		extra.GradThreshold, extra.AntiSniperBuyTaxStartValue, extra.TaxStartTime, extra.StartTime} {
+		if v == nil {
+			return nil, ErrInvalidReserve
+		}
+	}
+
 	p := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(a *entity.PoolToken, _ int) string { return a.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:                        sim,
 		trading:                    extra.Trading,
 		launchExecuted:             extra.LaunchExecuted,
-		buyTax:                     uint256.MustFromBig(extra.BuyTax),
-		sellTax:                    uint256.MustFromBig(extra.SellTax),
-		kLast:                      uint256.MustFromBig(extra.KLast),
-		reserveA:                   uint256.MustFromBig(extra.ReserveA),
-		reserveB:                   uint256.MustFromBig(extra.ReserveB),
-		gradThreshold:              uint256.MustFromBig(extra.GradThreshold),
+		buyTax:                     extra.BuyTax,
+		sellTax:                    extra.SellTax,
+		kLast:                      extra.KLast,
+		reserveA:                   extra.ReserveA,
+		reserveB:                   extra.ReserveB,
+		gradThreshold:              extra.GradThreshold,
 		bonding:                    staticExtra.Bonding,
 		router:                     staticExtra.Router,
-		antiSniperBuyTaxStartValue: uint256.MustFromBig(extra.AntiSniperBuyTaxStartValue),
-		taxStartTime:               extra.TaxStartTime.Int64(),
-		startTime:                  extra.StartTime.Int64(),
+		antiSniperBuyTaxStartValue: extra.AntiSniperBuyTaxStartValue,
+		taxStartTime:               int64(extra.TaxStartTime.Uint64()),
+		startTime:                  int64(extra.StartTime.Uint64()),
 		graduated:                  extra.Graduated,
 		isXLaunch:                  extra.IsXLaunch,
 	}
@@ -82,7 +85,7 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	return p, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.graduated {
 		return nil, ErrTokenGraduated
 	}
@@ -101,31 +104,19 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountIn
-	}
+	amountIn := &tokenAmountIn.Amount
 
 	if amountIn.Sign() <= 0 {
 		return nil, ErrInsufficientInputAmount
 	}
 
-	balanceA, overflow := uint256.FromBig(s.Info.Reserves[0])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-
-	balanceB, overflow := uint256.FromBig(s.Info.Reserves[1])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
+	balanceA, balanceB := &s.Info.Reserves[0], &s.Info.Reserves[1]
 
 	var (
 		isBuy                    = indexIn != 0
 		amountOut                *uint256.Int
 		newBalanceA, newBalanceB *uint256.Int
 		newReserveA, newReserveB *uint256.Int
-		fee                      *uint256.Int
 		graduated                bool
 		err                      error
 	)
@@ -142,12 +133,10 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		}
 
 		newBalanceA = new(uint256.Int).Add(balanceA, amountIn)
-		newBalanceB = new(uint256.Int).Sub(balanceB, amountOutBeforeFee)
+		newBalanceB = new(uint256.Int).Sub(balanceB, amountOutBeforeFee) // output is below the balance checked above
 
 		newReserveA = new(uint256.Int).Add(s.reserveA, amountIn)
-		newReserveB = new(uint256.Int).Sub(s.reserveB, amountOutBeforeFee)
-
-		fee = new(uint256.Int).Sub(amountOutBeforeFee, amountOut)
+		newReserveB = new(uint256.Int).Sub(s.reserveB, amountOutBeforeFee) // unchecked as before: the curve reserve tracks the balance
 	} else {
 		var amountInAfterFee *uint256.Int
 
@@ -159,13 +148,11 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 			return nil, ErrInsufficientOutputAmount
 		}
 
-		newBalanceA = new(uint256.Int).Sub(balanceA, amountOut)
+		newBalanceA = new(uint256.Int).Sub(balanceA, amountOut) // output is below the balance checked above
 		newBalanceB = new(uint256.Int).Add(balanceB, amountInAfterFee)
 
-		newReserveA = new(uint256.Int).Sub(s.reserveA, amountOut)
+		newReserveA = new(uint256.Int).Sub(s.reserveA, amountOut) // unchecked as before: the curve reserve tracks the balance
 		newReserveB = new(uint256.Int).Add(s.reserveB, amountInAfterFee)
-
-		fee = new(uint256.Int).Sub(amountIn, amountInAfterFee)
 	}
 
 	gas := lo.Ternary(isBuy, defaultBuyGas, defaultSellGas)
@@ -175,9 +162,8 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		graduated = true
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: lo.Ternary(isBuy, tokenAmountIn.Token, tokenOut), Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		Gas:            gas,
 		SwapInfo: SwapInfo{
 			Bonding:     s.bonding,
@@ -190,7 +176,7 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if s.graduated {
 		return nil, ErrTokenGraduated
 	}
@@ -209,31 +195,19 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, ErrInvalidToken
 	}
 
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, ErrInvalidAmountOut
-	}
+	amountOut := &tokenAmountOut.Amount
 
 	if amountOut.Sign() <= 0 {
 		return nil, ErrInsufficientInputAmount
 	}
 
-	balanceA, overflow := uint256.FromBig(s.Info.Reserves[0])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
-
-	balanceB, overflow := uint256.FromBig(s.Info.Reserves[1])
-	if overflow {
-		return nil, ErrInvalidReserve
-	}
+	balanceA, balanceB := &s.Info.Reserves[0], &s.Info.Reserves[1]
 
 	var (
 		isBuy                    = indexIn != 0
 		amountInNeeded           *uint256.Int
 		newBalanceA, newBalanceB *uint256.Int
 		newReserveA, newReserveB *uint256.Int
-		fee                      *uint256.Int
 		graduated                bool
 		err                      error
 	)
@@ -251,12 +225,10 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		}
 
 		newBalanceA = new(uint256.Int).Add(balanceA, amountInNeeded)
-		newBalanceB = new(uint256.Int).Sub(balanceB, amountOutBeforeFee)
+		newBalanceB = new(uint256.Int).Sub(balanceB, amountOutBeforeFee) // output is below the balance checked above
 
 		newReserveA = new(uint256.Int).Add(s.reserveA, amountInNeeded)
-		newReserveB = new(uint256.Int).Sub(s.reserveB, amountOutBeforeFee)
-
-		fee = new(uint256.Int).Sub(amountOutBeforeFee, amountOut)
+		newReserveB = new(uint256.Int).Sub(s.reserveB, amountOutBeforeFee) // unchecked as before: the curve reserve tracks the balance
 	} else {
 		if amountOut.Cmp(balanceA) >= 0 {
 			return nil, ErrInsufficientOutputAmount
@@ -268,13 +240,11 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 			return nil, err
 		}
 
-		newBalanceA = new(uint256.Int).Sub(balanceA, amountOut)
+		newBalanceA = new(uint256.Int).Sub(balanceA, amountOut) // output is below the balance checked above
 		newBalanceB = new(uint256.Int).Add(balanceB, amountInAfterFee)
 
-		newReserveA = new(uint256.Int).Sub(s.reserveA, amountOut)
+		newReserveA = new(uint256.Int).Sub(s.reserveA, amountOut) // unchecked as before: the curve reserve tracks the balance
 		newReserveB = new(uint256.Int).Add(s.reserveB, amountInAfterFee)
-
-		fee = new(uint256.Int).Sub(amountInNeeded, amountInAfterFee)
 	}
 
 	gas := lo.Ternary(isBuy, defaultBuyGas, defaultSellGas)
@@ -284,9 +254,8 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		graduated = true
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: amountInNeeded.ToBig()},
-		Fee:           &pool.TokenAmount{Token: lo.Ternary(isBuy, tokenIn, tokenAmountOut.Token), Amount: fee.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountInNeeded},
 		Gas:           gas,
 		SwapInfo: SwapInfo{
 			Bonding:     s.bonding,
@@ -299,16 +268,16 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	if swapInfo, ok := params.SwapInfo.(SwapInfo); ok {
 		s.reserveA = swapInfo.newReserveA
 		s.reserveB = swapInfo.newReserveB
-		s.Info.Reserves = []*big.Int{swapInfo.newBalanceA.ToBig(), swapInfo.newBalanceB.ToBig()}
+		s.Info.Reserves = []uint256.Int{*swapInfo.newBalanceA, *swapInfo.newBalanceB}
 		s.graduated = swapInfo.graduated
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }
@@ -337,7 +306,7 @@ func (s *PoolSimulator) calculateAntiSniperTax(now int64) *uint256.Int {
 		return u256.New0()
 	}
 
-	return new(uint256.Int).Sub(s.antiSniperBuyTaxStartValue, taxReduction)
+	return new(uint256.Int).Sub(s.antiSniperBuyTaxStartValue, taxReduction) // start > reduction, checked above
 }
 
 func (s *PoolSimulator) cappedAntiSniperTax(now int64) *uint256.Int {
@@ -345,7 +314,7 @@ func (s *PoolSimulator) cappedAntiSniperTax(now int64) *uint256.Int {
 
 	sum := new(uint256.Int).Add(s.buyTax, antiSniperTax)
 	if sum.Cmp(u256.U99) > 0 {
-		return new(uint256.Int).Sub(u256.U99, s.buyTax)
+		return new(uint256.Int).Sub(u256.U99, s.buyTax) // unchecked as before: wraps only if buyTax > 99
 	}
 
 	return antiSniperTax
@@ -359,7 +328,7 @@ func (s *PoolSimulator) sell(amountIn *uint256.Int) (*uint256.Int, *uint256.Int,
 
 	txFee, _ := new(uint256.Int).MulDivOverflow(s.sellTax, amountOut, u256.U100)
 
-	amountOutAfterFee := new(uint256.Int).Sub(amountOut, txFee)
+	amountOutAfterFee := new(uint256.Int).Sub(amountOut, txFee) // txFee is sellTax% of amountOut, sellTax <= 100
 
 	return amountOut, amountOutAfterFee, nil
 }
@@ -371,8 +340,8 @@ func (s *PoolSimulator) buy(amountIn *uint256.Int) (*uint256.Int, *uint256.Int, 
 	normalTxFee, _ := new(uint256.Int).MulDivOverflow(s.buyTax, amountIn, u256.U100)
 	antiSniperTxFee, _ := new(uint256.Int).MulDivOverflow(antiSniperTax, amountIn, u256.U100)
 
-	amountInAfterFee := new(uint256.Int).Sub(amountIn, normalTxFee)
-	amountInAfterFee.Sub(amountInAfterFee, antiSniperTxFee)
+	amountInAfterFee := new(uint256.Int).Sub(amountIn, normalTxFee) // buyTax + capped anti-sniper tax <= 99
+	amountInAfterFee.Sub(amountInAfterFee, antiSniperTxFee)         // as above
 
 	amountOut, err := s.getAmountsOut(amountInAfterFee, true)
 	if err != nil {
@@ -391,21 +360,21 @@ func (s *PoolSimulator) getAmountsOut(amountIn *uint256.Int, isBuy bool) (*uint2
 			return nil, ErrDivisionByZero
 		}
 		newReserveA := new(uint256.Int).Div(s.kLast, newReserveB)
-		amountOut = amountOut.Sub(s.reserveA, newReserveA)
+		amountOut = amountOut.Sub(s.reserveA, newReserveA) // kLast <= reserveA*reserveB, else wraps as before
 	} else {
 		newReserveA := new(uint256.Int).Add(s.reserveA, amountIn)
 		if newReserveA.IsZero() {
 			return nil, ErrDivisionByZero
 		}
 		newReserveB := new(uint256.Int).Div(s.kLast, newReserveA)
-		amountOut = amountOut.Sub(s.reserveB, newReserveB)
+		amountOut = amountOut.Sub(s.reserveB, newReserveB) // kLast <= reserveA*reserveB, else wraps as before
 	}
 
 	return amountOut, nil
 }
 
 func (s *PoolSimulator) sellExactOut(amountOut *uint256.Int) (amountIn, amountOutBeforeFee *uint256.Int, err error) {
-	taxDenom := new(uint256.Int).Sub(u256.U100, s.sellTax)
+	taxDenom := new(uint256.Int).Sub(u256.U100, s.sellTax) // sellTax <= 100 on chain
 	if taxDenom.IsZero() {
 		return nil, nil, ErrDivisionByZero
 	}
@@ -415,31 +384,31 @@ func (s *PoolSimulator) sellExactOut(amountOut *uint256.Int) (amountIn, amountOu
 		taxDenom,
 	)
 
-	newReserveB := new(uint256.Int).Sub(s.reserveB, amountOutBeforeFee)
+	newReserveB := new(uint256.Int).Sub(s.reserveB, amountOutBeforeFee) // unchecked as before: the curve reserve tracks the balance
 	if newReserveB.IsZero() {
 		return nil, nil, ErrDivisionByZero
 	}
 
 	newReserveA := new(uint256.Int).Div(s.kLast, newReserveB)
-	amountIn = new(uint256.Int).Sub(newReserveA, s.reserveA)
+	amountIn = new(uint256.Int).Sub(newReserveA, s.reserveA) // kLast <= reserveA*reserveB, else wraps as before
 
 	return
 }
 
 func (s *PoolSimulator) buyExactOut(amountOut *uint256.Int) (amountInBeforeFee, amountInAfterFee *uint256.Int, err error) {
-	newReserveA := new(uint256.Int).Sub(s.reserveA, amountOut)
+	newReserveA := new(uint256.Int).Sub(s.reserveA, amountOut) // unchecked as before: amountOut < balanceA, which tracks reserveA
 	if newReserveA.IsZero() {
 		return nil, nil, ErrDivisionByZero
 	}
 
 	newReserveB := new(uint256.Int).Div(s.kLast, newReserveA)
-	amountInAfterFee = new(uint256.Int).Sub(newReserveB, s.reserveB)
+	amountInAfterFee = new(uint256.Int).Sub(newReserveB, s.reserveB) // kLast <= reserveA*reserveB, else wraps as before
 
 	now := time.Now().Unix()
 	antiSniperTax := s.cappedAntiSniperTax(now)
 	totalTax := new(uint256.Int).Add(s.buyTax, antiSniperTax)
 
-	taxDenom := new(uint256.Int).Sub(u256.U100, totalTax)
+	taxDenom := new(uint256.Int).Sub(u256.U100, totalTax) // totalTax <= 99 (cappedAntiSniperTax)
 	if taxDenom.IsZero() {
 		return nil, nil, ErrDivisionByZero
 	}

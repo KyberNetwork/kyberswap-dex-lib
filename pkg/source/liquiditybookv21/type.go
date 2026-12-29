@@ -1,8 +1,7 @@
 package liquiditybookv21
 
 import (
-	"math/big"
-
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
 
@@ -17,15 +16,6 @@ type Extra struct {
 	ActiveBinID       uint32            `json:"activeBinId"`
 	BinStep           uint16            `json:"binStep"`
 	Bins              []Bin             `json:"bins"`
-}
-
-type ExtraU256 struct {
-	RpcBlockTimestamp uint64            `json:"rpcBlockTimestamp"`
-	StaticFeeParams   staticFeeParams   `json:"staticFeeParams"`
-	VariableFeeParams variableFeeParams `json:"variableFeeParams"`
-	ActiveBinID       uint32            `json:"activeBinId"`
-	BinStep           uint16            `json:"binStep"`
-	Bins              []BinU256         `json:"bins"`
 }
 
 type SwapInfo struct {
@@ -67,8 +57,8 @@ type variableFeeParams struct {
 }
 
 type reserves struct {
-	ReserveX *big.Int `json:"reserveX"`
-	ReserveY *big.Int `json:"reserveY"`
+	ReserveX *uint256.Int `json:"reserveX"`
+	ReserveY *uint256.Int `json:"reserveY"`
 }
 
 type swapResult struct {
@@ -107,19 +97,65 @@ type staticFeeParamsResp struct {
 	FilterPeriod             uint16
 	DecayPeriod              uint16
 	ReductionFactor          uint16
-	VariableFeeControl       *big.Int
+	VariableFeeControl       uint32
 	ProtocolShare            uint16
-	MaxVolatilityAccumulator *big.Int
+	MaxVolatilityAccumulator uint32
 }
 
 type variableFeeParamsResp struct {
-	VolatilityAccumulator *big.Int
-	VolatilityReference   *big.Int
-	IdReference           *big.Int
-	TimeOfLastUpdate      *big.Int
+	VolatilityAccumulator uint32
+	VolatilityReference   uint32
+	IdReference           uint32
+	TimeOfLastUpdate      uint64
 }
 
 type bin struct {
-	BinReserveX *big.Int
-	BinReserveY *big.Int
+	BinReserveX *uint256.Int
+	BinReserveY *uint256.Int
+}
+
+// events. Read fields outside the topics are pointers: a log with no data leaves them nil, as abigen did.
+
+// lbPairCreated is LBPairCreated or LBPairCreated0, which adds NativePriceUSD.
+type lbPairCreated struct {
+	TokenX, TokenY common.Address
+	BinStep        uint256.Int
+	LBPair         common.Address
+	Pid            uint256.Int
+	NativePriceUSD uint256.Int
+}
+
+// priceData is the trailing tuple of the events suffixed 0.
+type priceData struct {
+	TokenX, TokenY, Native uint256.Int
+}
+
+type swapEvent struct {
+	Sender, To              common.Address
+	Id                      *uint32
+	AmountsIn, AmountsOut   [32]byte
+	VolatilityAccumulator   uint32
+	TotalFees, ProtocolFees [32]byte
+	PriceData               priceData
+}
+
+// binsEvent is DepositedToBins(0) or WithdrawnFromBins(0).
+type binsEvent struct {
+	Sender, To common.Address
+	Ids        []uint256.Int
+	Amounts    [][32]byte
+	PriceData  priceData
+}
+
+type flashLoanEvent struct {
+	Sender, Receiver        common.Address
+	ActiveId                *uint32
+	Amounts                 [32]byte
+	TotalFees, ProtocolFees [32]byte
+	PriceData               priceData
+}
+
+type transferBatchEvent struct {
+	Sender, From, To common.Address
+	Ids, Amounts     []uint256.Int
 }

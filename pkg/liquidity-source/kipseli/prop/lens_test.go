@@ -8,6 +8,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,7 +43,7 @@ func TestDecodeSnapshot_LiveEthereum(t *testing.T) {
 	assert.Zero(t, s.AmountsOut[0][1].Sign(), "1000 WETH is past the quoter's curve")
 	// SwapImpl caps output at the wallet's balance: 10M USDC buys exactly it
 	assert.Equal(t, s.Balances[0], s.AmountsOut[1][1])
-	assert.Zero(t, s.Caps[1].Cmp(new(big.Int).SetBytes(common.MaxHash[:])), "quote token is uncapped")
+	assert.Zero(t, s.Caps[1].Cmp(new(uint256.Int).SetAllOne()), "quote token is uncapped")
 }
 
 // Any other revert (a bad router, an out-of-gas, a provider error blob) must

@@ -5,7 +5,6 @@ package dynamicfee
 import (
 	"context"
 	"errors"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -67,8 +66,8 @@ var _ cl.HookWithImpactFee = (*Hook)(nil)
 
 func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 	var emergency bool
-	var config struct{ Alpha, DffMax, BaseLpFee *big.Int }
-	var state struct{ WeightedVolume, WeightedPriceVolume, EwVWAPX *big.Int }
+	var config struct{ Alpha, DffMax, BaseLpFee uint32 } // uint24
+	var state struct{ WeightedVolume, WeightedPriceVolume, EwVWAPX *uint256.Int }
 	target, poolId := hexutil.Encode(param.HookAddress[:]), common.HexToHash(param.Pool.Address)
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).AddCall(&ethrpc.Call{
 		ABI: hookABI, Target: target, Method: "emergencyFlag",
@@ -80,10 +79,10 @@ func (h *Hook) Track(ctx context.Context, param *cl.HookParam) ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(Extra{
-		Emergency: emergency, DFFMax: config.DffMax.Uint64(), BaseLpFee: config.BaseLpFee.Uint64(),
-		WeightedVolume:      uint256.MustFromBig(state.WeightedVolume),
-		WeightedPriceVolume: uint256.MustFromBig(state.WeightedPriceVolume),
-		EwVWAPX:             uint256.MustFromBig(state.EwVWAPX),
+		Emergency: emergency, DFFMax: uint64(config.DffMax), BaseLpFee: uint64(config.BaseLpFee),
+		WeightedVolume:      state.WeightedVolume,
+		WeightedPriceVolume: state.WeightedPriceVolume,
+		EwVWAPX:             state.EwVWAPX,
 	})
 }
 

@@ -24,7 +24,7 @@
     "name": "Curve.fi WBTC/renBTC",
     "type": "curve-base",
     "lpToken": "0x7f90122bf0700f9e7e1f688fe926940e8839f353",
-    "aPrecision": "1",
+    "aPrecision": "100",
     "version": 0,
     "tokens": [
       {

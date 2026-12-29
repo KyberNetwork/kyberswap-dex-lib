@@ -1,8 +1,7 @@
 package bin
 
 import (
-	"math/big"
-
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -49,10 +48,10 @@ type FetchRPCResult struct {
 }
 
 type BinResp struct {
-	BinReserveX  *big.Int
-	BinReserveY  *big.Int
-	BinLiquidity *big.Int
-	TotalShares  *big.Int
+	BinReserveX  *uint256.Int
+	BinReserveY  *uint256.Int
+	BinLiquidity *uint256.Int
+	TotalShares  *uint256.Int
 }
 
 type Extra struct {
@@ -82,8 +81,8 @@ type SwapInfo struct {
 }
 
 type Reserve struct {
-	ReserveX *big.Int
-	ReserveY *big.Int
+	ReserveX *uint256.Int
+	ReserveY *uint256.Int
 }
 
 type SubgraphBin struct {
@@ -106,4 +105,30 @@ type swapResult struct {
 	Fee                *uint256.Int
 	NewActiveID        uint32
 	BinsReserveChanges []binReserveChanges
+}
+
+type initializeEvent struct {
+	Id                          [32]byte
+	Currency0, Currency1, Hooks common.Address
+	Fee                         uint32
+	Parameters                  [32]byte
+	ActiveId                    uint32
+}
+
+type swapEvent struct {
+	Id               [32]byte
+	Sender           common.Address
+	Amount0, Amount1 int256.Int
+	ActiveId, Fee    uint32
+	ProtocolFee      uint16
+}
+
+// mintBurnEvent is the pool manager's Mint or Burn; only Mint has the two fee words.
+type mintBurnEvent struct {
+	Id, Salt             [32]byte
+	Sender               common.Address
+	Ids                  []uint256.Int
+	Amounts              [][32]byte
+	CompositionFeeAmount [32]byte
+	FeeAmountToProtocol  [32]byte
 }

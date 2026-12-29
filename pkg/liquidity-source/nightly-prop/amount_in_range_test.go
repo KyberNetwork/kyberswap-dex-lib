@@ -71,7 +71,7 @@ func TestAmountInRange_AfterFill(t *testing.T) {
 	sim := original.CloneState().(*PoolSimulator)
 	fill, err := quote(sim, arbitrumUsdc, usdcUnits(t, 25_000), arbitrumWeth)
 	require.NoError(t, err)
-	sim.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: fill.SwapInfo})
+	sim.UpdateState(pool.UpdateStateParams{SwapInfo: fill.SwapInfo})
 	// The buy crossed into level 1 and left the active level with both tokens.
 	require.Equal(t, int16(1), sim.Extra.Pool.Position.LevelID)
 	require.False(t, sim.Extra.Pool.Position.Fraction.IsLower())
@@ -99,7 +99,7 @@ func TestAmountInRange_AfterFill(t *testing.T) {
 		require.ErrorIs(t, err, math.ErrInsufficientLiquidity)
 
 		drained := sim.CloneState().(*PoolSimulator)
-		drained.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: drain.SwapInfo})
+		drained.UpdateState(pool.UpdateStateParams{SwapInfo: drain.SwapInfo})
 		_, empty, err := drained.AmountInRange(tc.in, tc.out, nil)
 		require.NoError(t, err)
 		require.Zero(t, empty.Sign())
@@ -122,11 +122,6 @@ func TestAmountInRange_Uint256Limit(t *testing.T) {
 	require.Equal(t, new(uint256.Int).SetAllOne().ToBig(), maxIn)
 	_, err = quote(sim, arbitrumWeth, uint256.MustFromBig(maxIn), arbitrumUsdc)
 	require.NoError(t, err)
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{Token: arbitrumWeth, Amount: new(big.Int).Add(maxIn, big.NewInt(1))},
-		TokenOut:      arbitrumUsdc,
-	})
-	require.ErrorIs(t, err, ErrInvalidAmount)
 }
 
 func TestAmountInRange_Uint256BuyCeiling(t *testing.T) {

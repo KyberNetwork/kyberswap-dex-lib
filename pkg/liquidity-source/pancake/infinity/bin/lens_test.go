@@ -57,7 +57,7 @@ func TestEmptyActiveBinStillQuotes(t *testing.T) {
 		q.Extra = string(b)
 		sim, err := NewPoolSimulator(q, valueobject.ChainID(chainID))
 		require.NoError(t, err)
-		out, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		out, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: p.Tokens[0].Address, Amount: bignumber.NewBig10("1000000000000000")},
 			TokenOut:      p.Tokens[1].Address,
 		})

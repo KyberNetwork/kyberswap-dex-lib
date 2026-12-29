@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -44,7 +45,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 		bnt := strings.ToLower("0x1F573D6Fb3F13d689FF844B4cE37794d79a7FF1C")
 		anchor1 := strings.ToLower("0xb1CD6e4153B2a390Cf00A6556b0fC1458C4A5533")
 		samplePath := []string{eth, anchor1, bnt}
-		result, err := poolSim.rateByPath(samplePath, new(big.Int).SetUint64(1000))
+		result, err := poolSim.rateByPath(samplePath, uint256.NewInt(1000))
 		assert.Nil(t, err)
 		assert.Equal(t, "3899370", result[1].String())
 	})
@@ -56,7 +57,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 			strings.ToLower("0x1F573D6Fb3F13d689FF844B4cE37794d79a7FF1C"),
 			strings.ToLower("0xE6b31fB3f29fbde1b92794B0867A315Ff605A324"),
 			strings.ToLower("0xB8c77482e45F1F44dE1745F52C74426C631bDD52")}
-		_, err := poolSim.rateByPath(samplePath, new(big.Int).SetUint64(1000))
+		_, err := poolSim.rateByPath(samplePath, uint256.NewInt(1000))
 		assert.Equal(t, err, ErrInvalidReserve)
 	})
 
@@ -81,11 +82,11 @@ func TestUpdateUsesIntermediateAmount(t *testing.T) {
 	}
 	s := PoolSimulator{innerPoolByAnchor: map[string]*entity.Pool{"x": pair("a", "b"), "y": pair("b", "c")}}
 	path := []string{"a", "x", "b", "y", "c"}
-	amounts, err := s.rateByPath(path, big.NewInt(100))
+	amounts, err := s.rateByPath(path, uint256.NewInt(100))
 	if !assert.NoError(t, err) {
 		return
 	}
-	s.UpdateBalance(poolpkg.UpdateBalanceParams{SwapInfo: SwapInfo{ConversionPath: path, amounts: amounts}})
+	s.UpdateState(poolpkg.UpdateStateParams{SwapInfo: SwapInfo{ConversionPath: path, amounts: amounts}})
 	assert.Equal(t, entity.PoolReserves{"1100", "910"}, s.innerPoolByAnchor["x"].Reserves)
 	assert.Equal(t, entity.PoolReserves{"1090", "918"}, s.innerPoolByAnchor["y"].Reserves)
 }
@@ -109,8 +110,8 @@ func TestPoolSimulator_WETHMapsToNativeETH(t *testing.T) {
 	native := strings.ToLower(valueobject.NativeAddress)
 
 	// WETH -> BNT must map WETH to 0xEeee... in ConversionPath and match direct 0xEeee... quote.
-	resWeth, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: big.NewInt(1000)},
+	resWeth, err := sim.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: weth, Amount: *uint256.NewInt(1000)},
 		TokenOut:      bnt,
 	})
 	require.NoError(t, err)
@@ -121,12 +122,12 @@ func TestPoolSimulator_WETHMapsToNativeETH(t *testing.T) {
 	assert.False(t, sim.SwapReturnNativeOut(weth, bnt, valueobject.ChainIDEthereum))
 
 	// BNT -> WETH must return native ETH at end of ConversionPath.
-	resRev, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: bnt, Amount: big.NewInt(1_000_000)},
+	resRev, err := sim.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: bnt, Amount: *uint256.NewInt(1_000_000)},
 		TokenOut:      weth,
 	})
 	require.NoError(t, err)
-	assert.True(t, resRev.TokenAmountOut.Amount.Sign() > 0)
+	assert.False(t, resRev.TokenAmountOut.Amount.IsZero())
 	infoRev := resRev.SwapInfo.(SwapInfo)
 	assert.Equal(t, native, infoRev.ConversionPath[len(infoRev.ConversionPath)-1])
 	assert.False(t, sim.SwapReceiveNativeIn(bnt, weth, valueobject.ChainIDEthereum))
@@ -168,13 +169,13 @@ func TestPoolTracker_BuildUpdatedPoolPrunesAndExposesReachableTokens(t *testing.
 		mkInner("0x666", orphanA, orphanB),
 	}
 	anchors := []common.Address{ancEth, ancWethDust, ancUsdc, ancZero, ancFeeFail, ancOrphan}
-	reserves := [][]*big.Int{
-		{big.NewInt(1_000_000), big.NewInt(500_000)}, // ETH/BNT (large)
-		{big.NewInt(100), big.NewInt(50)},            // WETH/BNT (dust)
-		{big.NewInt(2_000_000), big.NewInt(800_000)}, // USDC/BNT
-		{big.NewInt(0), big.NewInt(100)},             // zero reserve -> dropped
-		{big.NewInt(100), big.NewInt(100)},           // feeOk=false -> dropped
-		{big.NewInt(1000), big.NewInt(1000)},         // unreachable from BNT -> not advertised in outer Tokens
+	reserves := [][]*uint256.Int{
+		{uint256.NewInt(1_000_000), uint256.NewInt(500_000)}, // ETH/BNT (large)
+		{uint256.NewInt(100), uint256.NewInt(50)},            // WETH/BNT (dust)
+		{uint256.NewInt(2_000_000), uint256.NewInt(800_000)}, // USDC/BNT
+		{uint256.NewInt(0), uint256.NewInt(100)},             // zero reserve -> dropped
+		{uint256.NewInt(100), uint256.NewInt(100)},           // feeOk=false -> dropped
+		{uint256.NewInt(1000), uint256.NewInt(1000)},         // unreachable from BNT -> not advertised in outer Tokens
 	}
 	fees := []uint64{1000, 1000, 2000, 1000, 0, 1000}
 	feeOk := []bool{true, true, true, true, false, true}
@@ -214,16 +215,16 @@ func TestPoolTracker_BuildUpdatedPoolPrunesAndExposesReachableTokens(t *testing.
 	require.GreaterOrEqual(t, wethIdx, 0)
 	assert.Equal(t, "500000", updated.Reserves[wethIdx])
 	assert.True(t, sim.SwapReceiveNativeIn(weth, usdc, valueobject.ChainIDEthereum))
-	res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: big.NewInt(1000)},
+	res, err := sim.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: weth, Amount: *uint256.NewInt(1000)},
 		TokenOut:      usdc,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, native, res.SwapInfo.(SwapInfo).ConversionPath[0])
-	assert.Positive(t, res.TokenAmountOut.Amount.Sign())
+	assert.False(t, res.TokenAmountOut.Amount.IsZero())
 }
 
-func TestUpdateBalanceAtomicOnSecondHopFailure(t *testing.T) {
+func TestUpdateStateAtomicOnSecondHopFailure(t *testing.T) {
 	t.Parallel()
 	pair := func(a, b, r0, r1 string) *entity.Pool {
 		return &entity.Pool{Tokens: []*entity.PoolToken{{Address: a}, {Address: b}}, Reserves: entity.PoolReserves{r0, r1}}
@@ -232,18 +233,18 @@ func TestUpdateBalanceAtomicOnSecondHopFailure(t *testing.T) {
 		"x": pair("a", "b", "1000", "1000"),
 		"y": pair("b", "c", "1000", "50"),
 	}}
-	// Hop 2 requires output 100 > reserve 50 -> UpdateBalance must leave BOTH hop 1 and hop 2 untouched.
-	s.UpdateBalance(poolpkg.UpdateBalanceParams{
+	// Hop 2 requires output 100 > reserve 50 -> UpdateState must leave BOTH hop 1 and hop 2 untouched.
+	s.UpdateState(poolpkg.UpdateStateParams{
 		SwapInfo: SwapInfo{
 			ConversionPath: []string{"a", "x", "b", "y", "c"},
-			amounts:        []*big.Int{big.NewInt(100), big.NewInt(90), big.NewInt(100)},
+			amounts:        []*uint256.Int{uint256.NewInt(100), uint256.NewInt(90), uint256.NewInt(100)},
 		},
 	})
 	assert.Equal(t, entity.PoolReserves{"1000", "1000"}, s.innerPoolByAnchor["x"].Reserves)
 	assert.Equal(t, entity.PoolReserves{"1000", "50"}, s.innerPoolByAnchor["y"].Reserves)
 }
 
-func TestPoolSimulator_CloneStateIsolatesUpdateBalance(t *testing.T) {
+func TestPoolSimulator_CloneStateIsolatesUpdateState(t *testing.T) {
 	t.Parallel()
 	data, err := sampleFile.ReadFile("sample_pool_data.txt")
 	require.NoError(t, err)
@@ -255,37 +256,37 @@ func TestPoolSimulator_CloneStateIsolatesUpdateBalance(t *testing.T) {
 
 	weth := strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDEthereum])
 	bnt := BancorTokenAddress
-	amt := new(big.Int).Exp(big.NewInt(10), big.NewInt(19), nil) // 10 ETH
+	amt := uint256.MustFromDecimal("10000000000000000000") // 10 ETH
 
-	beforeOrig, err := orig.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: amt},
+	beforeOrig, err := orig.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: weth, Amount: *amt},
 		TokenOut:      bnt,
 	})
 	require.NoError(t, err)
 
 	cloned := orig.CloneState().(*PoolSimulator)
-	resClone, err := cloned.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: amt},
+	resClone, err := cloned.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: weth, Amount: *amt},
 		TokenOut:      bnt,
 	})
 	require.NoError(t, err)
-	cloned.UpdateBalance(poolpkg.UpdateBalanceParams{SwapInfo: resClone.SwapInfo})
+	cloned.UpdateState(poolpkg.UpdateStateParams{SwapInfo: resClone.SwapInfo})
 
 	// Original must remain untouched.
-	afterOrig, err := orig.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: amt},
+	afterOrig, err := orig.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: weth, Amount: *amt},
 		TokenOut:      bnt,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, beforeOrig.TokenAmountOut.Amount, afterOrig.TokenAmountOut.Amount)
 
 	// Cloned simulator must quote strictly less after reserve depletion.
-	afterClone, err := cloned.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: amt},
+	afterClone, err := cloned.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: weth, Amount: *amt},
 		TokenOut:      bnt,
 	})
 	require.NoError(t, err)
-	assert.True(t, afterClone.TokenAmountOut.Amount.Cmp(beforeOrig.TokenAmountOut.Amount) < 0)
+	assert.True(t, afterClone.TokenAmountOut.Amount.Cmp(&beforeOrig.TokenAmountOut.Amount) < 0)
 }
 
 func TestPoolSimulator_GetPathHandlesCyclesAndInvalidInputs(t *testing.T) {
@@ -303,14 +304,14 @@ func TestPoolSimulator_GetPathHandlesCyclesAndInvalidInputs(t *testing.T) {
 	// Disconnected 2-node cycle without BNT must terminate cleanly instead of stack overflowing.
 	assert.Empty(t, s.findPath("0xaaaa", "0xbbbb"))
 
-	_, err := s.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: "0xaaaa", Amount: big.NewInt(0)},
+	_, err := s.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: "0xaaaa", Amount: *uint256.NewInt(0)},
 		TokenOut:      "0xbbbb",
 	})
 	assert.ErrorIs(t, err, ErrInvalidAmount)
 
-	_, err = s.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: "0xaaaa", Amount: big.NewInt(100)},
+	_, err = s.CalcAmtOut(poolpkg.CalcAmtOutParams{
+		TokenAmountIn: poolpkg.TokenAmt{Token: "0xaaaa", Amount: *uint256.NewInt(100)},
 		TokenOut:      "0xaaaa",
 	})
 	assert.ErrorIs(t, err, ErrInvalidToken)

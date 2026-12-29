@@ -2,8 +2,11 @@ package curve
 
 import (
 	"errors"
-	"math/big"
 	"strings"
+
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -19,7 +22,7 @@ func initConfig(config *Config, ethrpcClient *ethrpc.Client) error {
 		ABI:    addressProviderABI,
 		Target: config.AddressProvider,
 		Method: addressProviderMethodGetAddress,
-		Params: []any{big.NewInt(0)},
+		Params: []any{uint256.NewInt(0)},
 	}, []any{&mainRegistryAddress}).AddCall(&ethrpc.Call{
 		ABI:    addressProviderABI,
 		Target: config.AddressProvider,
@@ -27,22 +30,22 @@ func initConfig(config *Config, ethrpcClient *ethrpc.Client) error {
 		// id 7 = MetaRegistry per Curve's AddressProvider (get_id_info(7).description
 		// == "Metaregistry"). Returns the zero address on chains without one, in which
 		// case base-pool resolution falls back to the pool's own base_pool() getter.
-		Params: []any{big.NewInt(7)},
+		Params: []any{uint256.NewInt(7)},
 	}, []any{&metaRegistryAddress}).AddCall(&ethrpc.Call{
 		ABI:    addressProviderABI,
 		Target: config.AddressProvider,
 		Method: addressProviderMethodGetAddress,
-		Params: []any{big.NewInt(3)},
+		Params: []any{uint256.NewInt(3)},
 	}, []any{&metaFactoryAddress}).AddCall(&ethrpc.Call{
 		ABI:    addressProviderABI,
 		Target: config.AddressProvider,
 		Method: addressProviderMethodGetAddress,
-		Params: []any{big.NewInt(5)},
+		Params: []any{uint256.NewInt(5)},
 	}, []any{&cryptoRegistryAddress}).AddCall(&ethrpc.Call{
 		ABI:    addressProviderABI,
 		Target: config.AddressProvider,
 		Method: addressProviderMethodGetAddress,
-		Params: []any{big.NewInt(6)},
+		Params: []any{uint256.NewInt(6)},
 	}, []any{&cryptoFactoryAddress})
 
 	if _, err := calls.Aggregate(); err != nil {
@@ -62,13 +65,16 @@ func initConfig(config *Config, ethrpcClient *ethrpc.Client) error {
 	return nil
 }
 
-func getAPrecisions(aList, aPreciseList []*big.Int) ([]*big.Int, error) {
-	var aPrecisions = make([]*big.Int, len(aList))
+func getAPrecisions(aList, aPreciseList []*uint256.Int) ([]*uint256.Int, error) {
+	var aPrecisions = make([]*uint256.Int, len(aList))
 	for i := range aPrecisions {
 		if aList[i] != nil && aPreciseList[i] != nil {
-			aPrecisions[i] = new(big.Int).Div(aPreciseList[i], aList[i])
+			if aList[i].IsZero() {
+				return nil, errors.New("zero A")
+			}
+			aPrecisions[i] = new(uint256.Int).Div(aPreciseList[i], aList[i])
 		} else if aList[i] != nil {
-			aPrecisions[i] = big.NewInt(1)
+			aPrecisions[i] = uint256.NewInt(1)
 		} else {
 			return nil, errors.New("missing A data")
 		}
@@ -98,7 +104,15 @@ func convertToEtherAddress(address string, chain int) string {
 	return address
 }
 
-func safeCastBigIntToString(num *big.Int) string {
+// precisionMultiplier returns 10**(base-decimals), or 1 when decimals exceed base. The result is read-only.
+func precisionMultiplier(base uint64, decimals *uint256.Int) *uint256.Int {
+	if !decimals.LtUint64(base) {
+		return big256.U1
+	}
+	return big256.TenPow(base - decimals.Uint64())
+}
+
+func safeCastUintToString(num *uint256.Int) string {
 	if num == nil {
 		return zeroString
 	}
@@ -106,15 +120,15 @@ func safeCastBigIntToString(num *big.Int) string {
 	return num.String()
 }
 
-func safeCastBigIntToInt64(num *big.Int) int64 {
+func safeCastUintToInt64(num *uint256.Int) int64 {
 	if num == nil {
 		return zero
 	}
 
-	return num.Int64()
+	return int64(num.Uint64())
 }
 
-func safeCastBigIntToReserve(num *big.Int) string {
+func safeCastUintToReserve(num *uint256.Int) string {
 	if num == nil {
 		return zeroString
 	}

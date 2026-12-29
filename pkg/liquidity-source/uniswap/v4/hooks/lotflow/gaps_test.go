@@ -41,22 +41,21 @@ func TestSqrtPriceLimitRecoversNumericPanic(t *testing.T) {
 // (a downward stop), never one above; a tick at the current index belongs below it (its liquidityNet
 // is already in the pool's liquidity); gross liquidity is a uint128.
 func TestValidatePoolBoundaries(t *testing.T) {
-	at := func(i int) *big.Int { s, err := SqrtPriceAtTick(i); require.NoError(t, err); return s }
-	maxU128 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
-	g := uint256.MustFromBig(maxU128)
+	at := func(i int) *uint256.Int { s, err := SqrtPriceAtTick(i); require.NoError(t, err); return s }
+	g := maxU128.Clone()
 	pool := func(tick int) *LegPool {
-		return &LegPool{Kind: KindV3, SqrtPriceX96: at(120), Tick: tick, Liquidity: new(big.Int).Set(maxU128),
+		return &LegPool{Kind: KindV3, SqrtPriceX96: at(120), Tick: tick, Liquidity: maxU128.Clone(),
 			TickSpacing: 60,
 			Ticks: []uniswapv3.TickU256{
-				{Index: 120, LiquidityGross: g, LiquidityNet: int256.MustFromBig(maxU128)},
-				{Index: 240, LiquidityGross: g, LiquidityNet: int256.MustFromBig(new(big.Int).Neg(maxU128))},
+				{Index: 120, LiquidityGross: g, LiquidityNet: signedOf(maxU128).Clone()},
+				{Index: 240, LiquidityGross: g, LiquidityNet: new(int256.Int).Neg(signedOf(maxU128))},
 			}}
 	}
 	// on the boundary at tick 120 after an upward cross: range [120, 240) holds all the liquidity
 	require.NoError(t, validatePool(pool(120)), "tick at the current index is below the price")
 	require.ErrorIs(t, validatePool(pool(121)), errInvalid, "one above the boundary")
 	p := pool(120)
-	p.Ticks[1].LiquidityGross = uint256.MustFromBig(new(big.Int).Lsh(big.NewInt(1), 128))
+	p.Ticks[1].LiquidityGross = new(uint256.Int).Lsh(uint256.NewInt(1), 128)
 	require.ErrorIs(t, validatePool(p), errInvalid, "gross liquidity above uint128")
 }
 
@@ -123,7 +122,7 @@ func TestTrackPinAheadOfLatest(t *testing.T) {
 func TestRecheckRequestErrorIsTransport(t *testing.T) {
 	to := "0x00000000000000000000000000000000000000AA"
 	data := sel("decimals()")
-	tape := &rpcTape{Block: "0x1", Calls: map[string]tapeEntry{mcKey(to, data): {OK: true, Ret: encWord(big.NewInt(6))}}}
+	tape := &rpcTape{Block: "0x1", Calls: map[string]tapeEntry{mcKey(to, data): {OK: true, Ret: encWord(uint256.NewInt(6))}}}
 	srv := replayServerWith(t, tape, &rpcCounter{}, replayFaults{
 		batchOOG: func(string, []byte) bool { return true },
 		httpFail: func(n int) bool { return n >= 2 }, // request 1 = tryAggregate, 2.. = the recheck

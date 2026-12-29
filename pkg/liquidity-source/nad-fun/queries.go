@@ -2,8 +2,9 @@ package nadfun
 
 import (
 	"bytes"
-	"math/big"
 	"text/template"
+
+	"github.com/holiman/uint256"
 )
 
 const (
@@ -11,7 +12,7 @@ const (
 )
 
 type CurvesQueryParams struct {
-	LastBlockTimestamp *big.Int
+	LastBlockTimestamp *uint256.Int
 	First              int
 }
 
@@ -20,7 +21,7 @@ type SubgraphCurve struct {
 	BlockTimestamp string `json:"blockTimestamp"`
 }
 
-func getCurvesQuery(lastBlockTimestamp *big.Int, first int) string {
+func getCurvesQuery(lastBlockTimestamp *uint256.Int, first int) string {
 	var tpl bytes.Buffer
 	td := CurvesQueryParams{
 		lastBlockTimestamp,

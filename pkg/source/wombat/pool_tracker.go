@@ -5,12 +5,12 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/dsmath"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -67,7 +67,7 @@ func (d *PoolTracker) getNewPoolState(
 		"address": p.Address,
 	}).Infof("[%s] Start getting new states of pool", p.Type)
 
-	var ampFactor, haircutRate, startCovRatio, endcovRatio *big.Int
+	var ampFactor, haircutRate, startCovRatio, endcovRatio *uint256.Int
 	var paused bool
 	var assetAddresses = make([]common.Address, len(p.Tokens))
 
@@ -137,9 +137,9 @@ func (d *PoolTracker) getNewPoolState(
 	}
 
 	var (
-		cashes         = make([]*big.Int, len(assetAddresses))
-		liabilities    = make([]*big.Int, len(assetAddresses))
-		relativePrices = make([]*big.Int, len(assetAddresses))
+		cashes         = make([]*uint256.Int, len(assetAddresses))
+		liabilities    = make([]*uint256.Int, len(assetAddresses))
+		relativePrices = make([]*uint256.Int, len(assetAddresses))
 	)
 
 	assetCalls := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -202,7 +202,7 @@ func (d *PoolTracker) getNewPoolState(
 			RelativePrice:           relativePrices[i],
 		}
 		if cashes[i] != nil {
-			underlyingReserves := dsmath.FromWAD(cashes[i], p.Tokens[i].Decimals)
+			underlyingReserves := FromWAD(cashes[i], p.Tokens[i].Decimals)
 			reserves[i] = underlyingReserves.String()
 		}
 	}

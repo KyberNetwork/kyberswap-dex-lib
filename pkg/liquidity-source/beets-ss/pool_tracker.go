@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -62,7 +64,8 @@ func (t *PoolTracker) getNewPoolState(
 	return t.updatePool(p, blocknumber, totalAssets, totalSupply, depositPaused)
 }
 
-func (d *PoolTracker) updatePool(pool entity.Pool, blocknumber, totalAssets, totalSupply *big.Int, depositPaused bool) (entity.Pool, error) {
+func (d *PoolTracker) updatePool(pool entity.Pool, blocknumber *big.Int, totalAssets, totalSupply *uint256.Int,
+	depositPaused bool) (entity.Pool, error) {
 	extra := Extra{
 		TotalAssets:   totalAssets,
 		TotalSupply:   totalSupply,
@@ -81,12 +84,12 @@ func (d *PoolTracker) updatePool(pool entity.Pool, blocknumber, totalAssets, tot
 	return pool, nil
 }
 
-func (d *PoolTracker) getPoolData(ctx context.Context, overrides map[common.Address]gethclient.OverrideAccount) (*big.Int, *big.Int, *big.Int, bool, error) {
+func (d *PoolTracker) getPoolData(ctx context.Context, overrides map[common.Address]gethclient.OverrideAccount) (*big.Int, *uint256.Int, *uint256.Int, bool, error) {
 	req := d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)
 
 	var (
-		totalAssets   = ZERO
-		totalSupply   = ZERO
+		totalAssets   *uint256.Int
+		totalSupply   *uint256.Int
 		depositPaused bool
 	)
 

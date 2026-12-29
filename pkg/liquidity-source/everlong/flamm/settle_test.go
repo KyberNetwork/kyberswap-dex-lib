@@ -8,6 +8,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
+
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 )
@@ -54,16 +57,40 @@ type rowOkCase struct {
 	Want     bool   `json:"want"`
 }
 
-func dec(t *testing.T, s string) *big.Int {
+// The big.Int reference models' side of the production constants and types.
+var (
+	bwad = wad.ToBig()
+	be36 = e36.ToBig()
+	bone = big.NewInt(1)
+)
+
+func toU(b *big.Int) *uint256.Int { return uint256.MustFromBig(b) }
+
+func toUs(v []*big.Int) []*uint256.Int {
+	return lo.Map(v, func(b *big.Int, _ int) *uint256.Int { return toU(b) })
+}
+
+func toBs(v []*uint256.Int) []*big.Int {
+	return lo.Map(v, func(a *uint256.Int, _ int) *big.Int { return a.ToBig() })
+}
+
+func maxBig(a, b *big.Int) *big.Int {
+	if a.Cmp(b) < 0 {
+		return b
+	}
+	return a
+}
+
+func dec(t *testing.T, s string) *uint256.Int {
 	t.Helper()
-	v, ok := new(big.Int).SetString(s, 10)
-	require.True(t, ok, s)
+	v, err := uint256.FromDecimal(s)
+	require.NoError(t, err, s)
 	return v
 }
 
-func decs(t *testing.T, v []string) []*big.Int {
+func decs(t *testing.T, v []string) []*uint256.Int {
 	t.Helper()
-	out := make([]*big.Int, len(v))
+	out := make([]*uint256.Int, len(v))
 	for k, s := range v {
 		out[k] = dec(t, s)
 	}
@@ -122,10 +149,10 @@ func (c vectorCase) reread(t *testing.T, probes []sampled) [][]any {
 	return out
 }
 
-func bigStrings(v []*big.Int) []string {
+func bigStrings(v []*uint256.Int) []string {
 	out := make([]string, len(v))
 	for k, x := range v {
-		out[k] = x.String()
+		out[k] = x.Dec()
 	}
 	return out
 }
@@ -177,13 +204,13 @@ func TestSettleNamedCases(t *testing.T) {
 }
 
 func TestRowOkReadsTheRowAtTheTighterBand(t *testing.T) {
-	r := hookRow{spread: big.NewInt(17_500_000_000_000_000), spreadDn: big.NewInt(13_000_000_000_000_000),
-		upCap: big.NewInt(5_000_000_000_000_000), dnCap: big.NewInt(20_000_000_000_000_000),
-		band: big.NewInt(50_000_000_000_000_000)}
-	require.True(t, rowOk(r, big.NewInt(80_000_000_000_000_000)))
-	require.False(t, rowOk(r, big.NewInt(20_000_000_000_000_000)), "the live band leaves the lever-down's cap no room")
+	r := hookRow{spread: uint256.NewInt(17_500_000_000_000_000), spreadDn: uint256.NewInt(13_000_000_000_000_000),
+		upCap: uint256.NewInt(5_000_000_000_000_000), dnCap: uint256.NewInt(20_000_000_000_000_000),
+		band: uint256.NewInt(50_000_000_000_000_000)}
+	require.True(t, rowOk(r, uint256.NewInt(80_000_000_000_000_000)))
+	require.False(t, rowOk(r, uint256.NewInt(20_000_000_000_000_000)), "the live band leaves the lever-down's cap no room")
 	require.False(t, rowOk(r, nil), "no live band")
-	require.False(t, rowOk(hookRow{}, big.NewInt(80_000_000_000_000_000)), "no row")
-	require.Equal(t, []*big.Int{r.spread, r.spreadDn}, r.tiers())
-	require.Empty(t, hookRow{spread: new(big.Int), spreadDn: big.NewInt(1)}.tiers(), "a zero spread: no leverage")
+	require.False(t, rowOk(hookRow{}, uint256.NewInt(80_000_000_000_000_000)), "no row")
+	require.Equal(t, []*uint256.Int{r.spread, r.spreadDn}, r.tiers())
+	require.Empty(t, hookRow{spread: new(uint256.Int), spreadDn: uint256.NewInt(1)}.tiers(), "a zero spread: no leverage")
 }

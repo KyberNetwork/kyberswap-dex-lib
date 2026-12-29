@@ -1,6 +1,7 @@
 package flywheelfun
 
 import (
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -21,7 +22,7 @@ var routeArguments = abi.Arguments{{Type: abiType("tuple[]", []abi.ArgumentMarsh
 // encodeRoute returns NativeQuoteRoute's mixed-route bytes for a one-hop route. One hop
 // encodes the same in both directions, so buys, sells and refunds share it.
 func encodeRoute(h routeHop) ([]byte, error) {
-	data, err := routeArguments.Pack([]routeHop{h})
+	data, err := ethrpcabi.PackArgs(routeArguments, []routeHop{h})
 	if err != nil {
 		return nil, err
 	}

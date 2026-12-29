@@ -1,8 +1,6 @@
 package lo1inch_test
 
 import (
-	"context"
-	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -25,7 +23,7 @@ func TestPoolSimulator_NoPartialFillsSurvivesMsgpack(t *testing.T) {
 		makerAsset = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 	)
 
-	makerTraits := "0x" + helper1inch.DefaultMakerTraits().DisablePartialFills().Build().Text(16)
+	makerTraits := "0x" + helper1inch.DefaultMakerTraits().DisablePartialFills().Build().Hex()[2:]
 
 	extra, err := json.Marshal(lo1inch.Extra{TakeToken0Orders: []*lo1inch.Order{{
 		OrderHash:            "0x177af74e4d3880743ac6603323a9a50f6999968e499f44966dd00d642e933285",
@@ -50,11 +48,12 @@ func TestPoolSimulator_NoPartialFillsSurvivesMsgpack(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	encoded, err := msgpack.EncodePoolSimulatorsMap(map[string]pool.IPoolSimulator{"pool": sim})
+	encoded, err := msgpack.EncodePoolSimsMap(map[string]pool.IPoolSim{"pool": sim})
 	require.NoError(t, err)
-	decoded, err := msgpack.DecodePoolSimulatorsMap(encoded)
+	decoded, err := msgpack.DecodePoolSimsMap(encoded)
 	require.NoError(t, err)
 
-	_, err = pool.DefaultCalcAmtOut(context.Background(), decoded["pool"], pool.TokenAmount{Token: takerAsset, Amount: big.NewInt(50)}, makerAsset, nil)
+	_, err = decoded["pool"].CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: takerAsset, Amount: *uint256.NewInt(50)},
+		TokenOut: makerAsset})
 	require.ErrorIs(t, err, lo1inch.ErrAmountInBelowOrderMin)
 }

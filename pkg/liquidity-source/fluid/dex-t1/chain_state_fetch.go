@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
@@ -63,7 +64,7 @@ func DetectModule(ctx context.Context, client *ethrpc.Client, liquidity string, 
 	}, []any{&impl}).Call(); err != nil {
 		return 0, false, fmt.Errorf("%w: %w", errPinnedRead, err)
 	}
-	var thr *big.Int
+	var thr *uint256.Int
 	if _, err := client.R().SetContext(ctx).SetBlockNumber(blockNumber).AddCall(&ethrpc.Call{
 		ABI:    LiquidityModuleABI,
 		Target: hexutil.Encode(impl[:]),
@@ -76,7 +77,7 @@ func DetectModule(ctx context.Context, client *ethrpc.Client, liquidity string, 
 		}
 		return 0, false, fmt.Errorf("%w: %w", errPinnedRead, err)
 	}
-	if thr == nil || thr.Sign() <= 0 || !thr.IsUint64() {
+	if thr == nil || thr.IsZero() || !thr.IsUint64() {
 		return 0, false, errors.Errorf("invalid STORAGE_UPDATE_THRESHOLD %v on %s impl %s", thr, liquidity, impl.Hex())
 	}
 	mi := moduleInfo{threshold: thr.Uint64()}
@@ -101,21 +102,21 @@ func isExecutionReverted(err error) bool {
 // pricesAndExchangePrice mirrors IFluidDexT1.PricesAndExchangePrice as returned by the resolver's
 // getDexPricesAndExchangePrices (which decodes the pool's reverting getPricesAndExchangePrices).
 type pricesAndExchangePrice struct {
-	LastStoredPrice           *big.Int `json:"lastStoredPrice"`
-	CenterPrice               *big.Int `json:"centerPrice"`
-	UpperRange                *big.Int `json:"upperRange"`
-	LowerRange                *big.Int `json:"lowerRange"`
-	GeometricMean             *big.Int `json:"geometricMean"`
-	SupplyToken0ExchangePrice *big.Int `json:"supplyToken0ExchangePrice"`
-	BorrowToken0ExchangePrice *big.Int `json:"borrowToken0ExchangePrice"`
-	SupplyToken1ExchangePrice *big.Int `json:"supplyToken1ExchangePrice"`
-	BorrowToken1ExchangePrice *big.Int `json:"borrowToken1ExchangePrice"`
+	LastStoredPrice           *uint256.Int `json:"lastStoredPrice"`
+	CenterPrice               *uint256.Int `json:"centerPrice"`
+	UpperRange                *uint256.Int `json:"upperRange"`
+	LowerRange                *uint256.Int `json:"lowerRange"`
+	GeometricMean             *uint256.Int `json:"geometricMean"`
+	SupplyToken0ExchangePrice *uint256.Int `json:"supplyToken0ExchangePrice"`
+	BorrowToken0ExchangePrice *uint256.Int `json:"borrowToken0ExchangePrice"`
+	SupplyToken1ExchangePrice *uint256.Int `json:"supplyToken1ExchangePrice"`
+	BorrowToken1ExchangePrice *uint256.Int `json:"borrowToken1ExchangePrice"`
 }
 
 // constantViews mirrors IFluidDexT1.ConstantViews field-for-field (go-ethereum's tuple decoder maps
 // struct fields by position, so every component must be present in order).
 type constantViews struct {
-	DexId                   *big.Int
+	DexId                   *uint256.Int
 	Liquidity               common.Address
 	Factory                 common.Address
 	Implementations         implementationViews
@@ -128,7 +129,7 @@ type constantViews struct {
 	BorrowToken1Slot        common.Hash
 	ExchangePriceToken0Slot common.Hash
 	ExchangePriceToken1Slot common.Hash
-	OracleMapping           *big.Int
+	OracleMapping           *uint256.Int
 }
 
 type implementationViews struct {
@@ -173,23 +174,23 @@ func (r *PoolConstantsReader) PoolConstants() *PoolConstants {
 // aggregate (multicall3.aggregate), so the refresh fails and the previous state is kept.
 type ChainStateFetch struct {
 	pex                                                      pricesAndExchangePrice
-	rawSupply0, rawBorrow0, rawSupply1, rawBorrow1           *big.Int
-	config0, config1, totals0, totals1, configs20, configs21 *big.Int
-	timestamp                                                *big.Int
-	balance0, balance1                                       *big.Int
-	dexVariables0                                            *big.Int
+	rawSupply0, rawBorrow0, rawSupply1, rawBorrow1           *uint256.Int
+	config0, config1, totals0, totals1, configs20, configs21 *uint256.Int
+	timestamp                                                *uint256.Int
+	balance0, balance1                                       *uint256.Int
+	dexVariables0                                            *uint256.Int
 }
 
 func NewChainStateFetch() *ChainStateFetch {
 	return &ChainStateFetch{
-		rawSupply0: new(big.Int), rawBorrow0: new(big.Int),
-		rawSupply1: new(big.Int), rawBorrow1: new(big.Int),
-		config0: new(big.Int), config1: new(big.Int),
-		totals0: new(big.Int), totals1: new(big.Int),
-		configs20: new(big.Int), configs21: new(big.Int),
-		timestamp: new(big.Int),
-		balance0:  new(big.Int), balance1: new(big.Int),
-		dexVariables0: new(big.Int),
+		rawSupply0: new(uint256.Int), rawBorrow0: new(uint256.Int),
+		rawSupply1: new(uint256.Int), rawBorrow1: new(uint256.Int),
+		config0: new(uint256.Int), config1: new(uint256.Int),
+		totals0: new(uint256.Int), totals1: new(uint256.Int),
+		configs20: new(uint256.Int), configs21: new(uint256.Int),
+		timestamp: new(uint256.Int),
+		balance0:  new(uint256.Int), balance1: new(uint256.Int),
+		dexVariables0: new(uint256.Int),
 	}
 }
 
@@ -209,7 +210,7 @@ func (f *ChainStateFetch) AddCalls(addFn func(*ethrpc.Call, []any), poolAddress,
 		Params: []any{common.HexToHash("0x0")}}, []any{&f.dexVariables0})
 
 	liq := c.Liquidity
-	storage := func(slot common.Hash, target **big.Int) {
+	storage := func(slot common.Hash, target **uint256.Int) {
 		addFn(&ethrpc.Call{ABI: StorageReadABI, Target: liq, Method: SRMethodReadFromStorage,
 			Params: []any{slot}}, []any{target})
 	}
@@ -228,7 +229,7 @@ func (f *ChainStateFetch) AddCalls(addFn func(*ethrpc.Call, []any), poolAddress,
 	addFn(&ethrpc.Call{ABI: abi.Multicall3ABI, Target: multicall3Address,
 		Method: ethrpc.MethodGetCurrentBlockTimestamp}, []any{&f.timestamp})
 
-	balance := func(token common.Address, target **big.Int) {
+	balance := func(token common.Address, target **uint256.Int) {
 		if strings.EqualFold(token.Hex(), valueobject.NativeAddress) {
 			addFn(&ethrpc.Call{ABI: abi.Multicall3ABI, Target: multicall3Address,
 				Method: abi.Multicall3GetEthBalance, Params: []any{common.HexToAddress(liq)}}, []any{target})
@@ -243,10 +244,10 @@ func (f *ChainStateFetch) AddCalls(addFn func(*ethrpc.Call, []any), poolAddress,
 
 // Build decodes the fetched words into ChainState. dexVariables2 is the pool's slot-1 word read by
 // the same refresh.
-func (f *ChainStateFetch) Build(dexVariables2 *big.Int) (*ChainState, error) {
+func (f *ChainStateFetch) Build(dexVariables2 *uint256.Int) (*ChainState, error) {
 	// Fail closed when a required read returned zero/nil (e.g. an independently-reverting batch
 	// sub-call): a zero config word or exchange price would later divide by zero in the simulator.
-	nonZero := func(v *big.Int) bool { return v != nil && v.Sign() > 0 }
+	nonZero := func(v *uint256.Int) bool { return v != nil && !v.IsZero() }
 	if !nonZero(f.config0) || !nonZero(f.config1) || !nonZero(f.timestamp) ||
 		!nonZero(f.pex.SupplyToken0ExchangePrice) || !nonZero(f.pex.BorrowToken0ExchangePrice) ||
 		!nonZero(f.pex.SupplyToken1ExchangePrice) || !nonZero(f.pex.BorrowToken1ExchangePrice) {
@@ -257,9 +258,13 @@ func (f *ChainStateFetch) Build(dexVariables2 *big.Int) (*ChainState, error) {
 	b0, b0i := decodeBigMath(f.rawBorrow0)
 	b1, b1i := decodeBigMath(f.rawBorrow1)
 
-	fee := new(big.Int).And(new(big.Int).Rsh(dexVariables2, 2), big.NewInt((1<<17)-1))
-	cut := new(big.Int).And(new(big.Int).Rsh(dexVariables2, 19), big.NewInt((1<<7)-1))
-	revenueCut := new(big.Int).Sub(EightDecimals, new(big.Int).Mul(cut, fee))
+	// bits extracts the n-bit field (n < 64) at shift.
+	bits := func(w *uint256.Int, shift, n uint) uint64 {
+		return new(uint256.Int).Rsh(w, shift).Uint64() & (1<<n - 1)
+	}
+	fee, cut := bits(dexVariables2, 2, 17), bits(dexVariables2, 19, 7)
+	// cut < 2^7 and fee < 2^17, so cut*fee < 1e8
+	revenueCut := uint256.NewInt(EightDecimals.Uint64() - cut*fee)
 
 	cs := &ChainState{
 		RawSupply0:      s0,
@@ -277,12 +282,12 @@ func (f *ChainStateFetch) Build(dexVariables2 *big.Int) (*ChainState, error) {
 		GeometricMean:   f.pex.GeometricMean,
 		UpperRange:      f.pex.UpperRange,
 		LowerRange:      f.pex.LowerRange,
-		Fee:             fee,
+		Fee:             uint256.NewInt(fee),
 		RevenueCut:      revenueCut,
-		ColEnabled:      dexVariables2.Bit(0) == 1,
-		DebtEnabled:     dexVariables2.Bit(1) == 1,
+		ColEnabled:      bits(dexVariables2, 0, 1) == 1,
+		DebtEnabled:     bits(dexVariables2, 1, 1) == 1,
 
-		Timestamp:         f.timestamp.Int64(),
+		Timestamp:         int64(f.timestamp.Uint64()),
 		UserSupplyWord0:   f.rawSupply0,
 		UserSupplyWord1:   f.rawSupply1,
 		UserBorrowWord0:   f.rawBorrow0,
@@ -293,10 +298,8 @@ func (f *ChainStateFetch) Build(dexVariables2 *big.Int) (*ChainState, error) {
 		TotalAmountsWord1: f.totals1,
 		Configs2Word0:     f.configs20,
 		Configs2Word1:     f.configs21,
-		MaxUtilDex0: new(big.Int).Mul(new(big.Int).And(new(big.Int).Rsh(dexVariables2, 228),
-			big.NewInt((1<<10)-1)), big.NewInt(10)),
-		MaxUtilDex1: new(big.Int).Mul(new(big.Int).And(new(big.Int).Rsh(dexVariables2, 238),
-			big.NewInt((1<<10)-1)), big.NewInt(10)),
+		MaxUtilDex0:       uint256.NewInt(bits(dexVariables2, 228, 10) * 10),
+		MaxUtilDex1:       uint256.NewInt(bits(dexVariables2, 238, 10) * 10),
 		LiquidityBalance0: f.balance0,
 		LiquidityBalance1: f.balance1,
 	}
@@ -304,13 +307,12 @@ func (f *ChainStateFetch) Build(dexVariables2 *big.Int) (*ChainState, error) {
 	// implementation probe), not from the config word's decimals bits, which differ per variant.
 	// Oracle snapshot from dexVariables slot 0. Only populated when a last price is stored; an
 	// uninitialized/zero word leaves the fields nil so the quote uses the conservative bound.
-	if f.dexVariables0 != nil && f.dexVariables0.Sign() > 0 {
-		if last := decodeOraclePrice(f.dexVariables0, 41); last.Sign() > 0 {
+	if f.dexVariables0 != nil && !f.dexVariables0.IsZero() {
+		if last := decodeOraclePrice(f.dexVariables0, 41); !last.IsZero() {
 			cs.OracleLastPrice = last
 			cs.OracleOlderPrice = decodeOraclePrice(f.dexVariables0, 1)
 			cs.OracleCenterPrice = decodeOraclePrice(f.dexVariables0, 81)
-			cs.OracleLastSwapTime = new(big.Int).And(new(big.Int).Rsh(f.dexVariables0, 121),
-				big.NewInt((1<<33)-1)).Int64()
+			cs.OracleLastSwapTime = int64(new(uint256.Int).Rsh(f.dexVariables0, 121).Uint64() & (1<<33 - 1))
 		}
 	}
 	return cs, nil
@@ -318,12 +320,9 @@ func (f *ChainStateFetch) Build(dexVariables2 *big.Int) (*ChainState, error) {
 
 // decodeOraclePrice decodes a 40-bit BigMathMinified price field (32-bit mantissa, 8-bit exponent)
 // at the given bit shift of dexVariables, mirroring (temp >> 8) << (temp & 0xff) in _updateOracle.
-func decodeOraclePrice(word *big.Int, shift uint) *big.Int {
-	packed := new(big.Int).Rsh(word, shift)
-	packed.And(packed, big.NewInt((1<<40)-1))
-	exp := new(big.Int).And(packed, big.NewInt(0xff)).Uint64()
-	mant := new(big.Int).Rsh(packed, 8)
-	return mant.Lsh(mant, uint(exp))
+func decodeOraclePrice(word *uint256.Int, shift uint) *uint256.Int {
+	packed := new(uint256.Int).Rsh(word, shift).Uint64() & (1<<40 - 1)
+	return new(uint256.Int).Lsh(uint256.NewInt(packed>>8), uint(packed&0xff))
 }
 
 // mappingSlot computes keccak256(abi.encode(address, uint256(slot))) for a Liquidity mapping.

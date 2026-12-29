@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"math"
-	"math/big"
 	"slices"
 
 	"github.com/KyberNetwork/int256"
@@ -34,8 +33,8 @@ type BasePool struct {
 }
 
 type TickRPC struct {
-	Number         int32    `json:"number"`
-	LiquidityDelta *big.Int `json:"liquidityDelta"`
+	Number         int32       `json:"number"`
+	LiquidityDelta *int256.Int `json:"liquidityDelta"`
 }
 
 type Tick struct {

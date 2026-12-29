@@ -8,7 +8,10 @@ import (
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -38,29 +41,29 @@ func TestResolveHookState_TrackSeesFreshPoolState(t *testing.T) {
 	sqrtPriceOne, _ := new(big.Int).SetString("79228162514264337593543950336", 10)
 	ticks := func(l int64) []Tick {
 		return []Tick{
-			{Index: -600, LiquidityGross: big.NewInt(l), LiquidityNet: big.NewInt(l)},
-			{Index: 600, LiquidityGross: big.NewInt(l), LiquidityNet: big.NewInt(-l)},
+			{Index: -600, LiquidityGross: uint256.NewInt(uint64(l)), LiquidityNet: int256.NewInt(l)},
+			{Index: 600, LiquidityGross: uint256.NewInt(uint64(l)), LiquidityNet: int256.NewInt(-l)},
 		}
 	}
 
 	staleExtra, err := json.Marshal(Extra{
 		Extra: &uniswapv3.Extra{
-			Liquidity:    big.NewInt(1e18),
-			SqrtPriceX96: sqrtPriceOne,
+			Liquidity:    uint256.NewInt(1e18),
+			SqrtPriceX96: uint256.MustFromBig(sqrtPriceOne),
 			TickSpacing:  60,
-			Tick:         big.NewInt(0),
+			Tick:         new(int),
 			Ticks:        ticks(1e18),
 		},
 	})
 	require.NoError(t, err)
 	p := &entity.Pool{Address: "0xpool", Extra: string(staleExtra)}
 
-	freshSqrtPrice, _ := new(big.Int).SetString("79267784519130042428790663799", 10) // price +0.1%
+	freshSqrtPrice := uint256.MustFromDecimal("79267784519130042428790663799") // price +0.1%
 	freshTicks := ticks(2e18)
 	result := &FetchRPCResult{
-		Liquidity:   big.NewInt(2e18),
+		Liquidity:   uint256.NewInt(2e18),
 		TickSpacing: 60,
-		Slot0:       Slot0Data{SqrtPriceX96: freshSqrtPrice, Tick: big.NewInt(9)},
+		Slot0:       Slot0Data{SqrtPriceX96: freshSqrtPrice, Tick: lo.ToPtr(int32(9))},
 	}
 
 	hook := &extraSpyHook{BaseHook: &BaseHook{}}
@@ -70,12 +73,12 @@ func TestResolveHookState_TrackSeesFreshPoolState(t *testing.T) {
 
 	got := hook.trackedExtra
 	require.NotNil(t, got.Extra)
-	assert.Equal(t, freshSqrtPrice.String(), got.SqrtPriceX96.String(), "Track saw the previous round's sqrtPriceX96")
-	assert.Equal(t, "9", got.Tick.String(), "Track saw the previous round's tick")
-	assert.Equal(t, big.NewInt(2e18).String(), got.Liquidity.String(), "Track saw the previous round's liquidity")
+	assert.Equal(t, freshSqrtPrice.String(), got.SqrtPriceX96.Dec(), "Track saw the previous round's sqrtPriceX96")
+	assert.Equal(t, 9, *got.Tick, "Track saw the previous round's tick")
+	assert.Equal(t, big.NewInt(2e18).String(), got.Liquidity.Dec(), "Track saw the previous round's liquidity")
 	require.Len(t, got.Ticks, len(freshTicks))
 	for i := range freshTicks {
-		assert.Equal(t, freshTicks[i].LiquidityNet.String(), got.Ticks[i].LiquidityNet.String(), "Track saw the previous round's ticks")
+		assert.Equal(t, freshTicks[i].LiquidityNet.Dec(), got.Ticks[i].LiquidityNet.Dec(), "Track saw the previous round's ticks")
 	}
 	assert.JSONEq(t, `{"new":true}`, string(result.HookExtra))
 }
@@ -97,8 +100,8 @@ func (h reservesFromExtraHook) GetReserves(_ context.Context, param *HookParam) 
 func TestResolveHookState_GetReservesSeesTrackOutput(t *testing.T) {
 	tracker := &PoolTracker{config: &Config{}}
 	hookParam := &HookParam{Cfg: tracker.config, Pool: &entity.Pool{Address: "0xpool"}}
-	result := &FetchRPCResult{Liquidity: big.NewInt(0), TickSpacing: 60,
-		Slot0: Slot0Data{SqrtPriceX96: big.NewInt(1 << 62), Tick: big.NewInt(0)}}
+	result := &FetchRPCResult{Liquidity: uint256.NewInt(0), TickSpacing: 60,
+		Slot0: Slot0Data{SqrtPriceX96: uint256.NewInt(1 << 62), Tick: new(int32)}}
 
 	require.NoError(t, tracker.resolveHookState(context.Background(),
 		reservesFromExtraHook{&BaseHook{}}, hookParam, result, nil))
@@ -110,12 +113,12 @@ func TestResolveHookState_GetReservesSeesTrackOutput(t *testing.T) {
 // every hook's carried state would silently reset on each refresh.
 func TestFetchRPCResult_ToExtra_CarriesHookExtra(t *testing.T) {
 	result := &FetchRPCResult{
-		Liquidity:   big.NewInt(7),
+		Liquidity:   uint256.NewInt(7),
 		TickSpacing: 60,
-		Slot0:       Slot0Data{SqrtPriceX96: big.NewInt(11), Tick: big.NewInt(-3)},
+		Slot0:       Slot0Data{SqrtPriceX96: uint256.NewInt(11), Tick: lo.ToPtr(int32(-3))},
 		HookExtra:   json.RawMessage(`{"model":1}`),
 	}
-	ticks := []Tick{{Index: -60, LiquidityGross: big.NewInt(7), LiquidityNet: big.NewInt(7)}}
+	ticks := []Tick{{Index: -60, LiquidityGross: uint256.NewInt(7), LiquidityNet: int256.NewInt(7)}}
 
 	buf, err := json.Marshal(result.ToExtra(ticks))
 	require.NoError(t, err)
@@ -123,10 +126,10 @@ func TestFetchRPCResult_ToExtra_CarriesHookExtra(t *testing.T) {
 	require.NoError(t, json.Unmarshal(buf, &got))
 
 	require.NotNil(t, got.Extra)
-	assert.Equal(t, "7", got.Liquidity.String())
+	assert.Equal(t, "7", got.Liquidity.Dec())
 	assert.Equal(t, uint64(60), got.TickSpacing)
-	assert.Equal(t, "11", got.SqrtPriceX96.String())
-	assert.Equal(t, "-3", got.Tick.String())
+	assert.Equal(t, "11", got.SqrtPriceX96.Dec())
+	assert.Equal(t, -3, *got.Tick)
 	require.Len(t, got.Ticks, 1)
 	assert.Equal(t, -60, got.Ticks[0].Index)
 	assert.JSONEq(t, `{"model":1}`, string(got.HookExtra), "Track's output must be persisted")
@@ -136,7 +139,7 @@ func TestFetchRPCResult_ToExtra_CarriesHookExtra(t *testing.T) {
 // fetchOnchainState must seed it from the pool's persisted hX.
 func TestFetchOnchainState_SeedsHookExtraFromPersistedExtra(t *testing.T) {
 	priorExtra, err := json.Marshal(Extra{
-		Extra:     &uniswapv3.Extra{Liquidity: big.NewInt(1)},
+		Extra:     &uniswapv3.Extra{Liquidity: uint256.NewInt(1)},
 		HookExtra: json.RawMessage(`{"b":384,"lg":[0,0]}`),
 	})
 	require.NoError(t, err)

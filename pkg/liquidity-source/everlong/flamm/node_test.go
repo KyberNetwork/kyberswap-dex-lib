@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	eabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -430,8 +433,8 @@ type fakeRun struct {
 	next             int
 	seeding, stopped bool
 	read, priced     bool
-	lastOut, lastFee *big.Int
-	labels           []*big.Int
+	lastOut, lastFee *uint256.Int
+	labels           []*uint256.Int
 }
 
 // sample answers the sampler's call as its bytes would, but for bisection: the seeds round robin across the walks
@@ -442,16 +445,12 @@ func (n *node) sample(c sent) ([]byte, error) {
 	if len(c.data) < 4 || !bytes.Equal(c.data[:4], m.ID) {
 		return nil, fmt.Errorf("a sampler call that is not sample: %x", c.data)
 	}
-	args, err := m.Inputs.Unpack(c.data[4:])
-	if err != nil {
-		return nil, err
-	}
 	var in struct {
 		Pool   common.Address
 		Asks   []sampleAsk
 		Limits sampleLimits
 	}
-	if err := m.Inputs.Copy(&in, args); err != nil {
+	if err := eabi.UnpackArgs(m.Inputs, &in, c.data[4:]); err != nil {
 		return nil, err
 	}
 	gas := lo.Ternary(c.gas != 0, c.gas, fakeNodeGas)
@@ -463,12 +462,12 @@ func (n *node) sample(c sent) ([]byte, error) {
 	walks := make([]sampleWalk, len(in.Asks))
 	runs := make([]*fakeRun, len(in.Asks))
 	for k, a := range in.Asks {
-		walks[k] = sampleWalk{Probes: []sampleProbe{}, CurveFeeWad: new(big.Int), UsdIn: new(big.Int),
-			UsdOut: new(big.Int), BidWad: new(big.Int)}
+		walks[k] = sampleWalk{Probes: []sampleProbe{}, CurveFeeWad: new(uint256.Int), UsdIn: new(uint256.Int),
+			UsdOut: new(uint256.Int), BidWad: new(uint256.Int)}
 		for j := range walks[k].Legs {
-			walks[k].Legs[j] = new(big.Int)
+			walks[k].Legs[j] = new(uint256.Int)
 		}
-		budget := int(a.MaxProbes.Int64())
+		budget := int(a.MaxProbes.Uint64())
 		runs[k] = &fakeRun{ask: a, w: &walks[k], cap: budget + 1, budget: budget, seeding: true}
 	}
 	for again := true; again; {
@@ -499,7 +498,7 @@ func (n *node) sample(c sent) ([]byte, error) {
 	}
 	tag := lo.Ternary(n.walkTag != [4]byte{}, n.walkTag, samplerTag)
 	block := lo.Ternary(n.walkBlock != 0, n.walkBlock, n.block)
-	return m.Outputs.Pack(tag, new(big.Int).SetUint64(block), walks)
+	return eabi.PackArgs(m.Outputs, tag, new(big.Int).SetUint64(block), walks)
 }
 
 // open is the gas gate: the next call gets its whole cap, and the reserve stays.
@@ -525,7 +524,7 @@ func (s *fakeSampler) call(to common.Address, data []byte) (bool, []byte, uint64
 }
 
 // probe is the probe at `ask`: its index, -1 where none is made, and whether it was made now.
-func (s *fakeSampler) probe(r *fakeRun, ask *big.Int) (int, bool) {
+func (s *fakeSampler) probe(r *fakeRun, ask *uint256.Int) (int, bool) {
 	k := 0
 	for ; k < len(r.w.Probes); k++ {
 		if c := r.w.Probes[k].Ask.Cmp(ask); c == 0 {
@@ -541,11 +540,11 @@ func (s *fakeSampler) probe(r *fakeRun, ask *big.Int) (int, bool) {
 		s.stop(r)
 		return -1, false
 	}
-	data, err := poolABI.Pack("previewSwap", r.ask.TokenIn, r.ask.TokenOut, ask)
+	data, err := eabi.Pack(&poolABI, "previewSwap", r.ask.TokenIn, r.ask.TokenOut, ask)
 	require.NoError(s.n.t, err)
 	ok, ret, spent := s.call(s.pool, data)
-	p := sampleProbe{Ask: new(big.Int).Set(ask), Used: new(big.Int), Out: new(big.Int), FeeWad: new(big.Int),
-		GasUsed: new(big.Int).SetUint64(spent)}
+	p := sampleProbe{Ask: new(uint256.Int).Set(ask), Used: new(uint256.Int), Out: new(uint256.Int),
+		FeeWad: new(uint256.Int), GasUsed: uint256.NewInt(spent)}
 	if ok && len(ret) == 96 {
 		p.Used, p.Out, p.FeeWad = word(ret, 0), word(ret, 1), word(ret, 2)
 	}
@@ -564,7 +563,7 @@ func (s *fakeSampler) probe(r *fakeRun, ask *big.Int) (int, bool) {
 	default:
 		st = fillStatus(ask, p.Used, p.Out)
 	}
-	p.Status = big.NewInt(int64(st))
+	p.Status = uint256.NewInt(uint64(st))
 	r.w.Probes = slices.Insert(r.w.Probes, k, p)
 	if r.budget != 0 {
 		r.budget--
@@ -592,7 +591,7 @@ func (r *fakeRun) judge(p sampleProbe) {
 		r.seeding = false
 		return
 	}
-	if !slices.ContainsFunc(r.labels, func(l *big.Int) bool { return l.Cmp(f) == 0 }) {
+	if !slices.ContainsFunc(r.labels, func(l *uint256.Int) bool { return l.Cmp(f) == 0 }) {
 		if len(r.labels) == 2 {
 			r.seeding = false
 			return
@@ -602,8 +601,8 @@ func (r *fakeRun) judge(p sampleProbe) {
 	r.priced, r.lastOut, r.lastFee = true, p.Out, f
 }
 
-func (r *fakeRun) tier(f *big.Int) bool {
-	return r.ask.TierA.Sign() != 0 && (f.Cmp(r.ask.TierA) == 0 || f.Cmp(r.ask.TierB) == 0)
+func (r *fakeRun) tier(f *uint256.Int) bool {
+	return !r.ask.TierA.IsZero() && (f.Cmp(r.ask.TierA) == 0 || f.Cmp(r.ask.TierB) == 0)
 }
 
 // isCounted: priced or clipped, paying at least dustOut, what the request read counts. isGood: priced, paying at
@@ -621,7 +620,7 @@ func isGood(p sampleProbe) bool {
 // row; then the curve's fee where the counted probes carry one label and it is a tier, and on a buy the hook's
 // levState. They take one probe of the budget.
 func (s *fakeSampler) tryRead(r *fakeRun) {
-	if r.read || r.stopped || r.ask.Hook == (common.Address{}) || r.ask.TierA.Sign() == 0 {
+	if r.read || r.stopped || r.ask.Hook == (common.Address{}) || r.ask.TierA.IsZero() {
 		return
 	}
 	k := slices.IndexFunc(r.w.Probes, func(p sampleProbe) bool { return isCounted(p) && r.tier(p.FeeWad) })
@@ -636,7 +635,7 @@ func (s *fakeSampler) tryRead(r *fakeRun) {
 		s.stop(r)
 		return
 	}
-	data, err := poolABI.Pack("pairRequest", r.ask.TokenIn, r.ask.TokenOut, r.w.Probes[k].Ask)
+	data, err := eabi.Pack(&poolABI, "pairRequest", r.ask.TokenIn, r.ask.TokenOut, r.w.Probes[k].Ask)
 	require.NoError(s.n.t, err)
 	ok, req, _ := s.call(s.pool, data)
 	if !ok || len(req) != 32*requestWords || !word(req, 10).IsUint64() {
@@ -647,7 +646,7 @@ func (s *fakeSampler) tryRead(r *fakeRun) {
 	for j := range w.Legs {
 		w.Legs[j] = word(req, 15+j)
 	}
-	var label *big.Int
+	var label *uint256.Int
 	single := true
 	for _, p := range w.Probes {
 		switch {
@@ -669,7 +668,7 @@ func (s *fakeSampler) tryRead(r *fakeRun) {
 			w.CurveFeeWad = word(ret, 3)
 		}
 	}
-	if word(req, 3).Cmp(big.NewInt(1)) == 0 {
+	if word(req, 3).Eq(one) {
 		if !s.open() {
 			s.stop(r)
 			return
@@ -682,7 +681,7 @@ func (s *fakeSampler) tryRead(r *fakeRun) {
 
 // above probes used + (used >> aboveShift) + 1 once, where the walk's top good probe carries a tier label.
 func (s *fakeSampler) above(r *fakeRun) {
-	if r.stopped || r.ask.Hook == (common.Address{}) || r.ask.TierA.Sign() == 0 {
+	if r.stopped || r.ask.Hook == (common.Address{}) || r.ask.TierA.IsZero() {
 		return
 	}
 	var top *sampleProbe
@@ -694,8 +693,8 @@ func (s *fakeSampler) above(r *fakeRun) {
 	if top == nil || !r.tier(top.FeeWad) {
 		return
 	}
-	a := new(big.Int).Rsh(top.Used, aboveShift)
-	a.Add(a, top.Used).Add(a, big.NewInt(1))
+	a := new(uint256.Int).Rsh(top.Used, aboveShift)
+	a.Add(a, top.Used).Add(a, one)
 	if a.BitLen() > maxPointBits {
 		return
 	}
@@ -722,7 +721,7 @@ func (n *node) answered(t testing.TB, from int) []sampleWalk {
 	var out []sampleWalk
 	for _, ret := range answers {
 		var a sampleAnswer
-		require.NoError(t, samplerABI.UnpackIntoInterface(&a, "sample", ret))
+		require.NoError(t, eabi.UnpackIntoInterface(&samplerABI, &a, "sample", ret))
 		out = append(out, a.Walks...)
 	}
 	return out
@@ -742,14 +741,12 @@ func (n *node) asked(t testing.TB, from int) []samplerAsk {
 			continue
 		}
 		m := samplerABI.Methods["sample"]
-		args, err := m.Inputs.Unpack(c.data[4:])
-		require.NoError(t, err)
 		var in struct {
 			Pool   common.Address
 			Asks   []sampleAsk
 			Limits sampleLimits
 		}
-		require.NoError(t, m.Inputs.Copy(&in, args))
+		require.NoError(t, eabi.UnpackArgs(m.Inputs, &in, c.data[4:]))
 		out = append(out, samplerAsk{sent: c, pool: in.Pool, asks: in.Asks, limits: in.Limits})
 	}
 	return out
@@ -1175,7 +1172,7 @@ func TestTrackerWalksAVenusPoolToTheGasGate(t *testing.T) {
 	for _, w := range walks {
 		var g int64
 		for _, pr := range w.Probes {
-			g += pr.GasUsed.Int64()
+			g += int64(pr.GasUsed.Uint64())
 		}
 		t.Logf("a walk of %d probes, %d gas, truncated %v", len(w.Probes), g, w.Truncated)
 	}

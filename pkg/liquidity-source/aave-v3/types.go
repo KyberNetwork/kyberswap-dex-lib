@@ -1,9 +1,8 @@
 package aavev3
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type Extra struct {
@@ -19,20 +18,20 @@ type StaticExtra struct {
 type RPCReserveData struct {
 	Data struct {
 		Configuration               ReserveConfigurationMap
-		LiquidityIndex              *big.Int
-		CurrentLiquidityRate        *big.Int
-		VariableBorrowIndex         *big.Int
-		CurrentVariableBorrowRate   *big.Int
-		CurrentStableBorrowRate     *big.Int
-		LastUpdateTimestamp         *big.Int
+		LiquidityIndex              *uint256.Int
+		CurrentLiquidityRate        *uint256.Int
+		VariableBorrowIndex         *uint256.Int
+		CurrentVariableBorrowRate   *uint256.Int
+		CurrentStableBorrowRate     *uint256.Int
+		LastUpdateTimestamp         uint64
 		ID                          uint16
 		ATokenAddress               common.Address
 		StableDebtTokenAddress      common.Address
 		VariableDebtTokenAddress    common.Address
 		InterestRateStrategyAddress common.Address
-		AccruedToTreasury           *big.Int
-		Unbacked                    *big.Int
-		IsolationModeTotalDebt      *big.Int
+		AccruedToTreasury           *uint256.Int
+		Unbacked                    *uint256.Int
+		IsolationModeTotalDebt      *uint256.Int
 	}
 }
 
@@ -44,7 +43,7 @@ type RPCConfiguration struct {
 }
 
 type ReserveConfigurationMap struct {
-	Data *big.Int
+	Data *uint256.Int
 }
 
 type SwapInfo struct {

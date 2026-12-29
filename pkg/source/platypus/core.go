@@ -1,10 +1,6 @@
 package platypus
 
-import (
-	"math/big"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
-)
+import "github.com/holiman/uint256"
 
 // _slippageFunc calculates g(xr,i) or g(xr,j). This function always returns >= 0
 // @param [k] K slippage parameter in WAD
@@ -15,32 +11,18 @@ import (
 // @return The result of price slippage curve
 // https://github.com/platypus-finance/core/blob/ce7a98d5a12aa54d3f9b31777b6dde8f1f771318/contracts/pool/Core.sol#L33
 func _slippageFunc(
-	k *big.Int,
-	n *big.Int,
-	c1 *big.Int,
-	xThreshold *big.Int,
-	x *big.Int,
-) (*big.Int, error) {
-	if x.Cmp(xThreshold) < 0 {
-		return new(big.Int).Sub(c1, x), nil
+	k *uint256.Int,
+	n *uint256.Int,
+	c1 *uint256.Int,
+	xThreshold *uint256.Int,
+	x *uint256.Int,
+) (*uint256.Int, error) {
+	if x.Lt(xThreshold) {
+		return sub(c1, x), nil
 	}
 
-	return wdiv(
-		k,
-		new(big.Int).Div(
-			new(big.Int).Mul(
-				rpow(
-					new(big.Int).Div(
-						new(big.Int).Mul(x, RAY),
-						WAD,
-					),
-					n,
-				),
-				WAD,
-			),
-			RAY,
-		),
-	)
+	pow := mul(rpow(new(uint256.Int).Div(mul(x, RAY), WAD), n), WAD)
+	return wdiv(k, pow.Div(pow, RAY))
 }
 
 // _slippage returns slippage
@@ -54,36 +36,36 @@ func _slippageFunc(
 // @return The result of one-sided asset slippage
 // https://github.com/platypus-finance/core/blob/ce7a98d5a12aa54d3f9b31777b6dde8f1f771318/contracts/pool/Core.sol#L59
 func _slippage(
-	k *big.Int,
-	n *big.Int,
-	c1 *big.Int,
-	xThreshold *big.Int,
-	cash *big.Int,
-	liability *big.Int,
-	cashChange *big.Int,
+	k *uint256.Int,
+	n *uint256.Int,
+	c1 *uint256.Int,
+	xThreshold *uint256.Int,
+	cash *uint256.Int,
+	liability *uint256.Int,
+	cashChange *uint256.Int,
 	addCash bool,
-) (*big.Int, error) {
+) (*uint256.Int, error) {
 	covBefore, err := wdiv(cash, liability)
 	if err != nil {
 		return nil, err
 	}
 
-	var covAfter *big.Int
+	var covAfter *uint256.Int
 
 	if addCash {
-		covAfter, err = wdiv(new(big.Int).Add(cash, cashChange), liability)
+		covAfter, err = wdiv(add(cash, cashChange), liability)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		covAfter, err = wdiv(new(big.Int).Sub(cash, cashChange), liability)
+		covAfter, err = wdiv(sub(cash, cashChange), liability)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	if covBefore.Cmp(covAfter) == 0 {
-		return bignumber.ZeroBI, nil
+	if covBefore.Eq(covAfter) {
+		return new(uint256.Int), nil
 	}
 
 	slippageBefore, err := _slippageFunc(k, n, c1, xThreshold, covBefore)
@@ -96,45 +78,39 @@ func _slippage(
 		return nil, err
 	}
 
-	if covBefore.Cmp(covAfter) > 0 {
+	if covBefore.Gt(covAfter) {
 		return wdiv(
-			new(big.Int).Sub(slippageAfter, slippageBefore),
-			new(big.Int).Sub(covBefore, covAfter),
+			sub(slippageAfter, slippageBefore),
+			sub(covBefore, covAfter),
 		)
 	}
 
 	return wdiv(
-		new(big.Int).Sub(slippageBefore, slippageAfter),
-		new(big.Int).Sub(covAfter, covBefore),
+		sub(slippageBefore, slippageAfter),
+		sub(covAfter, covBefore),
 	)
 }
 
 // _swappingSlippage
 // https://github.com/platypus-finance/core/blob/ce7a98d5a12aa54d3f9b31777b6dde8f1f771318/contracts/pool/Core.sol#L100
 func _swappingSlippage(
-	si *big.Int,
-	sj *big.Int,
-) *big.Int {
-	return new(big.Int).Sub(
-		new(big.Int).Add(
-			WAD,
-			si,
-		),
-		sj,
-	)
+	si *uint256.Int,
+	sj *uint256.Int,
+) *uint256.Int {
+	return sub(add(WAD, si), sj)
 }
 
 // _haircut
 // https://github.com/platypus-finance/core/blob/ce7a98d5a12aa54d3f9b31777b6dde8f1f771318/contracts/pool/Core.sol#L111
 func _haircut(
-	amount *big.Int,
-	rate *big.Int,
-) *big.Int {
+	amount *uint256.Int,
+	rate *uint256.Int,
+) *uint256.Int {
 	return wmul(amount, rate)
 }
 
 // _dividend
 // https://github.com/platypus-finance/core/blob/ce7a98d5a12aa54d3f9b31777b6dde8f1f771318/contracts/pool/Core.sol#L121
-func _dividend(amount *big.Int, ratio *big.Int) *big.Int {
-	return wmul(amount, new(big.Int).Sub(WAD, ratio))
+func _dividend(amount *uint256.Int, ratio *uint256.Int) *uint256.Int {
+	return wmul(amount, sub(WAD, ratio))
 }

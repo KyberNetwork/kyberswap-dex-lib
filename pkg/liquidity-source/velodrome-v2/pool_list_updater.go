@@ -2,8 +2,6 @@ package velodromev2
 
 import (
 	"context"
-	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -71,7 +69,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			Warn("getOffset failed")
 	}
 
-	batchSize := u.getBatchSize(int(poolFactoryData.AllPairsLength.Int64()), u.config.NewPoolLimit, offset)
+	batchSize := u.getBatchSize(int(poolFactoryData.AllPairsLength.Uint64()), u.config.NewPoolLimit, offset)
 
 	poolAddresses, err := u.listPoolAddresses(ctx, offset, batchSize)
 	if err != nil {
@@ -160,7 +158,7 @@ func (u *PoolsListUpdater) listPoolAddresses(ctx context.Context, offset int, ba
 	listPoolAddressesRequest := u.ethrpcClient.NewRequest().SetContext(ctx)
 
 	for i := range batchSize {
-		index := big.NewInt(int64(offset + i))
+		index := uint256.NewInt(uint64(offset + i))
 
 		listPoolAddressesRequest.AddCall(&ethrpc.Call{
 			ABI:    poolFactoryABI,
@@ -247,7 +245,7 @@ func (u *PoolsListUpdater) initPools(
 func (u *PoolsListUpdater) listPoolData(
 	ctx context.Context,
 	poolAddresses []common.Address,
-) ([]PoolMetadata, []*big.Int, uint64, error) {
+) ([]PoolMetadata, []*uint256.Int, uint64, error) {
 	poolMetadataList := make([]PoolMetadata, len(poolAddresses))
 
 	listPoolMetadataRequest := u.ethrpcClient.NewRequest().SetContext(ctx)
@@ -264,7 +262,7 @@ func (u *PoolsListUpdater) listPoolData(
 		return nil, nil, 0, err
 	}
 
-	feeList := make([]*big.Int, len(poolAddresses))
+	feeList := make([]*uint256.Int, len(poolAddresses))
 
 	listPoolFeeRequest := u.ethrpcClient.NewRequest().SetContext(ctx)
 
@@ -298,7 +296,7 @@ func (u *PoolsListUpdater) newMetadata(newOffset int) ([]byte, error) {
 	return metadataBytes, nil
 }
 
-func (u *PoolsListUpdater) newExtra(isPaused bool, fee *big.Int) ([]byte, error) {
+func (u *PoolsListUpdater) newExtra(isPaused bool, fee *uint256.Int) ([]byte, error) {
 	extra := PoolExtra{
 		IsPaused: isPaused,
 		Fee:      fee.Uint64(),
@@ -308,20 +306,10 @@ func (u *PoolsListUpdater) newExtra(isPaused bool, fee *big.Int) ([]byte, error)
 }
 
 func (u *PoolsListUpdater) newStaticExtra(poolMetadata PoolMetadata) ([]byte, error) {
-	decimal0, overflow := uint256.FromBig(poolMetadata.Dec0)
-	if overflow {
-		return nil, errors.New("dec0 overflow")
-	}
-
-	decimal1, overflow := uint256.FromBig(poolMetadata.Dec1)
-	if overflow {
-		return nil, errors.New("dec1 overflow")
-	}
-
 	staticExtra := PoolStaticExtra{
 		FeePrecision: u.config.FeePrecision,
-		Decimal0:     decimal0,
-		Decimal1:     decimal1,
+		Decimal0:     poolMetadata.Dec0,
+		Decimal1:     poolMetadata.Dec1,
 		Stable:       poolMetadata.St,
 	}
 

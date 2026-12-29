@@ -2,7 +2,6 @@ package fables
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -59,7 +58,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	hookTarget := hexutil.Encode(param.HookAddress[:])
 	poolId := common.HexToHash(param.Pool.Address)
 
-	var fee0For1, fee1For0 *big.Int
+	var fee0For1, fee1For0 uint32
 	if _, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).
 		AddCall(&ethrpc.Call{
 			ABI:    fablesHookABI,
@@ -77,8 +76,8 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		return nil, err
 	}
 	return json.Marshal(Extra{
-		Fee0For1: fee0For1.Int64(),
-		Fee1For0: fee1For0.Int64(),
+		Fee0For1: int64(fee0For1),
+		Fee1For0: int64(fee1For0),
 	})
 }
 

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -131,7 +133,7 @@ func (d *PoolTracker) getStateFromRPCNode(ctx context.Context, poolAddress strin
 	return reserves, moduleMask, userModule, resp.BlockNumber, nil
 }
 
-func reserveString(reserve *big.Int) string {
+func reserveString(reserve *uint256.Int) string {
 	if reserve == nil {
 		return "0"
 	}

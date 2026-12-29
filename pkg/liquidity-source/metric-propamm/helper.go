@@ -1,6 +1,6 @@
 package metricpropamm
 
-import "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+import "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 // ConvertBins maps API bid/ask bins into simulator Bins.
 func ConvertBins(apiBins []PairBin) []Bin {
@@ -8,11 +8,11 @@ func ConvertBins(apiBins []PairBin) []Bin {
 	for i, bin := range apiBins {
 		bins[i] = Bin{
 			BinIdx:           bin.BinIdx,
-			Price:            bignumber.NewBig(bin.Price),
-			CumulativeVolume: bignumber.NewBig(bin.CummlativeVolume),
+			Price:            big256.New(bin.Price),
+			CumulativeVolume: big256.New(bin.CummlativeVolume),
 		}
 		if bin.CumulativeInput != "" {
-			bins[i].CumulativeInput = bignumber.NewBig(bin.CumulativeInput)
+			bins[i].CumulativeInput = big256.New(bin.CumulativeInput)
 		}
 	}
 	return bins

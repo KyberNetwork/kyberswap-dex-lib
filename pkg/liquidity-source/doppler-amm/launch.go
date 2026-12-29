@@ -50,7 +50,7 @@ func launchSwap(
 			return amountOut, err
 		}
 		if next.Eq(target) {
-			rem.Sub(&rem, &in)
+			rem.Sub(&rem, &in) // ComputeSwapStep consumes at most rem
 		} else {
 			rem.Clear() // a step that stops short spends the rest of the input, as in V3
 		}
@@ -58,7 +58,7 @@ func launchSwap(
 		sqrtP.Set(&next)
 		if sqrtP.Eq(target) {
 			if zeroForOne {
-				liquidity.Sub(liquidity, &nets[i])
+				liquidity.Sub(liquidity, &nets[i]) // net of a crossed level is part of liquidity (checkLaunchLiquidity)
 			} else {
 				liquidity.Add(liquidity, &nets[i])
 			}

@@ -2,7 +2,6 @@ package ponsv2
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -39,11 +38,11 @@ func (t *PoolTracker) GetNewPoolState(
 	var (
 		reserves       curveReservesResult
 		graduated      bool
-		feeBps         *big.Int
-		creatorTaxBps  *big.Int
-		reservedTokens *big.Int
+		feeBps         *uint256.Int
+		creatorTaxBps  *uint256.Int
+		reservedTokens *uint256.Int
 		isNativeQuote  bool
-		trackedQuote   *big.Int
+		trackedQuote   *uint256.Int
 	)
 
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
@@ -99,13 +98,12 @@ func (t *PoolTracker) GetNewPoolState(
 		return p, ErrInvalidReserve
 	}
 
-	quoteReserve := uint256.MustFromBig(reserves.QuoteReserve)
-	tokenReserve := uint256.MustFromBig(reserves.TokenReserve)
+	quoteReserve, tokenReserve := reserves.QuoteReserve, reserves.TokenReserve
 
 	extra := Extra{
 		QuoteReserve: quoteReserve,
 		TokenReserve: tokenReserve,
-		TrackedQuote: uint256.MustFromBig(trackedQuote),
+		TrackedQuote: trackedQuote,
 		Graduated:    graduated,
 	}
 	extraBytes, err := json.Marshal(extra)
@@ -116,7 +114,7 @@ func (t *PoolTracker) GetNewPoolState(
 	staticExtra := StaticExtra{
 		FeeBps:         uint16(feeBps.Uint64()),
 		CreatorTaxBps:  uint16(creatorTaxBps.Uint64()),
-		ReservedTokens: uint256.MustFromBig(reservedTokens),
+		ReservedTokens: reservedTokens,
 		IsNativeQuote:  isNativeQuote,
 	}
 	staticExtraBytes, err := json.Marshal(staticExtra)

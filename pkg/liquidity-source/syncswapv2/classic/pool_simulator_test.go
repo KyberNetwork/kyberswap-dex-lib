@@ -93,10 +93,11 @@ func TestGetAmountOut(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			pool, err := NewPoolSimulator(tc.entityPool)
+			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
-			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-				return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+			pool := testutil.LegacySim{IPoolSim: poolSim}
+			calcAmountOutResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return pool.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tc.tokenAmountIn,
 					TokenOut:      tc.tokenOut,
 					Limit:         nil,
@@ -190,10 +191,11 @@ func TestGetAmountIn(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			pool, err := NewPoolSimulator(tc.entityPool)
+			poolSim, err := NewPoolSimulator(tc.entityPool)
 			assert.Nil(t, err)
-			calcAmountInResult, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountInResult, error) {
-				return pool.CalcAmountIn(poolPkg.CalcAmountInParams{
+			pool := testutil.LegacySim{IPoolSim: poolSim}
+			calcAmountInResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return pool.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: tc.tokenAmountOut,
 					TokenIn:        tc.tokenIn,
 					Limit:          nil,
@@ -228,13 +230,14 @@ func TestLineaSequentialSwapsKeepFullInput(t *testing.T) {
 		Extra: `{"swapFee0To1":290,"swapFee1To0":290,"vaultAddress":"0x7160570bb153edd0ea1775ec2b2ac9b65f1ab61b"}`,
 	}
 
-	pool, err := NewPoolSimulator(entityPool)
+	poolSim, err := NewPoolSimulator(entityPool)
 	assert.Nil(t, err)
+	pool := testutil.LegacySim{IPoolSim: poolSim}
 
 	// Swap 1: LINEA -> WETH, independent quote on untouched reserves.
 	swap1In := bignumber.NewBig("9059104159612778614458057")
-	out1, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-		return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	out1, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return pool.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolPkg.TokenAmount{Token: linea, Amount: swap1In},
 			TokenOut:      weth,
 		})
@@ -246,8 +249,8 @@ func TestLineaSequentialSwapsKeepFullInput(t *testing.T) {
 	assert.Equal(t, "3146801319602445574", pool.GetReserves()[1].String())
 
 	// Untouched quote for swap 2 input must be the independent quote, not the sequential one.
-	untouchedOut2, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-		return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	untouchedOut2, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return pool.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolPkg.TokenAmount{Token: linea, Amount: bignumber.NewBig("1960676120623460553723918")},
 			TokenOut:      weth,
 		})
@@ -256,9 +259,10 @@ func TestLineaSequentialSwapsKeepFullInput(t *testing.T) {
 	assert.Equal(t, "1246805082615335503", untouchedOut2.TokenAmountOut.Amount.String())
 
 	// Apply swap 1 with full input. A second instance from the same entity must stay untouched.
-	original, err := NewPoolSimulator(entityPool)
+	originalSim, err := NewPoolSimulator(entityPool)
 	assert.Nil(t, err)
-	pool.UpdateBalance(poolPkg.UpdateBalanceParams{
+	original := testutil.LegacySim{IPoolSim: originalSim}
+	pool.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolPkg.TokenAmount{Token: linea, Amount: swap1In},
 		TokenAmountOut: poolPkg.TokenAmount{Token: weth, Amount: out1.TokenAmountOut.Amount},
 	})
@@ -269,8 +273,8 @@ func TestLineaSequentialSwapsKeepFullInput(t *testing.T) {
 
 	// Swap 2 right after swap 1 on the same state.
 	swap2In := bignumber.NewBig("1960676120623460553723918")
-	out2, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-		return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	out2, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return pool.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolPkg.TokenAmount{Token: linea, Amount: swap2In},
 			TokenOut:      weth,
 		})
@@ -278,7 +282,7 @@ func TestLineaSequentialSwapsKeepFullInput(t *testing.T) {
 	assert.Nil(t, err)
 	assert.Equal(t, "109037677720091173", out2.TokenAmountOut.Amount.String())
 
-	pool.UpdateBalance(poolPkg.UpdateBalanceParams{
+	pool.UpdateBalance(testutil.UpdateBalanceParams{
 		TokenAmountIn:  poolPkg.TokenAmount{Token: linea, Amount: swap2In},
 		TokenAmountOut: poolPkg.TokenAmount{Token: weth, Amount: out2.TokenAmountOut.Amount},
 	})
@@ -286,8 +290,8 @@ func TestLineaSequentialSwapsKeepFullInput(t *testing.T) {
 	assert.Equal(t, "671424377466997777", pool.GetReserves()[1].String())
 
 	// Reverse direction on the resulting state: 1 WETH -> LINEA.
-	revOut, err := testutil.MustConcurrentSafe(t, func() (*poolPkg.CalcAmountOutResult, error) {
-		return pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	revOut, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return pool.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolPkg.TokenAmount{Token: weth, Amount: bignumber.NewBig("1000000000000000000")},
 			TokenOut:      linea,
 		})
@@ -314,12 +318,13 @@ func TestLineaSmallInputsRounding(t *testing.T) {
 		Extra: `{"swapFee0To1":290,"swapFee1To0":290,"vaultAddress":"0x7160570bb153edd0ea1775ec2b2ac9b65f1ab61b"}`,
 	}
 
-	pool, err := NewPoolSimulator(entityPool)
+	poolSim, err := NewPoolSimulator(entityPool)
 	assert.Nil(t, err)
+	pool := testutil.LegacySim{IPoolSim: poolSim}
 
 	// Dust LINEA rounds to zero output and must error instead of returning zero.
 	for _, amt := range []string{"1", "2", "1000"} {
-		_, err := pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+		_, err := pool.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolPkg.TokenAmount{Token: linea, Amount: bignumber.NewBig(amt)},
 			TokenOut:      weth,
 		})
@@ -327,7 +332,7 @@ func TestLineaSmallInputsRounding(t *testing.T) {
 	}
 
 	// 1e6 LINEA still quotes 1 wei WETH.
-	tinyOut, err := pool.CalcAmountOut(poolPkg.CalcAmountOutParams{
+	tinyOut, err := pool.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: poolPkg.TokenAmount{Token: linea, Amount: bignumber.NewBig("1000000")},
 		TokenOut:      weth,
 	})
@@ -335,7 +340,7 @@ func TestLineaSmallInputsRounding(t *testing.T) {
 	assert.Equal(t, "1", tinyOut.TokenAmountOut.Amount.String())
 
 	// CalcAmountIn round-trip: asking for swap-2 output needs no more than swap-2 input.
-	calcIn, err := pool.CalcAmountIn(poolPkg.CalcAmountInParams{
+	calcIn, err := pool.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: poolPkg.TokenAmount{Token: weth, Amount: bignumber.NewBig("1000")},
 		TokenIn:        linea,
 	})

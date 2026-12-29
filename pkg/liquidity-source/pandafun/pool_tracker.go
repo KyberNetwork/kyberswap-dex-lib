@@ -2,12 +2,12 @@ package pandafun
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -38,14 +38,14 @@ func (d *PoolTracker) GetNewPoolState(
 
 	var (
 		graduated                  bool
-		minTradeSize               *big.Int
-		amountInBuyRemainingTokens *big.Int
-		liquidity                  *big.Int
+		minTradeSize               *uint256.Int
+		amountInBuyRemainingTokens *uint256.Int
+		liquidity                  *uint256.Int
 		poolFees                   PoolFees
-		sqrtPa                     *big.Int
-		sqrtPb                     *big.Int
-		baseReserve                *big.Int
-		pandaReserve               *big.Int
+		sqrtPa                     *uint256.Int
+		sqrtPb                     *uint256.Int
+		baseReserve                *uint256.Int
+		pandaReserve               *uint256.Int
 	)
 
 	poolABI, _ := PoolContractMetaData.GetAbi()
@@ -122,8 +122,8 @@ func (d *PoolTracker) GetNewPoolState(
 		MinTradeSize:               minTradeSize,
 		AmountInBuyRemainingTokens: amountInBuyRemainingTokens,
 		Liquidity:                  liquidity,
-		BuyFee:                     big.NewInt(int64(poolFees.BuyFee)),
-		SellFee:                    big.NewInt(int64(poolFees.SellFee)),
+		BuyFee:                     uint256.NewInt(uint64(poolFees.BuyFee)),
+		SellFee:                    uint256.NewInt(uint64(poolFees.SellFee)),
 		SqrtPa:                     sqrtPa,
 		SqrtPb:                     sqrtPb,
 	})
@@ -136,7 +136,7 @@ func (d *PoolTracker) GetNewPoolState(
 		return entity.Pool{}, err
 	}
 
-	p.Reserves = entity.PoolReserves{baseReserve.String(), pandaReserve.String()}
+	p.Reserves = entity.PoolReserves{baseReserve.Dec(), pandaReserve.Dec()}
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
 

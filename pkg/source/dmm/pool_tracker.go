@@ -58,17 +58,17 @@ func (d *PoolTracker) GetNewPoolState(
 		return entity.Pool{}, err
 	}
 
-	reserve0Str := tradeInfo.Reserve0.String()
-	reserve1Str := tradeInfo.Reserve1.String()
-	vReserve0Str := tradeInfo.VReserve0.String()
-	vReserve1Str := tradeInfo.VReserve1.String()
+	reserve0Str := tradeInfo.Reserve0.Dec()
+	reserve1Str := tradeInfo.Reserve1.Dec()
+	vReserve0Str := tradeInfo.VReserve0.Dec()
+	vReserve1Str := tradeInfo.VReserve1.Dec()
 
 	extra := ExtraField{
 		VReserves: []string{
 			vReserve0Str,
 			vReserve1Str,
 		},
-		FeeInPrecision: tradeInfo.FeeInPrecision.String(),
+		FeeInPrecision: tradeInfo.FeeInPrecision.Dec(),
 	}
 
 	extraBytes, err := json.Marshal(extra)

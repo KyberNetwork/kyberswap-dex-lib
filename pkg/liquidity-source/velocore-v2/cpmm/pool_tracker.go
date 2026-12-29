@@ -2,12 +2,13 @@ package cpmm
 
 import (
 	"context"
-	"math/big"
+	"errors"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -45,9 +46,9 @@ func (d *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	}(time.Now())
 
 	var (
-		reserves      [maxPoolTokenNumber]*big.Int
+		reserves      [maxPoolTokenNumber]*uint256.Int
 		fee1e9        uint32
-		feeMultiplier *big.Int
+		feeMultiplier *uint256.Int
 	)
 
 	req := d.ethrpcClient.R().SetRequireSuccess(true)
@@ -94,6 +95,9 @@ func (d *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		return entity.Pool{}, err
 	}
 	for i := 0; i < int(staticExtra.PoolTokenNumber); i++ {
+		if reserves[i] == nil {
+			return entity.Pool{}, errors.New("missing pool balance")
+		}
 		poolReserves = append(poolReserves, reserves[i].String())
 	}
 

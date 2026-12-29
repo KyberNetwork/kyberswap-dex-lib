@@ -8,6 +8,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 )
@@ -18,7 +19,7 @@ var ErrNoReadBlock = errors.New("no block to read the block timestamp at")
 // AddBlockTimestampCall adds Multicall3's getCurrentBlockTimestamp() to a refresh's batch when the config names
 // the multicall, so the timestamp is the block.timestamp of the batch's own block. Without one it adds nothing
 // and BlockTimestamp reads it at the batch's block.
-func (c *Config) AddBlockTimestampCall(add func(*ethrpc.Call, []any), ts **big.Int) {
+func (c *Config) AddBlockTimestampCall(add func(*ethrpc.Call, []any), ts **uint256.Int) {
 	if c.MulticallAddress == "" {
 		return
 	}
@@ -29,9 +30,9 @@ func (c *Config) AddBlockTimestampCall(add func(*ethrpc.Call, []any), ts **big.I
 // BlockTimestamp is the block.timestamp of the block a refresh read at: the one its batch returned, else one
 // read at that block.
 func BlockTimestamp(ctx context.Context, client *ethrpc.Client,
-	overrides map[common.Address]gethclient.OverrideAccount, block, ts *big.Int) (int64, error) {
-	if ts != nil && ts.Sign() > 0 {
-		return ts.Int64(), nil
+	overrides map[common.Address]gethclient.OverrideAccount, block *big.Int, ts *uint256.Int) (int64, error) {
+	if ts != nil && !ts.IsZero() {
+		return int64(ts.Uint64()), nil
 	}
 	if block == nil {
 		return 0, ErrNoReadBlock

@@ -2,7 +2,6 @@ package clear
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -16,7 +15,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -61,8 +60,8 @@ func (d *PoolTracker) GetNewPoolState(
 	})
 	iouTokens := make([]common.Address, len(p.Tokens))
 	rates := make([][]AmtInOut, len(p.Tokens))
-	output := make([][]*big.Int, len(p.Tokens))
-	tokenBalances := make([]*big.Int, len(p.Tokens))
+	output := make([][]*uint256.Int, len(p.Tokens))
+	tokenBalances := make([]*uint256.Int, len(p.Tokens))
 	for i, token := range p.Tokens {
 		req.AddCall(&ethrpc.Call{
 			ABI:    clearVaultABI,
@@ -76,13 +75,13 @@ func (d *PoolTracker) GetNewPoolState(
 			Params: []any{tokens[i]},
 		}, []any{&tokenBalances[i]})
 		rates[i] = make([]AmtInOut, len(p.Tokens))
-		output[i] = make([]*big.Int, len(p.Tokens))
+		output[i] = make([]*uint256.Int, len(p.Tokens))
 		for j := range p.Tokens {
 			if i == j {
 				continue
 			}
-			amountIn := bignumber.TenPowInt(token.Decimals)
-			rates[i][j][0] = uint256.MustFromBig(amountIn)
+			amountIn := big256.TenPow(token.Decimals)
+			rates[i][j][0] = amountIn
 			req.AddCall(&ethrpc.Call{
 				ABI:    clearSwapABI,
 				Target: d.config.SwapAddress,
@@ -108,7 +107,7 @@ func (d *PoolTracker) GetNewPoolState(
 			if o == nil {
 				rates[i][j][0] = nil
 			} else {
-				rates[i][j][1] = uint256.MustFromBig(o)
+				rates[i][j][1] = o
 				hasSwap[j] = true
 			}
 		}
@@ -130,12 +129,17 @@ func (d *PoolTracker) GetNewPoolState(
 		return entity.Pool{}, err
 	}
 
-	p.Reserves = lo.Map(tokenBalances, func(bal *big.Int, i int) string {
-		if hasSwap[i] {
-			return bal.String()
+	reserves := make(entity.PoolReserves, len(tokenBalances))
+	for i, bal := range tokenBalances {
+		if !hasSwap[i] {
+			reserves[i] = "0"
+		} else if bal != nil {
+			reserves[i] = bal.String()
+		} else {
+			return entity.Pool{}, ErrFailedToGetBalance
 		}
-		return "0"
-	})
+	}
+	p.Reserves = reserves
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
 

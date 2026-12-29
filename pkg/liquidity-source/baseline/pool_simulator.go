@@ -1,19 +1,19 @@
 package baseline
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/goccy/go-json"
-	"github.com/samber/lo"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra Extra
 }
 
@@ -27,31 +27,19 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		}
 	}
 
-	reserves := make([]*big.Int, len(entityPool.Tokens))
-	for i, r := range entityPool.Reserves {
-		reserve, ok := new(big.Int).SetString(r, 10)
-		if !ok {
-			reserve = big.NewInt(0)
-		}
-		reserves[i] = reserve
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
 	}
-
-	info := pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      lo.Map(entityPool.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address }),
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
-	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	return &PoolSimulator{
-		Info:  info,
+		Sim:   sim,
 		extra: extra,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
 
 	tokenInIndex := p.GetTokenIndex(tokenAmountIn.Token)
@@ -59,7 +47,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
 		return nil, ErrInvalidToken
 	}
-	if tokenAmountIn.Amount == nil || tokenAmountIn.Amount.Sign() <= 0 {
+	if tokenAmountIn.Amount.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -68,15 +56,15 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, err
 	}
 
-	quote, err := p.quoteAmountOut(isBuy, tokenAmountIn.Amount)
+	quote, err := p.quoteAmountOut(isBuy, &tokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
-	amountOut := quote.AmountOut.ToBig()
-	if amountOut.Sign() <= 0 {
+	amountOut := quote.AmountOut
+	if amountOut.IsZero() {
 		return nil, ErrNoRate
 	}
-	if amountOut.Cmp(p.effectiveReserveLimit(tokenOutIndex)) > 0 {
+	if limit := p.effectiveReserveLimit(tokenOutIndex); amountOut.Gt(&limit) {
 		return nil, ErrInvalidAmountOut
 	}
 
@@ -87,51 +75,48 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		State:        quote.State,
 	}
 	if isBuy {
-		swapInfo.AmountOut = amountOut.String()
+		swapInfo.AmountOut = amountOut.Dec()
 	}
 	if quote.ReserveDelta != nil {
-		swapInfo.ReserveDelta = quote.ReserveDelta.String()
+		swapInfo.ReserveDelta = (*int256.Int)(quote.ReserveDelta).Dec()
 	}
 	if quote.Fee != nil {
-		swapInfo.Fee = quote.Fee.String()
+		swapInfo.Fee = quote.Fee.Dec()
 	}
 
-	result := &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: p.Info.Tokens[0], Amount: quote.Fee.ToBig()},
+	result := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
 		SwapInfo:       swapInfo,
 		Gas:            defaultGas,
 	}
 	if isBuy && quote.ReserveDelta != nil {
-		actualCost := absBI(quote.ReserveDelta)
-		if tokenAmountIn.Amount.Cmp(actualCost) > 0 {
-			result.RemainingTokenAmountIn = &pool.TokenAmount{
-				Token:  tokenAmountIn.Token,
-				Amount: subBI(tokenAmountIn.Amount, actualCost),
-			}
+		var actualCost uint256.Int
+		actualCost.Abs(quote.ReserveDelta)
+		if tokenAmountIn.Amount.Gt(&actualCost) {
+			remaining := &pool.TokenAmt{Token: tokenAmountIn.Token}
+			remaining.Amount.Sub(&tokenAmountIn.Amount, &actualCost) // checked above
+			result.RemainingTokenAmountIn = remaining
 		}
 	}
 	return result, nil
 }
 
-func (p *PoolSimulator) effectiveReserveLimit(tokenIndex int) *big.Int {
-	reserves := p.GetReserves()
+func (p *PoolSimulator) effectiveReserveLimit(tokenIndex int) (limit uint256.Int) {
 	if tokenIndex != 0 || p.extra.QuoteState == nil {
-		return reserves[tokenIndex]
+		return p.Info.Reserves[tokenIndex]
 	}
 
 	state := p.extra.QuoteState
-	limit := uToBI(state.TotalReserves)
+	limit = *val(state.TotalReserves)
 	if state.SettlePendingSurplus && state.PendingSurplus != nil {
-		bufferThreshold := mulWad(uToBI(state.TotalSupply), mustBI("950000000000000000"))
-		if uToBI(state.TotalBTokens).Cmp(bufferThreshold) < 0 {
-			limit = addBI(limit, uToBI(state.PendingSurplus))
+		if bufferThreshold := surplusThreshold(state); val(state.TotalBTokens).Lt(&bufferThreshold) {
+			limit.Add(&limit, state.PendingSurplus)
 		}
 	}
 	return limit
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenAmountOut, tokenIn := param.TokenAmountOut, param.TokenIn
 
 	tokenInIndex := p.GetTokenIndex(tokenIn)
@@ -139,7 +124,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	if tokenInIndex < 0 || tokenOutIndex < 0 {
 		return nil, ErrInvalidToken
 	}
-	if tokenAmountOut.Amount == nil || tokenAmountOut.Amount.Sign() <= 0 {
+	if tokenAmountOut.Amount.IsZero() {
 		return nil, ErrInvalidAmountOut
 	}
 
@@ -148,12 +133,12 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, err
 	}
 
-	quote, err := p.quoteAmountIn(isBuy, tokenAmountOut.Amount)
+	quote, err := p.quoteAmountIn(isBuy, &tokenAmountOut.Amount)
 	if err != nil {
 		return nil, err
 	}
-	amountIn := quote.AmountOut.ToBig()
-	if amountIn.Sign() <= 0 {
+	amountIn := quote.AmountOut
+	if amountIn.IsZero() {
 		return nil, ErrNoRate
 	}
 
@@ -164,42 +149,44 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		State:        quote.State,
 	}
 	if isBuy {
-		swapInfo.AmountOut = tokenAmountOut.Amount.String()
+		swapInfo.AmountOut = tokenAmountOut.Amount.Dec()
 	}
 	if quote.ReserveDelta != nil {
-		swapInfo.ReserveDelta = quote.ReserveDelta.String()
+		swapInfo.ReserveDelta = (*int256.Int)(quote.ReserveDelta).Dec()
 	}
 	if quote.Fee != nil {
-		swapInfo.Fee = quote.Fee.String()
+		swapInfo.Fee = quote.Fee.Dec()
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: amountIn},
-		Fee:           &pool.TokenAmount{Token: p.Info.Tokens[0], Amount: quote.Fee.ToBig()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
 		SwapInfo:      swapInfo,
 		Gas:           defaultGas,
 	}, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	cloned.extra.QuoteState = cloneQuoteState(p.extra.QuoteState)
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenAmtIn, tokenAmtOut := params.TokenAmountIn, params.TokenAmountOut
 	inIndex := p.GetTokenIndex(tokenAmtIn.Token)
 	outIndex := p.GetTokenIndex(tokenAmtOut.Token)
 	p.Info.Reserves = slices.Clone(p.Info.Reserves)
-	p.Info.Reserves[inIndex] = new(big.Int).Add(p.Info.Reserves[inIndex], tokenAmtIn.Amount)
-	p.Info.Reserves[outIndex] = new(big.Int).Sub(p.Info.Reserves[outIndex], tokenAmtOut.Amount)
+	p.Info.Reserves[inIndex].Add(&p.Info.Reserves[inIndex], &tokenAmtIn.Amount)
+	out := &p.Info.Reserves[outIndex]
+	if _, underflow := out.SubOverflow(out, &tokenAmtOut.Amount); underflow {
+		out.Clear()
+	}
 
 	if swapInfo, ok := params.SwapInfo.(SwapInfo); ok && swapInfo.State != nil {
 		p.extra.QuoteState = cloneQuoteState(swapInfo.State)
-		p.Info.Reserves[0] = uToBI(swapInfo.State.TotalReserves)
-		p.Info.Reserves[1] = uToBI(swapInfo.State.TotalBTokens)
+		p.Info.Reserves[0] = *val(swapInfo.State.TotalReserves)
+		p.Info.Reserves[1] = *val(swapInfo.State.TotalBTokens)
 	}
 }
 

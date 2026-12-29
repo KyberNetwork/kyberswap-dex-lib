@@ -67,7 +67,7 @@ func (t *PoolTracker) track(
 	if bbo.Bid == nil || bbo.Ask == nil || reserves.Reserve0 == nil || reserves.Reserve1 == nil {
 		return p, ErrInvalidState
 	}
-	if !bbo.Bid.IsUint64() || !bbo.Ask.IsUint64() || bbo.Bid.Sign() <= 0 || bbo.Bid.Cmp(bbo.Ask) >= 0 {
+	if !bbo.Bid.IsUint64() || !bbo.Ask.IsUint64() || bbo.Bid.IsZero() || !bbo.Bid.Lt(bbo.Ask) {
 		return p, ErrInvalidState
 	}
 
@@ -90,7 +90,7 @@ func (t *PoolTracker) track(
 	if params.Paused {
 		p.Reserves = entity.PoolReserves{"0", "0"}
 	} else {
-		p.Reserves = entity.PoolReserves{reserves.Reserve0.String(), reserves.Reserve1.String()}
+		p.Reserves = entity.PoolReserves{reserves.Reserve0.Dec(), reserves.Reserve1.Dec()}
 	}
 	if resp.BlockNumber != nil {
 		p.BlockNumber = resp.BlockNumber.Uint64()

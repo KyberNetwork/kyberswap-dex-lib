@@ -8,6 +8,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
@@ -37,7 +38,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		return p, err
 	}
 	vault := common.HexToAddress(static.Vault)
-	var balances [2]*big.Int
+	var balances [2]*uint256.Int
 	var all, one bool
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
 	req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "bestand",
@@ -56,17 +57,18 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	}
 	paused := all || one
 
-	points := [2][]*big.Int{
-		ladder.SamplePoints(p, 0, balances[0], balances[1]),
-		ladder.SamplePoints(p, 1, balances[1], balances[0]),
+	var points [2][]*uint256.Int
+	for dir := range points {
+		// An unscalable grid is empty, so that direction quotes nothing.
+		points[dir], _ = ladder.SamplePointsU256(p, dir, balances[dir], balances[1-dir])
 	}
 	outputs, err := t.probeQuotes(ctx, vault, static.AssetID, points, resp.BlockNumber)
 	if err != nil {
 		return p, err
 	}
 	ladders := [2][]ladder.Point{
-		ladder.CollectLadder(points[0], outputs[0]),
-		ladder.CollectLadder(points[1], outputs[1]),
+		ladder.CollectLadderU256(points[0], outputs[0]),
+		ladder.CollectLadderU256(points[1], outputs[1]),
 	}
 	if paused {
 		ladders = [2][]ladder.Point{}
@@ -87,16 +89,16 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 // probeQuotes pins every probe to one block: a ladder built from two different prices mixes
 // two curves.
 func (t *PoolTracker) probeQuotes(ctx context.Context, vault common.Address, assetID uint8,
-	points [2][]*big.Int, blockNumber *big.Int) ([2][]*big.Int, error) {
-	var outputs [2][]*big.Int
+	points [2][]*uint256.Int, blockNumber *big.Int) ([2][]*uint256.Int, error) {
+	var outputs [2][]*uint256.Int
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(blockNumber)
 	callCount := 0
 	for dir := range points {
 		// buy = true when the taker pays USDG (dir 1) and receives the asset.
 		buy := dir == 1
-		outputs[dir] = make([]*big.Int, len(points[dir]))
+		outputs[dir] = make([]*uint256.Int, len(points[dir]))
 		for i, pt := range points[dir] {
-			outputs[dir][i] = new(big.Int)
+			outputs[dir][i] = new(uint256.Int)
 			req.AddCall(&ethrpc.Call{ABI: vaultABI, Target: vault.Hex(), Method: "quote",
 				Params: []any{assetID, buy, pt, uint32(0)}}, []any{&outputs[dir][i]})
 			callCount++
@@ -111,9 +113,9 @@ func (t *PoolTracker) probeQuotes(ctx context.Context, vault common.Address, ass
 	return outputs, nil
 }
 
-func balStr(v *big.Int) string {
+func balStr(v *uint256.Int) string {
 	if v == nil {
 		return "0"
 	}
-	return v.String()
+	return v.Dec()
 }

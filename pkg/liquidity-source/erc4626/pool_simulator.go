@@ -1,7 +1,6 @@
 package erc4626
 
 import (
-	"math/big"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -11,12 +10,11 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	StaticExtra
 	poolTimestamp int64
@@ -47,22 +45,20 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 		}
 	}
 
+	sim, err := pool.SimFromEntity(p)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     p.Address,
-			Exchange:    p.Exchange,
-			Type:        p.Type,
-			Tokens:      lo.Map(p.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(p.Reserves, func(r string, _ int) *big.Int { return bignum.NewBig(r) }),
-			BlockNumber: p.BlockNumber,
-		},
+		Sim:           sim,
 		Extra:         extra,
 		poolTimestamp: p.Timestamp,
 		StaticExtra:   staticExtra,
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 
 	swapType, err := s.getSwapType(tokenIn, tokenOut)
@@ -74,12 +70,12 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	var amountOut *uint256.Int
 	if s.FraxConversion != nil {
-		amountOut, err = s.fraxAmount(params.TokenAmountIn.Amount, isDeposit, false)
+		amountOut, err = s.fraxAmount(&params.TokenAmountIn.Amount, isDeposit, false)
 		if err != nil {
 			return nil, err
 		}
 	} else if isDeposit {
-		amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
+		amountIn := &params.TokenAmountIn.Amount
 		if s.stale() {
 			return nil, ErrERC4626StalePoolData
 		} else if s.DepositsPaused {
@@ -96,7 +92,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			return nil, ErrERC4626MintMoreThanMax
 		}
 	} else {
-		amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
+		amountIn := &params.TokenAmountIn.Amount
 		if s.MaxRedeem != nil && amountIn.Gt(s.MaxRedeem) {
 			return nil, ErrERC4626RedeemMoreThanMax
 		}
@@ -106,20 +102,13 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		}
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: bignum.ZeroBI,
-		},
-		Gas: int64(lo.Ternary(isDeposit, s.Gas.Deposit, s.Gas.Redeem)),
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		Gas:            int64(lo.Ternary(isDeposit, s.Gas.Deposit, s.Gas.Redeem)),
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	tokenIn, tokenOut := params.TokenIn, params.TokenAmountOut.Token
 
 	swapType, err := s.getSwapType(tokenIn, tokenOut)
@@ -131,12 +120,12 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 
 	var amountIn *uint256.Int
 	if s.FraxConversion != nil {
-		amountIn, err = s.fraxAmount(params.TokenAmountOut.Amount, isDeposit, true)
+		amountIn, err = s.fraxAmount(&params.TokenAmountOut.Amount, isDeposit, true)
 		if err != nil {
 			return nil, err
 		}
 	} else if isDeposit {
-		amountOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
+		amountOut := &params.TokenAmountOut.Amount
 		amountIn, err = GetClosestRate(s.DepositRates, amountOut, true)
 		if s.stale() {
 			return nil, ErrERC4626StalePoolData
@@ -152,7 +141,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 			return nil, ErrERC4626DepositLessThanMin
 		}
 	} else {
-		amountIn, err = GetClosestRate(s.RedeemRates, uint256.MustFromBig(params.TokenAmountOut.Amount), true)
+		amountIn, err = GetClosestRate(s.RedeemRates, &params.TokenAmountOut.Amount, true)
 		if err != nil {
 			return nil, ErrInvalidRedeemRate
 		} else if s.MaxRedeem != nil && amountIn.Gt(s.MaxRedeem) {
@@ -160,16 +149,9 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		}
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: bignum.ZeroBI,
-		},
-		Gas: int64(lo.Ternary(isDeposit, s.Gas.Deposit, s.Gas.Redeem)),
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
+		Gas:           int64(lo.Ternary(isDeposit, s.Gas.Deposit, s.Gas.Redeem)),
 	}, nil
 }
 
@@ -178,7 +160,7 @@ func (s *PoolSimulator) stale() bool {
 	return s.MaxAge > 0 && s.poolTimestamp+s.MaxAge < time.Now().Unix()
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	if s.MaxDeposit != nil {
 		cloned.MaxDeposit = new(uint256.Int).Set(s.MaxDeposit)
@@ -192,7 +174,7 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	tokenAmountIn, tokenAmountOut := params.TokenAmountIn, params.TokenAmountOut
 	swapType, err := s.getSwapType(tokenAmountIn.Token, tokenAmountOut.Token)
 	if err != nil {
@@ -205,13 +187,13 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 	if swapType == Deposit {
 		if s.MaxDeposit != nil {
-			s.MaxDeposit = new(uint256.Int).Sub(s.MaxDeposit, uint256.MustFromBig(tokenAmountIn.Amount))
+			s.MaxDeposit = new(uint256.Int).Sub(s.MaxDeposit, &tokenAmountIn.Amount)
 		}
 		if s.MintHeadroom != nil {
-			s.MintHeadroom = new(uint256.Int).Sub(s.MintHeadroom, uint256.MustFromBig(tokenAmountOut.Amount))
+			s.MintHeadroom = new(uint256.Int).Sub(s.MintHeadroom, &tokenAmountOut.Amount)
 		}
 	} else if s.MaxRedeem != nil {
-		s.MaxRedeem = new(uint256.Int).Sub(s.MaxRedeem, uint256.MustFromBig(tokenAmountIn.Amount))
+		s.MaxRedeem = new(uint256.Int).Sub(s.MaxRedeem, &tokenAmountIn.Amount)
 	}
 }
 

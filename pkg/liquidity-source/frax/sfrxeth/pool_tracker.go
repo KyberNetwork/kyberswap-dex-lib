@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -79,11 +81,11 @@ func getState(
 	sfrxETHAddress string,
 	ethrpcClient *ethrpc.Client,
 	overrides map[common.Address]gethclient.OverrideAccount,
-) (*big.Int, *big.Int, PoolExtra, uint64, error) {
+) (*uint256.Int, *uint256.Int, PoolExtra, uint64, error) {
 	var (
 		submitPaused bool
-		totalSupply  *big.Int
-		totalAssets  *big.Int
+		totalSupply  *uint256.Int
+		totalAssets  *uint256.Int
 	)
 
 	calls := ethrpcClient.NewRequest().SetContext(ctx)

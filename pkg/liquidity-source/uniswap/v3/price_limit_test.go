@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -24,8 +25,8 @@ func TestPriceLimitReportsTheUnspentInput(t *testing.T) {
 	for in, bps := range []uint64{9990, 10010} {
 		limit := new(uint256.Int).Mul(&sim.V3Pool.SqrtRatioX96, uint256.NewInt(bps))
 		limit.Div(limit, uint256.NewInt(10000))
-		params := pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: new(big.Int).Set(sim.Info.Reserves[in])},
+		params := testutil.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: sim.Info.Tokens[in], Amount: sim.Info.Reserves[in].ToBig()},
 			TokenOut:      sim.Info.Tokens[1-in]}
 		res, err := sim.CalcAmountOutWithPriceLimit(params, *limit)
 		require.NoError(t, err)

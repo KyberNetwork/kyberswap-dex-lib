@@ -62,7 +62,7 @@ func TestLive_TrackerMatchesVault(t *testing.T) {
 	// dir 0 sells the asset (kaufen=false), dir 1 buys it with USDG.
 	for dir, tokens := range [2][2]string{{p.Tokens[0].Address, p.Tokens[1].Address}, {p.Tokens[1].Address, p.Tokens[0].Address}} {
 		in, _ := new(big.Float).Quo(new(big.Float).SetFloat64(extra.Ladders[dir][0].AmountIn()), big.NewFloat(2)).Int(nil)
-		got, err := testutil.QuoteOut(sim, pool.CalcAmountOutParams{
+		got, err := testutil.QuoteOut(sim, testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: in},
 			TokenOut:      tokens[1],
 		})

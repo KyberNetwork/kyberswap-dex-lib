@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -22,14 +23,14 @@ func TestCollectLadder_DropsCappedRepeats(t *testing.T) {
 	t.Parallel()
 
 	results := []quoteResult{
-		{AmountIn: big.NewInt(100), AmountOut: big.NewInt(200)},
-		{AmountIn: big.NewInt(400), AmountOut: big.NewInt(700)},
-		{AmountIn: big.NewInt(546), AmountOut: big.NewInt(900)},
-		{AmountIn: big.NewInt(546), AmountOut: big.NewInt(900)},
-		{AmountIn: big.NewInt(546), AmountOut: big.NewInt(900)},
+		{AmountIn: uint256.NewInt(100), AmountOut: uint256.NewInt(200)},
+		{AmountIn: uint256.NewInt(400), AmountOut: uint256.NewInt(700)},
+		{AmountIn: uint256.NewInt(546), AmountOut: uint256.NewInt(900)},
+		{AmountIn: uint256.NewInt(546), AmountOut: uint256.NewInt(900)},
+		{AmountIn: uint256.NewInt(546), AmountOut: uint256.NewInt(900)},
 		// Reverted (nil) and zero-output probes are still dropped.
-		{AmountIn: nil, AmountOut: big.NewInt(1)},
-		{AmountIn: big.NewInt(700), AmountOut: big.NewInt(0)},
+		{AmountIn: nil, AmountOut: uint256.NewInt(1)},
+		{AmountIn: uint256.NewInt(700), AmountOut: uint256.NewInt(0)},
 	}
 
 	assert.Equal(t, []ladder.Point{{100, 200}, {400, 700}, {546, 900}}, collectLadder(results))
@@ -45,18 +46,18 @@ func TestFetchBalances_FollowsEngine(t *testing.T) {
 	calls := 0
 	tr := NewPoolTracker(&Config{}, nil)
 	tr.readEngine = func(_ context.Context, _ string, holder common.Address, _ []*entity.PoolToken,
-	) (common.Address, []*big.Int, *big.Int, error) {
+	) (common.Address, []*uint256.Int, *big.Int, error) {
 		calls++
-		balance := big.NewInt(0)
+		balance := uint256.NewInt(0)
 		if holder == engine {
-			balance = engine.Big()
+			balance = uint256.NewInt(engine.Big().Uint64())
 		}
-		return engine, []*big.Int{balance}, big.NewInt(1), nil
+		return engine, []*uint256.Int{balance}, big.NewInt(1), nil
 	}
 	fetch := func() int64 {
 		balances, _, err := tr.fetchBalances(t.Context(), "tidefi", nil)
 		require.NoError(t, err)
-		return balances[0].Int64()
+		return int64(balances[0].Uint64())
 	}
 
 	assert.EqualValues(t, 1, fetch())

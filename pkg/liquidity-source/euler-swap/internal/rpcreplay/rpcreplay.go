@@ -7,12 +7,13 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
-	"math/big"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -90,11 +91,11 @@ func (s *Server) Selectors() map[string]int {
 const GetQuotesSelector = "0579e61f"
 
 // QuotedAmounts is the inAmount of every getQuotes call asked, in order.
-func (s *Server) QuotedAmounts() []*big.Int {
-	var out []*big.Int
+func (s *Server) QuotedAmounts() []*uint256.Int {
+	var out []*uint256.Int
 	for _, c := range s.Calls() {
 		if len(c.Data) >= 36 && hex.EncodeToString(c.Data[:4]) == GetQuotesSelector {
-			out = append(out, new(big.Int).SetBytes(c.Data[4:36]))
+			out = append(out, new(uint256.Int).SetBytes(c.Data[4:36]))
 		}
 	}
 	return out

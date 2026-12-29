@@ -2,7 +2,6 @@ package reclamm
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -86,21 +85,25 @@ func (t *PoolTracker) getNewPoolState(
 	extra.ShouldCallComputeDynamicSwapFee = res.HooksConfigData.ShouldCallComputeDynamicSwapFee
 	extra.ShouldCallBeforeSwap = res.HooksConfigData.ShouldCallBeforeSwap
 	extra.ShouldCallAfterSwap = res.HooksConfigData.ShouldCallAfterSwap
-	extra.StaticSwapFeePercentage, _ = uint256.FromBig(res.StaticSwapFeePercentage)
+	extra.StaticSwapFeePercentage = res.StaticSwapFeePercentage
 	extra.AggregateSwapFeePercentage = res.AggregateSwapFee()
-	extra.BalancesLiveScaled18 = shared.FromBigs(res.PoolData.BalancesLiveScaled18)
-	extra.DecimalScalingFactors = shared.FromBigs(res.PoolData.DecimalScalingFactors)
-	extra.TokenRates = shared.FromBigs(res.PoolData.TokenRates)
+	extra.BalancesLiveScaled18 = res.PoolData.BalancesLiveScaled18
+	extra.DecimalScalingFactors = res.PoolData.DecimalScalingFactors
+	extra.TokenRates = res.PoolData.TokenRates
 	extra.Buffers = res.Buffers()
-	extra.LastTimestamp, _ = uint256.FromBig(res.Data.LastTimestamp)
-	extra.CurrentTimestamp, _ = uint256.FromBig(big.NewInt(time.Now().Unix()))
-	extra.DailyPriceShiftBase, _ = uint256.FromBig(res.Data.DailyPriceShiftBase)
-	extra.LastVirtualBalances = shared.FromBigs(res.Data.LastVirtualBalances)
-	extra.CenterednessMargin, _ = uint256.FromBig(res.Data.CenterednessMargin)
-	extra.StartFourthRootPriceRatio, _ = uint256.FromBig(res.Data.StartFourthRootPriceRatio)
-	extra.EndFourthRootPriceRatio, _ = uint256.FromBig(res.Data.EndFourthRootPriceRatio)
-	extra.PriceRatioUpdateStartTime, _ = uint256.FromBig(big.NewInt(int64(res.Data.PriceRatioUpdateStartTime)))
-	extra.PriceRatioUpdateEndTime, _ = uint256.FromBig(big.NewInt(int64(res.Data.PriceRatioUpdateEndTime)))
+	extra.LastTimestamp = res.Data.LastTimestamp
+	extra.CurrentTimestamp = uint256.NewInt(uint64(time.Now().Unix()))
+	extra.DailyPriceShiftBase = res.Data.DailyPriceShiftBase
+	extra.LastVirtualBalances = res.Data.LastVirtualBalances
+	extra.CenterednessMargin = res.Data.CenterednessMargin
+	extra.StartFourthRootPriceRatio = res.Data.StartFourthRootPriceRatio
+	extra.EndFourthRootPriceRatio = res.Data.EndFourthRootPriceRatio
+	extra.PriceRatioUpdateStartTime = uint256.NewInt(uint64(res.Data.PriceRatioUpdateStartTime))
+	extra.PriceRatioUpdateEndTime = uint256.NewInt(uint64(res.Data.PriceRatioUpdateEndTime))
+
+	if extra.LastVirtualBalances == nil {
+		extra.LastVirtualBalances = []*uint256.Int{} // persisted as [], not null
+	}
 
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
@@ -116,7 +119,7 @@ func (t *PoolTracker) getNewPoolState(
 		// set all reserves to 0 to disable pool
 		p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
 	} else {
-		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(v *big.Int, _ int) string { return v.String() })
+		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(v *uint256.Int, _ int) string { return v.Dec() })
 	}
 
 	return p, nil

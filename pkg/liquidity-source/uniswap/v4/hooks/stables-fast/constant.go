@@ -1,8 +1,6 @@
 package stablesfast
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -28,7 +26,7 @@ var (
 	// 10_000 = 1%. Lowered from 5% on 2026-09-19 precisely so an aggregator integrating
 	// this hook has a tight bound on what governance can do to a quote. A read above it
 	// means we are talking to something that is not this hook.
-	maxFeePips = big.NewInt(10_000)
+	maxFeePips = uint256.NewInt(10_000)
 )
 
 // What the hook adds to a swap, over an otherwise identical pool with no hook attached.

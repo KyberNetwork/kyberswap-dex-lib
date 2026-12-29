@@ -2,7 +2,6 @@ package oneinchaqua
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -43,8 +42,8 @@ func NewPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, err
 
 // rawBalancesOutput is the (balance, tokensCount) pair of Aqua.rawBalances.
 type rawBalancesOutput struct {
-	Balance     *big.Int
-	TokensCount *big.Int
+	Balance     *uint256.Int
+	TokensCount *uint256.Int
 }
 
 // trackedPool is one pool of a batch with the positions of its reads in the multicall.
@@ -64,7 +63,7 @@ type trackedPool struct {
 // walletRead is the maker's balanceOf and allowance to Aqua for one token, shared by every pool of the
 // maker in the batch that holds the token.
 type walletRead struct {
-	balance, allowance *big.Int
+	balance, allowance *uint256.Int
 	balanceAt          int
 }
 
@@ -186,7 +185,7 @@ func (tp *trackedPool) build(ok []bool, block uint64, now int64, confirmations u
 	var docked, inactive bool
 	for k := range 2 {
 		r := tp.raw[k]
-		if !ok[tp.rawAt[k]] || r.Balance == nil || r.TokensCount == nil || r.Balance.Sign() < 0 || r.Balance.BitLen() > 248 {
+		if !ok[tp.rawAt[k]] || r.Balance == nil || r.TokensCount == nil || r.Balance.BitLen() > 248 {
 			rawOK = false
 			continue
 		}
@@ -231,7 +230,7 @@ func (tp *trackedPool) build(ok []bool, block uint64, now int64, confirmations u
 		return tp.finish(p, &extra, entity.PoolReserves{"0", "0"}, ts)
 	}
 
-	raws := [2]*uint256.Int{uint256.MustFromBig(tp.raw[0].Balance), uint256.MustFromBig(tp.raw[1].Balance)}
+	raws := [2]*uint256.Int{tp.raw[0].Balance, tp.raw[1].Balance}
 	extra.RawBalance0, extra.RawBalance1 = raws[0], raws[1]
 	balances := [2]*uint256.Int{extra.WalletBalance0, extra.WalletBalance1}
 	allowances := [2]*uint256.Int{extra.Allowance0, extra.Allowance1}
@@ -248,18 +247,12 @@ func (tp *trackedPool) build(ok []bool, block uint64, now int64, confirmations u
 	return tp.finish(p, &extra, reserves, now)
 }
 
-// walletLimit decodes one token's wallet read. good is false when either call failed or returned a value
-// that is not a uint256.
+// walletLimit reads one token's wallet. good is false when either call failed.
 func walletLimit(w *walletRead, ok []bool) (balance, allowance *uint256.Int, good bool) {
 	if !ok[w.balanceAt] || !ok[w.balanceAt+1] || w.balance == nil || w.allowance == nil {
 		return nil, nil, false
 	}
-	b, overflowB := uint256.FromBig(w.balance)
-	a, overflowA := uint256.FromBig(w.allowance)
-	if overflowB || overflowA || w.balance.Sign() < 0 || w.allowance.Sign() < 0 {
-		return nil, nil, false
-	}
-	return b, a, true
+	return w.balance, w.allowance, true
 }
 
 func (tp *trackedPool) finish(p entity.Pool, extra *Extra, reserves entity.PoolReserves, timestamp int64) (entity.Pool, error) {

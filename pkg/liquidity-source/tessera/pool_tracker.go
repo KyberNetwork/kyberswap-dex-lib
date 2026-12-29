@@ -2,9 +2,9 @@ package tessera
 
 import (
 	"context"
-	"math/big"
 	"time"
 
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
@@ -40,7 +40,7 @@ func (d *PoolTracker) GetNewPoolState(
 
 	var rpcResult poolStateResult
 	var isInitialised bool
-	var reserves = make([]*big.Int, len(p.Tokens))
+	var reserves = make([]*uint256.Int, len(p.Tokens))
 
 	req := d.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{
@@ -68,31 +68,31 @@ func (d *PoolTracker) GetNewPoolState(
 		return p, err
 	}
 
-	poolOffset0, _ := uint256.FromBig(rpcResult.PoolOffset0)
-	poolOffset1, _ := uint256.FromBig(rpcResult.PoolOffset1)
+	if rpcResult.PoolOffset0 == nil || rpcResult.PoolOffset1 == nil {
+		return p, ErrPoolStateFailed
+	}
+	poolOffset0, poolOffset1 := rpcResult.PoolOffset0, rpcResult.PoolOffset1
 	tradingEnabled := rpcResult.TradingEnabled
 
 	orderBook0 := make([]LiquidityLevel, 0, 20)
 	orderBook1 := make([]LiquidityLevel, 0, 20)
 
 	for _, level := range rpcResult.OrderBook0 {
-		amtU, _ := uint256.FromBig(level.Amount)
-		if amtU.IsZero() {
+		if level.Amount.IsZero() {
 			continue
 		}
 		orderBook0 = append(orderBook0, LiquidityLevel{
-			Amount: amtU,
+			Amount: level.Amount,
 			Price:  level.Price.Uint64(),
 		})
 	}
 
 	for _, level := range rpcResult.OrderBook1 {
-		amtU, _ := uint256.FromBig(level.Amount)
-		if amtU.IsZero() {
+		if level.Amount.IsZero() {
 			continue
 		}
 		orderBook1 = append(orderBook1, LiquidityLevel{
-			Amount: amtU,
+			Amount: level.Amount,
 			Price:  level.Price.Uint64(),
 		})
 	}
@@ -185,7 +185,7 @@ func (d *PoolTracker) GetNewPoolState(
 			ABI:    tesseraRouterABI,
 			Target: d.config.TesseraSwap,
 			Method: "tesseraSwapViewAmounts",
-			Params: []any{token0, token1, amt.ToBig()},
+			Params: []any{token0, token1, i256.SafeToInt256(amt)},
 		}, []any{&baseToQuoteResults[i]})
 	}
 	for i, amt := range quoteToBaseAmounts {
@@ -193,7 +193,7 @@ func (d *PoolTracker) GetNewPoolState(
 			ABI:    tesseraRouterABI,
 			Target: d.config.TesseraSwap,
 			Method: "tesseraSwapViewAmounts",
-			Params: []any{token1, token0, amt.ToBig()},
+			Params: []any{token1, token0, i256.SafeToInt256(amt)},
 		}, []any{&quoteToBaseResults[i]})
 	}
 
@@ -207,12 +207,12 @@ func (d *PoolTracker) GetNewPoolState(
 	buildPrefetches := func(results []poolSwapViewAmounts, amounts []*uint256.Int) []PrefetchRate {
 		prefetches := make([]PrefetchRate, len(results))
 		for i, res := range results {
-			if res.AmountOut == nil || res.AmountOut.Sign() == 0 {
+			if res.AmountOut == nil || res.AmountOut.IsZero() {
 				return prefetches[:i]
 			}
 			var rate *uint256.Int
-			if res.AmountIn != nil && res.AmountIn.Sign() != 0 {
-				rate = uint256.MustFromBig(res.AmountOut)
+			if res.AmountIn != nil && !res.AmountIn.IsZero() {
+				rate = res.AmountOut.Clone()
 				rate.MulDivOverflow(rate, buffer, big256.UBasisPoint)
 			}
 			prefetches[i] = PrefetchRate{
@@ -244,11 +244,11 @@ func (d *PoolTracker) GetNewPoolState(
 
 	res0 := "0"
 	if reserves[0] != nil {
-		res0 = reserves[0].String()
+		res0 = reserves[0].Dec()
 	}
 	res1 := "0"
 	if reserves[1] != nil {
-		res1 = reserves[1].String()
+		res1 = reserves[1].Dec()
 	}
 	p.Reserves = []string{res0, res1}
 

@@ -2,7 +2,7 @@ package synthereum
 
 import (
 	"fmt"
-	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -11,13 +11,12 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator prices Synthereum swaps purely from tracked state.
 // Token order convention: Info.Tokens[0] = collateral (USDC/EURC), Info.Tokens[1] = synthetic (jEUR).
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	poolType string
 	extra    Extra
 	// wrapFactor converts collateral amounts to synthetic amounts for wrapper pools,
@@ -48,18 +47,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
-	tokens := make([]string, len(entityPool.Tokens))
-	reserves := make([]*big.Int, len(entityPool.Tokens))
-	for i, token := range entityPool.Tokens {
-		tokens[i] = token.Address
-		reserves[i] = bignumber.NewBig10(entityPool.Reserves[i])
-		if reserves[i] == nil {
-			// NewBig10 yields nil on a malformed reserve string, and UpdateBalance/
-			// CloneState read Info.Reserves by index -- a nil there would panic.
-			reserves[i] = new(big.Int)
-		}
-	}
-
 	collateralDecimals := entityPool.Tokens[0].Decimals
 	synthDecimals := entityPool.Tokens[1].Decimals
 
@@ -82,16 +69,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		}
 		mintScaleBone = big256.TenPow(36 - collateralDecimals) // 10^(18-collateralDec) * 1e18
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Address = strings.ToLower(sim.Info.Address)
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     strings.ToLower(entityPool.Address),
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:           sim,
 		poolType:      staticExtra.PoolType,
 		extra:         extra,
 		wrapFactor:    wrapFactor,
@@ -100,18 +85,15 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn := p.GetTokenIndex(params.TokenAmountIn.Token)
 	indexOut := p.GetTokenIndex(params.TokenOut)
 	if indexIn < 0 || indexOut < 0 || indexIn == indexOut {
 		return nil, ErrInvalidToken
 	}
 
-	if params.TokenAmountIn.Amount == nil {
-		return nil, ErrInvalidAmountIn
-	}
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow || amountIn.IsZero() {
+	amountIn := &params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -136,7 +118,7 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 // rounding throughout), bounded by maxTokensCapacity. feeAmount = floor(amountIn *
 // fee / 1e18); numTokens = floor((amountIn - feeAmount) * 10^(18-collateralDec) *
 // 1e18 / price).
-func (p *PoolSimulator) mint(amountIn *uint256.Int, tokenIn, tokenOut string) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) mint(amountIn *uint256.Int, tokenIn, tokenOut string) (*pool.CalcAmtOutResult, error) {
 	e := &p.extra
 	if e.Price == nil || e.Price.IsZero() || e.FeePercentage == nil || e.MaxSynthCap == nil {
 		return nil, ErrTradeUnavailable
@@ -159,9 +141,8 @@ func (p *PoolSimulator) mint(amountIn *uint256.Int, tokenIn, tokenOut string) (*
 		return nil, ErrExceedsMaxCapacity
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenIn, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
 		Gas:            p.gas.Mint,
 	}, nil
 }
@@ -170,7 +151,7 @@ func (p *PoolSimulator) mint(amountIn *uint256.Int, tokenIn, tokenOut string) (*
 // SynthereumMultiLpLiquidityPoolLib._calculateRedeem exactly, bounded by
 // totalSyntheticTokens. totCollateral = floor(amountIn * price / (10^(18-collateralDec)
 // * 1e18)); feeAmount = floor(totCollateral * fee / 1e18); out = totCollateral - feeAmount.
-func (p *PoolSimulator) redeem(amountIn *uint256.Int, tokenOut string) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) redeem(amountIn *uint256.Int, tokenOut string) (*pool.CalcAmtOutResult, error) {
 	e := &p.extra
 	if e.Price == nil || e.Price.IsZero() || e.FeePercentage == nil || e.TotalSynth == nil {
 		return nil, ErrTradeUnavailable
@@ -193,9 +174,8 @@ func (p *PoolSimulator) redeem(amountIn *uint256.Int, tokenOut string) (*pool.Ca
 		return nil, ErrZeroAmountOut
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
 		Gas:            p.gas.Redeem,
 	}, nil
 }
@@ -205,7 +185,7 @@ func (p *PoolSimulator) redeem(amountIn *uint256.Int, tokenOut string) (*pool.Ca
 // underlying ERC4626 vault, which reverts above vault.maxDeposit(wrapper) — bounded
 // here when that figure is tracked (nil, i.e. not read this refresh, is treated as
 // unbounded rather than failing the quote outright).
-func (p *PoolSimulator) wrap(amountIn *uint256.Int, tokenIn, tokenOut string) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) wrap(amountIn *uint256.Int, tokenIn, tokenOut string) (*pool.CalcAmtOutResult, error) {
 	if p.extra.WrapperMaxDeposit != nil && amountIn.Gt(p.extra.WrapperMaxDeposit) {
 		return nil, ErrExceedsWrapCapacity
 	}
@@ -218,9 +198,8 @@ func (p *PoolSimulator) wrap(amountIn *uint256.Int, tokenIn, tokenOut string) (*
 		return nil, ErrZeroAmountOut
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenIn, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
 		Gas:            p.gas.Wrap,
 	}, nil
 }
@@ -238,7 +217,7 @@ func (p *PoolSimulator) wrap(amountIn *uint256.Int, tokenIn, tokenOut string) (*
 // any amount that isn't an exact multiple of the scaling factor ('Wrong synth token
 // rounding') rather than flooring the remainder — mirrored here, not silently
 // truncated.
-func (p *PoolSimulator) unwrap(amountIn *uint256.Int, tokenOut string) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) unwrap(amountIn *uint256.Int, tokenOut string) (*pool.CalcAmtOutResult, error) {
 	e := &p.extra
 	if e.WrapperSynthCap == nil || e.WrapperRate == nil {
 		return nil, ErrTradeUnavailable
@@ -272,35 +251,32 @@ func (p *PoolSimulator) unwrap(amountIn *uint256.Int, tokenOut string) (*pool.Ca
 		return nil, ErrZeroAmountOut
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: tokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: amountOut},
 		Gas:            p.gas.Unwrap,
 	}, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	indexIn := p.GetTokenIndex(params.TokenAmountIn.Token)
 	indexOut := p.GetTokenIndex(params.TokenAmountOut.Token)
-	amountIn := fromBig(params.TokenAmountIn.Amount)
-	amountOut := fromBig(params.TokenAmountOut.Amount)
-	if indexIn < 0 || indexOut < 0 || amountIn == nil || amountOut == nil {
+	amountIn := &params.TokenAmountIn.Amount
+	amountOut := &params.TokenAmountOut.Amount
+	if indexIn < 0 || indexOut < 0 {
 		return
 	}
 
 	// Info.Reserves is display/heuristic-only for this protocol (mint/redeem/wrap/
 	// unwrap are bounded by the extra.* capacity fields below, not by Reserves), but
 	// kept live so it doesn't go stale between tracker refreshes -- same convention
-	// as other integrations' UpdateBalance (increase the input side, decrease the
+	// as other integrations' UpdateState (increase the input side, decrease the
 	// output side), clamped at zero.
-	p.Info.Reserves[indexIn] = new(big.Int).Add(p.Info.Reserves[indexIn], params.TokenAmountIn.Amount)
-	if out := new(big.Int).Sub(p.Info.Reserves[indexOut], params.TokenAmountOut.Amount); out.Sign() >= 0 {
-		p.Info.Reserves[indexOut] = out
-	} else {
-		p.Info.Reserves[indexOut] = big.NewInt(0)
+	in, out := &p.Info.Reserves[indexIn], &p.Info.Reserves[indexOut]
+	in.Add(in, amountIn)
+	if _, underflow := out.SubOverflow(out, amountOut); underflow {
+		out.Clear()
 	}
 
-	// fields are reassigned wholesale (copy-on-write) so CloneState can stay shallow
 	switch p.poolType {
 	case PoolTypeMultiLP:
 		if indexIn == 0 { // mint: consumes mint capacity, adds outstanding synthetic supply
@@ -337,15 +313,12 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
-	// Info.Reserves is written by index in UpdateBalance (unlike extra.*, which is
+	// Info.Reserves is written by index in UpdateState (unlike extra.*, which is
 	// always reassigned wholesale), so the shallow copy above is not enough on its
 	// own -- it would leave the clone sharing the original's backing array.
-	cloned.Info.Reserves = make([]*big.Int, len(p.Info.Reserves))
-	for i, r := range p.Info.Reserves {
-		cloned.Info.Reserves[i] = new(big.Int).Set(r)
-	}
+	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned
 }
 

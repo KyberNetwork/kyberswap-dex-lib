@@ -119,7 +119,7 @@ func (d *PoolTracker) getNewPoolState(
 	// never raw balanceOf. Order is aligned with the pool token order.
 	reserves := make(entity.PoolReserves, len(snapshot.CachedBalances))
 	for i, bal := range snapshot.CachedBalances {
-		reserves[i] = bal.String()
+		reserves[i] = bal.Dec()
 	}
 
 	p.Extra = string(extraBytes)

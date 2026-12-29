@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
-	"github.com/KyberNetwork/int256"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/logger"
 	v3Entities "github.com/KyberNetwork/uniswapv3-sdk-uint256/entities"
 	"github.com/ethereum/go-ethereum/common"
@@ -19,7 +19,6 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
-	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc/pool"
 
@@ -244,8 +243,8 @@ func (d *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, logs
 		}).Error("failed to fetch data from RPC")
 		return entity.Pool{}, 0, err
 	}
-	if rpcData.Liquidity.Cmp(snap.liquidity) != 0 || int(rpcData.State.Tick) != snap.tick ||
-		rpcData.State.Price.ToBig().Cmp(snap.sqrtPriceX96) != 0 {
+	if !rpcData.Liquidity.Eq(snap.liquidity) || int(rpcData.State.Tick) != snap.tick ||
+		!rpcData.State.Price.Eq(snap.sqrtPriceX96) {
 		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: RPC and lens disagree on price, tick or liquidity",
 			p.Address, snap.block)
 	}
@@ -258,10 +257,10 @@ func (d *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, logs
 func withState(p entity.Pool, rpcData *FetchRPCResult, ticks []v3Entities.Tick, logs []ethtypes.Log,
 	block uint64, l logger.Logger) (entity.Pool, error) {
 	extraBytes, err := json.Marshal(&Extra{
-		Liquidity:        uint256.MustFromBig(rpcData.Liquidity),
+		Liquidity:        rpcData.Liquidity,
 		GlobalState:      rpcData.State,
 		Ticks:            ticks,
-		TickSpacing:      int32(rpcData.TickSpacing.Int64()),
+		TickSpacing:      rpcData.TickSpacing,
 		Timepoints:       rpcData.Timepoints,
 		VolatilityOracle: rpcData.VolatilityOracle,
 		SlidingFee:       rpcData.SlidingFee,
@@ -305,13 +304,13 @@ func withState(p entity.Pool, rpcData *FetchRPCResult, ticks []v3Entities.Tick, 
 func toEntityTicks(ticks []tickspkg.Tick) []v3Entities.Tick {
 	out := make([]v3Entities.Tick, 0, len(ticks))
 	for _, tick := range ticks {
-		if tick.LiquidityGross.Sign() == 0 {
+		if tick.LiquidityGross.IsZero() {
 			continue
 		}
 		out = append(out, v3Entities.Tick{
 			Index:          tick.TickIdx,
-			LiquidityGross: uint256.MustFromBig(tick.LiquidityGross),
-			LiquidityNet:   int256.MustFromBig(tick.LiquidityNet),
+			LiquidityGross: tick.LiquidityGross,
+			LiquidityNet:   tick.LiquidityNet,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
@@ -383,8 +382,8 @@ func (d *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 	}
 
 	res.State = GlobalState{
-		Price:        uint256.MustFromBig(rpcState.Price),
-		Tick:         int32(rpcState.Tick.Int64()),
+		Price:        rpcState.Price,
+		Tick:         rpcState.Tick,
 		LastFee:      rpcState.LastFee,
 		PluginConfig: rpcState.PluginConfig,
 		CommunityFee: rpcState.CommunityFee,
@@ -630,8 +629,8 @@ func (d *PoolTracker) getSlidingFeeData(req *ethrpc.Request, pluginAddress strin
 			// to check it against.
 			zeroToOne, oneToZero = oneToZero, zeroToOne
 		}
-		cfg.ZeroToOneFeeFactor = uint256.MustFromBig(zeroToOne)
-		cfg.OneToZeroFeeFactor = uint256.MustFromBig(oneToZero)
+		cfg.ZeroToOneFeeFactor = zeroToOne
+		cfg.OneToZeroFeeFactor = oneToZero
 		return nil
 	}
 }
@@ -901,10 +900,10 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 	entityPoolTicks := toEntityTicks(slices.Collect(maps.Values(ticksBasedPool.Ticks)))
 
 	extraBytes, err := json.Marshal(Extra{
-		Liquidity:        uint256.MustFromBig(rpcState.Liquidity),
+		Liquidity:        rpcState.Liquidity,
 		GlobalState:      rpcState.State,
 		Ticks:            entityPoolTicks,
-		TickSpacing:      int32(rpcState.TickSpacing.Int64()),
+		TickSpacing:      rpcState.TickSpacing,
 		Timepoints:       rpcState.Timepoints,
 		VolatilityOracle: rpcState.VolatilityOracle,
 		DynamicFee:       rpcState.DynamicFee,
@@ -1040,8 +1039,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 
 		switch event.Topics[0] {
 		case poolV12ABI.Events["Mint"].ID: // note : There's no difference between v1.0 and v1.2
-			mint, err := poolV12Filterer.ParseMint(event)
-			if err != nil {
+			var mint mintBurnEvent
+			if err := ethrpcabi.UnpackLog(&poolV12ABI, &mint, "Mint", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -1054,12 +1053,12 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   mint,
 			}).Debug("decode mint event")
 
-			tickSet[int(mint.BottomTick.Int64())] = struct{}{}
-			tickSet[int(mint.TopTick.Int64())] = struct{}{}
+			tickSet[int(mint.BottomTick)] = struct{}{}
+			tickSet[int(mint.TopTick)] = struct{}{}
 
 		case poolV12ABI.Events["Burn"].ID:
-			burn, err := poolV12Filterer.ParseBurn(event)
-			if err != nil {
+			var burn mintBurnEvent
+			if err := ethrpcabi.UnpackLog(&poolV12ABI, &burn, "Burn", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -1072,12 +1071,12 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   burn,
 			}).Debug("decode burn event")
 
-			tickSet[int(burn.BottomTick.Int64())] = struct{}{}
-			tickSet[int(burn.TopTick.Int64())] = struct{}{}
+			tickSet[int(burn.BottomTick)] = struct{}{}
+			tickSet[int(burn.TopTick)] = struct{}{}
 
 		case poolV10ABI.Events["Burn"].ID:
-			burn, err := poolV10Filterer.ParseBurn(event)
-			if err != nil {
+			var burn mintBurnEvent
+			if err := ethrpcabi.UnpackLog(&poolV10ABI, &burn, "Burn", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -1090,8 +1089,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   burn,
 			}).Debug("decode burn event")
 
-			tickSet[int(burn.BottomTick.Int64())] = struct{}{}
-			tickSet[int(burn.TopTick.Int64())] = struct{}{}
+			tickSet[int(burn.BottomTick)] = struct{}{}
+			tickSet[int(burn.TopTick)] = struct{}{}
 
 		default:
 			metrics.IncrUnprocessedEventTopic(DexType, event.Topics[0].Hex())
@@ -1150,7 +1149,7 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 			ABI:    poolV12ABI,
 			Target: addr,
 			Method: poolTicksMethod,
-			Params: []any{big.NewInt(int64(tick))},
+			Params: []any{tick},
 		}, []any{&tickResponses[id]})
 	}
 

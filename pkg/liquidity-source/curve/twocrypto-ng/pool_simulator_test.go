@@ -76,8 +76,8 @@ func TestCalcAmountOut(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			out, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: poolpkg.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -163,8 +163,8 @@ func TestCalcAmountIn(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			amountIn, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountInResult, error) {
-				return p.CalcAmountIn(poolpkg.CalcAmountInParams{
+			amountIn, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return p.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: poolpkg.TokenAmount{
 						Token:  tc.tokenOut,
 						Amount: tc.amountOut,
@@ -218,8 +218,8 @@ func TestUpdateBalance(t *testing.T) {
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
 			p := sims[tc.poolIdx]
-			out, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: poolpkg.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)},
 					TokenOut:      tc.out,
 					Limit:         nil,
@@ -235,15 +235,15 @@ func TestUpdateBalance(t *testing.T) {
 			assert.Equal(t, tc.out, out.TokenAmountOut.Token)
 
 			assert.NotPanics(t, func() {
-				p.UpdateBalance(poolpkg.UpdateBalanceParams{
+				p.UpdateBalance(testutil.UpdateBalanceParams{
 					TokenAmountIn:  poolpkg.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmount)},
 					TokenAmountOut: *out.TokenAmountOut,
 					Fee:            *out.Fee,
 					SwapInfo:       out.SwapInfo,
-					SwapLimitBig:   nil,
+					SwapLimit:      nil,
 				})
 			})
-			fmt.Println("balances", p.Reserves[0].Dec(), p.Reserves[1].Dec())
+			fmt.Println("balances", p.Info.Reserves[0].Dec(), p.Info.Reserves[1].Dec())
 			fmt.Println("PriceOracle", p.Extra.PriceOracle[0].Dec())
 			fmt.Println("PriceScale", p.Extra.PriceScale[0].Dec())
 			fmt.Println("LastPrices", p.Extra.LastPrices[0].Dec())
@@ -265,12 +265,12 @@ func TestUpdateBalanceUpdatesStateOnEverySwap(t *testing.T) {
 	ethPlus := "0x18c14c2d707b2212e17d1579789fc06010cfca23"
 
 	swap := func(amountIn string) {
-		out, err := p.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		out, err := p.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: bignumber.NewBig10(amountIn)},
 			TokenOut:      ethPlus,
 		})
 		require.NoError(t, err)
-		p.UpdateBalance(poolpkg.UpdateBalanceParams{
+		p.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  poolpkg.TokenAmount{Token: weth, Amount: bignumber.NewBig10(amountIn)},
 			TokenAmountOut: *out.TokenAmountOut,
 			Fee:            *out.Fee,
@@ -303,7 +303,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 	ain := bignumber.NewBig10("50000000000000000123")
 
 	for i := 0; i < b.N; i++ {
-		_, _ = p.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		_, _ = p.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: poolpkg.TokenAmount{Token: "0x82af49447d8a07e3bd95bd0d56f35241523fbab1", Amount: ain},
 			TokenOut:      "0x18c14c2d707b2212e17d1579789fc06010cfca23",
 			Limit:         nil,
@@ -348,8 +348,8 @@ func TestMergeSwaps(t *testing.T) {
 			}
 			tokenOutAddr := pool.Tokens[tokenOut].Address
 
-			singleResult, singleErr := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return singlePool.CalcAmountOut(poolpkg.CalcAmountOutParams{
+			singleResult, singleErr := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return singlePool.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: tokenAmountIn,
 					TokenOut:      tokenOutAddr,
 				})
@@ -369,8 +369,8 @@ func TestMergeSwaps(t *testing.T) {
 					Amount: chunkAmount,
 				}
 
-				chunkResult, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-					return chunkedPool.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				chunkResult, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+					return chunkedPool.CalcAmountOut(testutil.CalcAmountOutParams{
 						TokenAmountIn: chunkTokenAmountIn,
 						TokenOut:      tokenOutAddr,
 					})
@@ -381,7 +381,7 @@ func TestMergeSwaps(t *testing.T) {
 					break
 				}
 
-				chunkedPool.UpdateBalance(poolpkg.UpdateBalanceParams{
+				chunkedPool.UpdateBalance(testutil.UpdateBalanceParams{
 					SwapInfo:       chunkResult.SwapInfo,
 					TokenAmountIn:  chunkTokenAmountIn,
 					TokenAmountOut: *chunkResult.TokenAmountOut,

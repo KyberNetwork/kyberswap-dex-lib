@@ -20,6 +20,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 const monadRouter = "0x508254c838b2e936b0631440c5c6e3ab3a4a98bd"
@@ -92,8 +93,8 @@ func TestOnChainParity(t *testing.T) {
 			}
 			for e := 3; e <= 24; e += 3 {
 				amt := bignumber.TenPowInt(e)
-				res, simErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amt}, TokenOut: tokenOut})
+				res, simErr := testutil.CalcAmountOutNative(sim,
+					pool.TokenAmount{Token: tokenIn, Amount: amt}, tokenOut, nil)
 
 				data, _ := swapABI.Pack("swap", true, common.HexToAddress(tokenIn), common.HexToAddress(tokenOut),
 					big.NewInt(0), amt, big.NewInt(0), big.NewInt(1<<62), common.Address{})

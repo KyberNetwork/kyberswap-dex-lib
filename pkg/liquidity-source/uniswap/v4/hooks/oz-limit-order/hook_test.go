@@ -67,7 +67,7 @@ func TestCloneStateKeepsHook(t *testing.T) {
 
 func BenchmarkCalcAmountOut(b *testing.B) {
 	in := pool.TokenAmount{Token: "0x754704bc059f8c67012fed69bc8a327a5aafb603", Amount: bignumber.NewBig10("20000000000")}
-	param := pool.CalcAmountOutParams{TokenAmountIn: in, TokenOut: "0x3bd359c1119da7da1d913d1c4d2b7c461115433a"}
+	param := testutil.CalcAmountOutParams{TokenAmountIn: in, TokenOut: "0x3bd359c1119da7da1d913d1c4d2b7c461115433a"}
 	b.ReportAllocs()
 	for b.Loop() {
 		_, _ = testutil.CalcAmountOutNative(poolSim, param.TokenAmountIn, param.TokenOut, nil)

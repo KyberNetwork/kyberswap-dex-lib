@@ -2,7 +2,6 @@ package daikonprop
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -52,7 +51,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		return p, err
 	}
 
-	var bal, allow [2]*big.Int
+	var bal, allow [2]*uint256.Int
 	router := common.HexToAddress(staticExtra.Router)
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(resp.BlockNumber)
 	for i, tok := range p.Tokens {
@@ -74,17 +73,9 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		Spread2Bps:    st.Spread2Bps.Uint64(),
 		Paused:        st.Paused || !st.ManagerActive,
 	}
-	for dst, src := range map[**uint256.Int]*big.Int{
-		&extra.Price: st.Price, &extra.BuyC1: st.BuyC1Rem, &extra.BuyC2: st.BuyC2Rem,
-		&extra.SellC1: st.SellC1Rem, &extra.SellC2: st.SellC2Rem,
-	} {
-		v, overflow := uint256.FromBig(src)
-		if overflow {
-			return p, ErrOverflow
-		}
-		*dst = v
-	}
-	vaultCan := func(i int) *uint256.Int { return big256.Min(big256.FromBig(bal[i]), big256.FromBig(allow[i])).Clone() }
+	extra.Price, extra.BuyC1, extra.BuyC2 = st.Price, st.BuyC1Rem, st.BuyC2Rem
+	extra.SellC1, extra.SellC2 = st.SellC1Rem, st.SellC2Rem
+	vaultCan := func(i int) *uint256.Int { return big256.Min(bal[i], allow[i]).Clone() }
 	extra.VaultBase, extra.VaultQuote = vaultCan(0), vaultCan(1)
 
 	extraBytes, err := json.Marshal(extra)

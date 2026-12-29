@@ -1,22 +1,19 @@
 package crystalob
 
 import (
-	"math/big"
-
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // PoolSimulator is one Crystal market: a limit order book plus an optional constant-product AMM.
 // Tokens are [quote, base]; a buy is quote -> base and walks the asks.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	bids, asks []Level
 	rq, rb     *uint256.Int // nil when the AMM is disabled
 	*market                 // fixed for this snapshot, shared by clones
@@ -53,15 +50,12 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, ErrMarketInactive
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
 	p := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:    sim,
 		bids:   extra.Bids,
 		asks:   extra.Asks,
 		rq:     extra.ReserveQ,
@@ -81,21 +75,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	return p, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn := params.TokenAmountIn.Token
 	idxIn, idxOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(params.TokenOut)
 	if idxIn < 0 || idxOut < 0 || idxIn == idxOut {
 		return nil, ErrInvalidToken
 	}
-	if params.TokenAmountIn.Amount.Sign() <= 0 {
+	amountIn := params.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrInvalidAmount
 	}
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrAmountTooLarge
-	}
 
-	r, err := p.marketOrder(idxIn == 0, amountIn)
+	r, err := p.marketOrder(idxIn == 0, &amountIn)
 	if err != nil {
 		return nil, err
 	}
@@ -103,17 +94,18 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if r.usedAMM {
 		gas += gasAMM
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut:         &pool.TokenAmount{Token: params.TokenOut, Amount: r.amountOut.ToBig()},
-		Fee:                    &pool.TokenAmount{Token: p.Info.Tokens[0], Amount: r.fee.ToBig()},
-		RemainingTokenAmountIn: &pool.TokenAmount{Token: tokenIn, Amount: amountIn.Sub(amountIn, &r.amountIn).ToBig()},
+	// no underflow check: marketOrder never consumes more than the input (partial fills round within it).
+	amountIn.Sub(&amountIn, &r.amountIn)
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: params.TokenOut, Amount: r.amountOut},
+		RemainingTokenAmountIn: &pool.TokenAmt{Token: tokenIn, Amount: amountIn},
 		Gas:                    gas,
 		SwapInfo:               r.si,
 	}, nil
 }
 
-// UpdateBalance drops consumed levels/orders copy-on-write, so clones keep sharing old slices.
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// UpdateState drops consumed levels/orders copy-on-write, so clones keep sharing old slices.
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -139,7 +131,7 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	return &cloned
 }

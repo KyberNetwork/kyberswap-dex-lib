@@ -1,7 +1,6 @@
 package integral
 
 import (
-	"context"
 	"math/big"
 	"testing"
 
@@ -19,8 +18,8 @@ import (
 )
 
 var (
-	_token0 = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" // USDC
-	_token1 = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" // wETH
+	_token0 = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" // USDC
+	_token1 = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2" // wETH
 
 	_xDecimals uint8 = 18
 	_yDecimals uint8 = 6
@@ -75,12 +74,12 @@ func TestCalcAmountOut(t *testing.T) {
 
 	sim, err := NewPoolSimulator(pool)
 	require.Nil(t, err)
-	limit := swaplimit.NewInventory(DexTypeIntegral, swaplimit.ToU256Balances(sim.CalculateLimit()))
+	limit := swaplimit.NewInventory(DexTypeIntegral, sim.CalcLimit())
 
 	t.Run("1. should return OK for token0 to token1 swap", func(t *testing.T) {
 		cloned := sim.CloneState()
-		result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-			return poolpkg.DefaultCalcAmtOut(context.Background(), cloned, poolpkg.TokenAmount{
+		result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+			return testutil.CalcAmountOutNative(cloned, poolpkg.TokenAmount{
 				Token:  _token0,
 				Amount: _amount0In,
 			}, _token1, limit)
@@ -92,7 +91,7 @@ func TestCalcAmountOut(t *testing.T) {
 
 	t.Run("2. should return OK for token1 to token0 swap", func(t *testing.T) {
 		cloned := sim.CloneState()
-		result, err := poolpkg.DefaultCalcAmtOut(context.Background(), cloned, poolpkg.TokenAmount{
+		result, err := testutil.CalcAmountOutNative(cloned, poolpkg.TokenAmount{
 			Token:  _token1,
 			Amount: _amount1In,
 		}, _token0, limit)
@@ -102,7 +101,7 @@ func TestCalcAmountOut(t *testing.T) {
 
 	t.Run("3. should return error when amountOut is below limit", func(t *testing.T) {
 		cloned := sim.CloneState()
-		result, err := poolpkg.DefaultCalcAmtOut(context.Background(), cloned, poolpkg.TokenAmount{
+		result, err := testutil.CalcAmountOutNative(cloned, poolpkg.TokenAmount{
 			Token:  _token1,
 			Amount: big.NewInt(1000), // This will result in an amountOut below the limit for token0
 		}, _token0, limit)
@@ -112,7 +111,7 @@ func TestCalcAmountOut(t *testing.T) {
 
 	t.Run("4. should return error when amountOut exceeds limit", func(t *testing.T) {
 		cloned := sim.CloneState()
-		result, err := poolpkg.DefaultCalcAmtOut(context.Background(), cloned, poolpkg.TokenAmount{
+		result, err := testutil.CalcAmountOutNative(cloned, poolpkg.TokenAmount{
 			Token:  _token1,
 			Amount: big.NewInt(1000000000000000000), // This will result in an amountOut exceeds the limit for token0
 		}, _token0, limit)
@@ -150,14 +149,10 @@ func TestCalcAmountOut(t *testing.T) {
 		p, err := NewPoolSimulator(disabledPool)
 		require.Nil(t, err)
 
-		result, err := p.CalcAmountOut(poolpkg.CalcAmountOutParams{
-			TokenAmountIn: poolpkg.TokenAmount{
-				Token:  _token0,
-				Amount: _amount0In,
-			},
-			TokenOut: _token1,
-			Limit:    poolpkg.AsSwapLimitBig(limit),
-		})
+		result, err := testutil.CalcAmountOutNative(p, poolpkg.TokenAmount{
+			Token:  _token0,
+			Amount: _amount0In,
+		}, _token1, limit)
 		require.NotNil(t, err)
 		require.Nil(t, result)
 	})
@@ -195,7 +190,7 @@ func TestUpdateBalance(t *testing.T) {
 
 	poolSimulator, err := NewPoolSimulator(pool)
 	require.Nil(t, err)
-	limit := poolpkg.AsSwapLimitBig(swaplimit.NewInventory(DexTypeIntegral, swaplimit.ToU256Balances(poolSimulator.CalculateLimit())))
+	limit := swaplimit.NewInventory(DexTypeIntegral, poolSimulator.CalcLimit())
 	require.NotNil(t, limit)
 
 	tokenAmountIn := poolpkg.TokenAmount{
@@ -203,29 +198,28 @@ func TestUpdateBalance(t *testing.T) {
 		Amount: _amount0In,
 	}
 
-	result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-		return poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{
-			TokenAmountIn: tokenAmountIn,
-			TokenOut:      _token1,
-			Limit:         limit,
-		})
+	result, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+		return testutil.CalcAmountOutNative(poolSimulator, tokenAmountIn, _token1, limit)
 	})
 
 	require.Nil(t, err)
 
-	poolSimulator.UpdateBalance(poolpkg.UpdateBalanceParams{
-		TokenAmountIn:  tokenAmountIn,
-		TokenAmountOut: *result.TokenAmountOut,
-		Fee:            *result.Fee,
+	poolSimulator.UpdateState(poolpkg.UpdateStateParams{
+		TokenAmountIn:  tokenAmt(tokenAmountIn),
+		TokenAmountOut: tokenAmt(*result.TokenAmountOut),
 		SwapInfo:       result.SwapInfo,
-		SwapLimitBig:   limit,
+		SwapLimit:      limit,
 	})
 
 	expectedReserve0 := new(big.Int).Add(_reserve0, _amount0In)
 	expectedReserve1 := new(big.Int).Sub(_reserve1, result.TokenAmountOut.Amount)
 
-	assert.Equal(t, expectedReserve0, limit.GetLimit(_token0))
-	assert.Equal(t, expectedReserve1, limit.GetLimit(_token1))
+	assert.Equal(t, expectedReserve0, limit.GetLimit(_token0).ToBig())
+	assert.Equal(t, expectedReserve1, limit.GetLimit(_token1).ToBig())
+}
+
+func tokenAmt(a poolpkg.TokenAmount) poolpkg.TokenAmt {
+	return poolpkg.TokenAmt{Token: a.Token, Amount: *uint256.MustFromBig(a.Amount)}
 }
 
 type UpdateBalanceTestSuite struct {
@@ -234,7 +228,7 @@ type UpdateBalanceTestSuite struct {
 	pools map[string]string
 	sims  map[string]*PoolSimulator
 
-	limit poolpkg.SwapLimitBig
+	limit poolpkg.SwapLimit
 }
 
 func (ts *UpdateBalanceTestSuite) SetupSuite() {
@@ -256,11 +250,11 @@ func (ts *UpdateBalanceTestSuite) SetupSuite() {
 		ts.sims[k] = sim
 	}
 
-	ts.limit = poolpkg.AsSwapLimitBig(swaplimit.NewInventory(DexTypeIntegral, swaplimit.ToU256Balances(map[string]*big.Int{
+	ts.limit = swaplimit.NewInventory(DexTypeIntegral, swaplimit.ToU256Balances(map[string]*big.Int{
 		"0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2": bignum.NewBig("19597574281727075672"),
 		"0x2260fac5e5542a773aa44fbcfedf7c193bc2c599": bignum.NewBig("140058859"),
 		"0xdac17f958d2ee523a2206206994597c13d831ec7": bignum.NewBig("27200982862"),
-	})))
+	}))
 }
 
 func (ts *UpdateBalanceTestSuite) TestUpdateBalance() {
@@ -299,26 +293,17 @@ func (ts *UpdateBalanceTestSuite) TestUpdateBalance() {
 			sim := ts.sims[swap.pool]
 			require.NotNil(t, sim, "Pool simulator for %s not found", swap.pool)
 
-			res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
-				TokenAmountIn: poolpkg.TokenAmount{
-					Token:  swap.tokenIn,
-					Amount: bignum.NewBig(swap.amountIn),
-				},
-				TokenOut: swap.tokenOut,
-				Limit:    ts.limit,
-			})
+			amountIn := poolpkg.TokenAmount{Token: swap.tokenIn, Amount: bignum.NewBig(swap.amountIn)}
+			res, err := testutil.CalcAmountOutNative(sim, amountIn, swap.tokenOut, ts.limit)
 
 			if swap.expectedError == nil {
 				require.NotNil(t, res)
 				require.Equal(t, swap.expectedAmountOut, res.TokenAmountOut.Amount.String())
-				sim.UpdateBalance(poolpkg.UpdateBalanceParams{
-					TokenAmountIn: poolpkg.TokenAmount{
-						Token:  swap.tokenIn,
-						Amount: bignum.NewBig(swap.amountIn),
-					},
-					TokenAmountOut: *res.TokenAmountOut,
+				sim.UpdateState(poolpkg.UpdateStateParams{
+					TokenAmountIn:  tokenAmt(amountIn),
+					TokenAmountOut: tokenAmt(*res.TokenAmountOut),
 					SwapInfo:       res.SwapInfo,
-					SwapLimitBig:   ts.limit,
+					SwapLimit:      ts.limit,
 				})
 				require.Equal(t, swap.expectedAmountOut, res.TokenAmountOut.Amount.String())
 			} else {

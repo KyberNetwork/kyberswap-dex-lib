@@ -11,8 +11,11 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/int256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	factory "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
@@ -77,10 +80,10 @@ func (f *stateBlockFixture) setChain(liquidity int64) {
 
 func (f *stateBlockFixture) pool() entity.Pool {
 	extra, err := json.Marshal(Extra{Extra: &uniswapv3.Extra{
-		Liquidity: big.NewInt(1000), SqrtPriceX96: new(big.Int).Lsh(big.NewInt(1), 96), TickSpacing: 60, Tick: big.NewInt(0),
+		Liquidity: uint256.NewInt(1000), SqrtPriceX96: new(uint256.Int).Lsh(uint256.NewInt(1), 96), TickSpacing: 60, Tick: new(int),
 		Ticks: []Tick{
-			{Index: -60, LiquidityGross: big.NewInt(1000), LiquidityNet: big.NewInt(1000)},
-			{Index: 60, LiquidityGross: big.NewInt(1000), LiquidityNet: big.NewInt(-1000)},
+			{Index: -60, LiquidityGross: uint256.NewInt(1000), LiquidityNet: int256.NewInt(1000)},
+			{Index: 60, LiquidityGross: uint256.NewInt(1000), LiquidityNet: int256.NewInt(-1000)},
 		},
 	}})
 	require.NoError(f.t, err)
@@ -179,18 +182,22 @@ func TestStateBlock_MetaInfo(t *testing.T) {
 const oldExtra = `{"liquidity":1000,"sqrtPriceX96":79228162514264337593543950336,"tickSpacing":60,"tick":0,` +
 	`"ticks":[{"index":-60,"liquidityGross":1000,"liquidityNet":1000},{"index":60,"liquidityGross":1000,"liquidityNet":-1000}]}`
 
+// newExtra is oldExtra with its big numbers as strings, as uint256 writes them.
+const newExtra = `{"liquidity":"1000","sqrtPriceX96":"79228162514264337593543950336","tickSpacing":60,"tick":0,` +
+	`"ticks":[{"index":-60,"liquidityGross":"1000","liquidityNet":"1000"},{"index":60,"liquidityGross":"1000","liquidityNet":"-1000"}]}`
+
 // The Extra of an unchanged pool is the one the release before wrote, byte for byte, except the sB
 // key, and so are its swap fee and reserves.
 func TestStateBlock_UnchangedStateIdenticalToOldExtraExceptStateBlock(t *testing.T) {
 	f := newStateBlockFixture(t)
 
 	got := f.update(f.pool())
-	assert.Equal(t, oldExtra[:len(oldExtra)-1]+`,"sB":500}`, got.Extra, "the old Extra and the StateBlock, no other change")
+	assert.Equal(t, newExtra[:len(newExtra)-1]+`,"sB":500}`, got.Extra, "the old Extra and the StateBlock, no other change")
 
 	old := f.pool()
 	old.Extra, old.Reserves = oldExtra, entity.PoolReserves{"2", "2"}
 	got = f.update(old)
-	assert.Equal(t, old.Extra, stripStateBlock(got.Extra))
+	assert.Equal(t, newExtra, stripStateBlock(got.Extra))
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(got.Extra))
 	assert.Equal(t, old.SwapFee, got.SwapFee)
 	assert.Equal(t, old.Reserves, got.Reserves)
@@ -209,5 +216,5 @@ func TestStateBlock_FetchPoolTicksKeepsIt(t *testing.T) {
 	got, err := f.tracker.FetchPoolTicks(t.Context(), p)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(got.Extra))
-	assert.Contains(t, got.Extra, `"liquidityGross":4000`, "the ticks were read again")
+	assert.Contains(t, got.Extra, `"liquidityGross":"4000"`, "the ticks were read again")
 }

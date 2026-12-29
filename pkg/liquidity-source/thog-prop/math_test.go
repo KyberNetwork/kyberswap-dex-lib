@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 type contractCase struct {
@@ -86,9 +86,9 @@ func fixturePage(t testing.TB, snapshot contractSnapshot) poolData {
 		require.Equal(t, uint16(8), p.SchemaVersion)
 		metadata := &p.Words[metadataVersions.slot-firstPageSlot]
 		require.EqualValues(t, metadataVersions.slot, metadata.Slot)
-		old := new(big.Int).Rsh(new(big.Int).Set(metadata.Value), modelVersionShift).Uint64() & 255
+		old := new(uint256.Int).Rsh(metadata.Value, modelVersionShift).Uint64() & 255
 		require.Equal(t, uint64(2), old)
-		metadata.Value = new(big.Int).Add(metadata.Value, new(big.Int).Lsh(big.NewInt(1), modelVersionShift))
+		metadata.Value = new(uint256.Int).Add(metadata.Value, new(uint256.Int).Lsh(uint256.NewInt(1), modelVersionShift))
 	}
 	return p
 }
@@ -219,7 +219,7 @@ func TestSimulatorOneBlockQuotesPurityAndUpdates(t *testing.T) {
 			amount := number(t, c.Amount)
 			before := sim.state
 			expected, expectedErr := s.QuoteExactInputAt(c.InputIndex, c.OutputIndex, amount, s.BlockNumber+1)
-			params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount.ToBig()}, TokenOut: s.Tokens[c.OutputIndex].Address}
+			params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount.ToBig()}, TokenOut: s.Tokens[c.OutputIndex].Address}
 			result, err := sim.quoteAtCapture(params)
 			if sim.state.BlockNumber+1-sim.state.small(controlBlock) > sim.state.small(controlMaxAge) {
 				expectedErr = ErrStaleSnapshot
@@ -231,7 +231,7 @@ func TestSimulatorOneBlockQuotesPurityAndUpdates(t *testing.T) {
 			}
 			require.Equal(t, expected.AmountOut.ToBig(), result.TokenAmountOut.Amount)
 			clone := sim.CloneState().(*PoolSimulator)
-			clone.UpdateBalance(pool.UpdateBalanceParams{SwapInfo: result.SwapInfo})
+			clone.UpdateState(pool.UpdateStateParams{SwapInfo: result.SwapInfo})
 			require.Equal(t, before, sim.state)
 			swap := result.SwapInfo.(SwapInfo)
 			require.Equal(t, swap.InputBalance, clone.state.Balances[c.InputIndex])
@@ -282,7 +282,7 @@ func TestRouterQuotesMatchOneBlockEVM(t *testing.T) {
 			}
 			amount := number(t, c.Amount)
 			before := sim.state
-			result, err := sim.quoteAtCapture(pool.CalcAmountOutParams{
+			result, err := sim.quoteAtCapture(testutil.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: s.Tokens[c.InputIndex].Address, Amount: amount.ToBig()},
 				TokenOut:      s.Tokens[c.OutputIndex].Address,
 			})
@@ -305,7 +305,7 @@ func TestRouterQuotesMatchOneBlockEVM(t *testing.T) {
 }
 
 // Contract corpora quote at the exact capture instant; live clock advancement is tested separately.
-func (s *PoolSimulator) quoteAtCapture(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) quoteAtCapture(params testutil.CalcAmountOutParams) (*testutil.CalcAmountOutResult, error) {
 	return s.calcAmountOut(params, s.capturedAtMs)
 }
 

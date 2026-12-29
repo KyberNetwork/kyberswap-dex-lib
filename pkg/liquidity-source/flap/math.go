@@ -44,7 +44,7 @@ func estimateSupplyV2(curve Curve, reserve *uint256.Int, reserveDecimals uint8) 
 	if supply.Lt(&quotient) {
 		return nil, ErrCurveUnderflow
 	}
-	supply.Sub(supply, &quotient)
+	supply.Sub(supply, &quotient) // supply >= quotient, checked above
 
 	return supply, nil
 }
@@ -62,7 +62,7 @@ func estimateReserveV2(curve Curve, supply *uint256.Int, reserveDecimals uint8) 
 	if denom.Lt(supply) {
 		return nil, ErrCurveUnderflow
 	}
-	denom.Sub(denom, supply)
+	denom.Sub(denom, supply) // denom >= supply, checked above
 	if denom.IsZero() {
 		return nil, ErrDivByZero
 	}
@@ -72,7 +72,7 @@ func estimateReserveV2(curve Curve, supply *uint256.Int, reserveDecimals uint8) 
 	if scaledReserve.Lt(curve.R) {
 		return nil, ErrCurveUnderflow
 	}
-	scaledReserve.Sub(&scaledReserve, curve.R)
+	scaledReserve.Sub(&scaledReserve, curve.R) // scaledReserve >= R, checked above
 
 	return scaleFrom18Up(&scaledReserve, reserveDecimals), nil
 }
@@ -108,7 +108,7 @@ func applyFeeDown(amount *uint256.Int, feeBps uint64) *uint256.Int {
 	}
 	fee := new(uint256.Int).Mul(amount, uint256.NewInt(feeBps))
 	fee = big256.DivUp(fee, uint256.NewInt(bpsDenominator))
-	return new(uint256.Int).Sub(amount, fee)
+	return new(uint256.Int).Sub(amount, fee) // fee is feeBps/10000 of amount, feeBps < 10000
 }
 
 // growForFeeUp is the exact inverse of applyFeeDown: given a desired post-fee (net) amount, returns

@@ -2,9 +2,12 @@ package unibtc
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
+
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
@@ -13,7 +16,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -47,9 +49,9 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte)
 		extra := &PoolExtra{
 			TokensPaused:     make([]bool, len(vaultCfg.Tokens)),
 			TokensAllowed:    make([]bool, len(vaultCfg.Tokens)),
-			Caps:             make([]*big.Int, len(vaultCfg.Tokens)),
-			TokenUsedCaps:    make([]*big.Int, len(vaultCfg.Tokens)),
-			ExchangeRateBase: bignumber.TenPowInt(10),
+			Caps:             make([]*uint256.Int, len(vaultCfg.Tokens)),
+			TokenUsedCaps:    make([]*uint256.Int, len(vaultCfg.Tokens)),
+			ExchangeRateBase: big256.TenPow(10).Clone(),
 		}
 		blockNumber, err := updateExtra(ctx, extra, vaultAddr, vaultCfg, u.ethrpcClient)
 		if err != nil {
@@ -123,7 +125,7 @@ func updateExtra(ctx context.Context, extra *PoolExtra, vaultAddr string, cfg Va
 	ignoreTokenUsedCaps := cfg.Type == VaultTypeUniBTC && extra.SupplyFeeder == valueobject.AddrZero
 	for i, token := range cfg.Tokens {
 		if i == len(cfg.Tokens)-1 { //uniBTC
-			extra.TokenUsedCaps[i] = big.NewInt(0)
+			extra.TokenUsedCaps[i] = new(uint256.Int)
 			continue
 		}
 		_ = lo.TernaryF(ignoreTokenUsedCaps, func() bool { return true },

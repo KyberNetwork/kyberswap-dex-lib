@@ -97,7 +97,7 @@ func TestParity_Live(t *testing.T) {
 	require.NoError(t, err)
 	key := uniswapv4.PoolKey{
 		Currency0: common.HexToAddress(liveUSDC), Currency1: common.HexToAddress(liveMPOT),
-		Fee: big.NewInt(10000), TickSpacing: big.NewInt(200), Hooks: HookAddresses[0],
+		Fee: 10000, TickSpacing: 200, Hooks: HookAddresses[0],
 	}
 	quote := func(zeroForOne bool, amountIn int64) *big.Int {
 		var res struct{ AmountOut, GasEstimate *big.Int }

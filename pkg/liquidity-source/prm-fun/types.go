@@ -1,8 +1,6 @@
 package prmfun
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -14,7 +12,7 @@ type GetMemeResult struct {
 		Token          common.Address
 		Curve          common.Address
 		Creator        common.Address
-		GraduationDesk *big.Int
+		GraduationDesk *uint256.Int
 		CreatedAt      uint64
 	}
 }
@@ -37,7 +35,7 @@ type Extra struct {
 }
 
 // SwapInfo identifies settlement and stores the exact post-swap state. The input
-// offered to CalcAmountOut can exceed the amount actually accepted by the curve.
+// offered to CalcAmtOut can exceed the amount actually accepted by the curve.
 type SwapInfo struct {
 	IsBuy         bool   `json:"iB"`
 	CurveAddress  string `json:"cA"`
@@ -60,6 +58,6 @@ type PoolMeta struct {
 }
 
 type GetReservesResult struct {
-	QuoteReserve *big.Int
-	TokenReserve *big.Int
+	QuoteReserve *uint256.Int
+	TokenReserve *uint256.Int
 }

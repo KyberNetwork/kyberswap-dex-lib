@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
 )
 
 // Tick is an initialized tick as tick-based contracts return it.
 type Tick struct {
 	Index          int
-	LiquidityNet   *big.Int
-	LiquidityGross *big.Int
+	LiquidityNet   *int256.Int
+	LiquidityGross *uint256.Int
 }
 
 // ErrTicksInconsistent means a tick set does not add up to the pool's own liquidity, so it lacks a
@@ -23,19 +26,19 @@ var ErrTicksInconsistent = errors.New("ephemeral: ticks do not add up to the poo
 // in-range liquidity at tick: liquidityNet sums to liquidity over the ticks at or below tick, and
 // to zero over all of them. The first catches a position missing both its ticks while it straddles
 // the price, the second a position missing one of them.
-func CheckTicks(ticks []Tick, tick int, liquidity *big.Int) error {
-	active, all := new(big.Int), new(big.Int)
+func CheckTicks(ticks []Tick, tick int, liquidity *uint256.Int) error {
+	var active, all int256.Int
 	for _, t := range ticks {
-		all.Add(all, t.LiquidityNet)
+		all.Add(&all, t.LiquidityNet)
 		if t.Index <= tick {
-			active.Add(active, t.LiquidityNet)
+			active.Add(&active, t.LiquidityNet)
 		}
 	}
 	if all.Sign() != 0 {
-		return fmt.Errorf("%w: liquidityNet sums to %s over all %d ticks", ErrTicksInconsistent, all, len(ticks))
+		return fmt.Errorf("%w: liquidityNet sums to %s over all %d ticks", ErrTicksInconsistent, all.Dec(), len(ticks))
 	}
-	if active.Cmp(liquidity) != 0 {
-		return fmt.Errorf("%w: %s in range at tick %d, pool reports %s", ErrTicksInconsistent, active, tick,
+	if !(*uint256.Int)(&active).Eq(liquidity) { // a negative sum has bit 255 set: no uint128 liquidity
+		return fmt.Errorf("%w: %s in range at tick %d, pool reports %s", ErrTicksInconsistent, active.Dec(), tick,
 			liquidity)
 	}
 	return nil
@@ -50,29 +53,29 @@ const (
 
 // TickSnapshot is what a bitmap lens's getSnapshot returns, one field per output in the ABI's order.
 // V3Lens, AlgebraV1Lens, PancakeInfinityCLLens and FluidDexV2Lens all return it. V4Lens returns it
-// without tickSpacing, which the pool key holds, and decodes with TickSpacing nil.
+// without tickSpacing, which the pool key holds, and decodes with TickSpacing 0.
 type TickSnapshot struct {
-	TickSpacing  *big.Int
-	SqrtPriceX96 *big.Int
-	Tick         *big.Int
-	Liquidity    *big.Int
-	BlockNumber  *big.Int
+	TickSpacing  int
+	SqrtPriceX96 *uint256.Int
+	Tick         int
+	Liquidity    *uint256.Int
+	BlockNumber  *uint256.Int
 	NextWordPos  int16
 	Done         bool
 	Ticks        []struct {
-		Tick           *big.Int
-		LiquidityNet   *big.Int
-		LiquidityGross *big.Int
+		Tick           int
+		LiquidityNet   *int256.Int
+		LiquidityGross *uint256.Int
 	}
 }
 
 // TickPool is a pool's state and every initialized tick, read through a bitmap lens at one block.
 type TickPool struct {
 	Block        uint64
-	TickSpacing  *big.Int
-	SqrtPriceX96 *big.Int
+	TickSpacing  int
+	SqrtPriceX96 *uint256.Int
 	Tick         int
-	Liquidity    *big.Int
+	Liquidity    *uint256.Int
 	Ticks        []Tick
 }
 
@@ -111,14 +114,14 @@ func ReadTicks(ctx context.Context, c Node, contract *Contract, gas uint64,
 			}
 			if p.Liquidity == nil { // the first page, read before any other
 				p.TickSpacing, p.SqrtPriceX96 = out.TickSpacing, out.SqrtPriceX96
-				p.Tick, p.Liquidity = int(out.Tick.Int64()), out.Liquidity
+				p.Tick, p.Liquidity = out.Tick, out.Liquidity
 			}
 			var got []Tick
 			for _, t := range out.Ticks {
-				if t.LiquidityGross.Sign() == 0 {
+				if t.LiquidityGross.IsZero() {
 					continue
 				}
-				got = append(got, Tick{Index: int(t.Tick.Int64()), LiquidityNet: t.LiquidityNet,
+				got = append(got, Tick{Index: t.Tick, LiquidityNet: t.LiquidityNet,
 					LiquidityGross: t.LiquidityGross})
 			}
 			return Page[int16]{Block: out.BlockNumber.Uint64(), Next: out.NextWordPos, Done: out.Done}, got, nil

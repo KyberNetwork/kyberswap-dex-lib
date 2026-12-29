@@ -1,9 +1,9 @@
 package uniswapv2
 
 import (
-	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -22,8 +22,8 @@ func TestFlapEffectiveSellTax(t *testing.T) {
 		{"empty post-flush reserve", 100, 100, 120, 0, 300},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := flapEffectiveSellTax(300, big.NewInt(tc.token), big.NewInt(tc.quote),
-				big.NewInt(tc.postToken), big.NewInt(tc.postQuote))
+			got := flapEffectiveSellTax(300, uint256.NewInt(uint64(tc.token)), uint256.NewInt(uint64(tc.quote)),
+				uint256.NewInt(uint64(tc.postToken)), uint256.NewInt(uint64(tc.postQuote)))
 			assert.Equal(t, tc.want, got)
 		})
 	}

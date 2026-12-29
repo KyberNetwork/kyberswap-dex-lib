@@ -55,7 +55,7 @@ func TestPoolTrackerUsesCollateralIssuance(t *testing.T) {
 
 	simulator, err := NewPoolSimulator(tracked)
 	require.NoError(t, err)
-	testutil.TestCalcAmountOut(t, simulator, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: simulator}, map[int]map[int]map[string]string{
 		0: {1: {"1000000000000000000": "1000000000000000000"}},
 		1: {0: {
 			"1000000000000000000":     "1000000000000000000",
@@ -95,15 +95,15 @@ func TestPoolTrackerReadsChainlinkStaleness(t *testing.T) {
 
 	simulator, err := NewPoolSimulator(tracked)
 	require.NoError(t, err)
-	mint := pool.CalcAmountOutParams{
+	mint := testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
 		TokenOut:      trackedStable,
 	}
 	simulator.quoteAt = updatedAt + 90000
-	_, err = simulator.CalcAmountOut(mint)
+	_, err = testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(mint)
 	require.NoError(t, err)
 	simulator.quoteAt = updatedAt + 90001
-	_, err = simulator.CalcAmountOut(mint)
+	_, err = testutil.LegacySim{IPoolSim: simulator}.CalcAmountOut(mint)
 	require.ErrorIs(t, err, ErrInvalidChainlinkRate)
 }
 
@@ -152,8 +152,20 @@ func hyperparametersPacked(t *testing.T) []byte {
 	return packed
 }
 
-func trackerCollateralInfo(normalizedStables *big.Int) CollateralInfo {
-	return CollateralInfo{
+// abiCollateralInfo is CollateralInfo with the big.Int that the mock's geth ABI packer takes.
+type abiCollateralInfo struct {
+	IsManaged, IsMintLive, IsBurnLive, Decimals, OnlyWhitelisted uint8
+	NormalizedStables                                            *big.Int
+	XFeeMint                                                     []uint64
+	YFeeMint                                                     []int64
+	XFeeBurn                                                     []uint64
+	YFeeBurn                                                     []int64
+	OracleConfig, WhitelistData                                  []byte
+	ManagerData                                                  ManagerData
+}
+
+func trackerCollateralInfo(normalizedStables *big.Int) abiCollateralInfo {
+	return abiCollateralInfo{
 		IsMintLive: 1, IsBurnLive: 1, Decimals: 18, OnlyWhitelisted: 1,
 		NormalizedStables: normalizedStables,
 		XFeeMint:          []uint64{0}, YFeeMint: []int64{0},
@@ -317,7 +329,7 @@ func TestTrackerUnquotableWhenReaderCallFails(t *testing.T) {
 	require.Empty(t, extra.Transmuter.Collaterals)
 	sim, err := NewPoolSimulator(tracked)
 	require.NoError(t, err)
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
 		TokenOut:      trackedStable,
 	})
@@ -461,7 +473,7 @@ func TestTrackerRejectsNonPositivePythPrice(t *testing.T) {
 	sim, err := NewPoolSimulator(tracked)
 	require.NoError(t, err)
 	sim.quoteAt = publishTime
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
+	_, err = testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: trackedCollat, Amount: big.NewInt(1e18)},
 		TokenOut:      trackedStable,
 	})

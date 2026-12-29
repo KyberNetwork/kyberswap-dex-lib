@@ -1,7 +1,6 @@
 package uniswapv3
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 
@@ -12,13 +11,13 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
 	V3Pool *Pool
-	pool.Pool
+	pool.Sim
+	swapFee           int64
 	Gas               Gas
 	tickMin           int
 	tickMax           int
@@ -31,7 +30,7 @@ type PoolSimulator struct {
 	// odys-fun launch guard: the launched token's current per-tx cap, set only while its
 	// restriction window is active (see forks/odys-fun.Guard)
 	maxTxToken  string
-	maxTxAmount *big.Int
+	maxTxAmount *uint256.Int
 
 	// stateBlock is Extra.StateBlock. It stays out of the msgpack encoding (a positional array, so a new
 	// encoded field would break snapshots written by another version): a decoded simulator has no
@@ -72,16 +71,6 @@ func NewPoolSimulatorWithExtra(entityPool entity.Pool,
 		return nil, ErrNoState
 	}
 
-	swapFee := big.NewInt(int64(entityPool.SwapFee))
-	tokens := make([]string, 2)
-	reserves := make([]*big.Int, 2)
-	if len(entityPool.Reserves) == 2 && len(entityPool.Tokens) == 2 {
-		tokens[0] = entityPool.Tokens[0].Address
-		reserves[0] = bignumber.NewBig10(entityPool.Reserves[0])
-		tokens[1] = entityPool.Tokens[1].Address
-		reserves[1] = bignumber.NewBig10(entityPool.Reserves[1])
-	}
-
 	v3Ticks := make([]TickU256, 0, len(extra.Ticks))
 
 	// Ticks are sorted from the pool service, so we don't have to do it again here.
@@ -90,11 +79,7 @@ func NewPoolSimulatorWithExtra(entityPool entity.Pool,
 		if t.LiquidityGross.IsZero() {
 			continue
 		}
-		v3Ticks = append(v3Ticks, TickU256{
-			Index:          t.Index,
-			LiquidityGross: t.LiquidityGross,
-			LiquidityNet:   t.LiquidityNet,
-		})
+		v3Ticks = append(v3Ticks, t)
 	}
 
 	// if the tick list is empty, the pool should be ignored
@@ -128,16 +113,21 @@ func NewPoolSimulatorWithExtra(entityPool entity.Pool,
 		tickMax = v3Ticks[len(v3Ticks)-1].Index
 	}
 
+	base, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	// token addresses as given, not lowercased
+	base.Info.Tokens = []string{"", ""}
+	if len(entityPool.Reserves) == 2 && len(entityPool.Tokens) == 2 {
+		base.Info.Tokens = []string{entityPool.Tokens[0].Address, entityPool.Tokens[1].Address}
+	} else {
+		base.Info.Reserves = make([]uint256.Int, 2)
+	}
+
 	sim := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			SwapFee:     swapFee,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      tokens,
-			Reserves:    reserves,
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                base,
+		swapFee:            int64(entityPool.SwapFee),
 		V3Pool:             v3Pool,
 		Gas:                gasForExchange(entityPool.Exchange),
 		tickMin:            tickMin,
@@ -184,9 +174,9 @@ func (p *PoolSimulator) CalcAmtInWithPriceLimit(params pool.CalcAmtInParams,
 		return nil, ErrInvalidToken
 	} else if p.isBuyRestricted(tokenOut) {
 		return nil, ErrBuyRestricted
-	} else if cmpU256Big(&tokenAmountOut.Amount, p.Info.Reserves[tokenOutIndex]) > 0 {
+	} else if tokenAmountOut.Amount.Gt(&p.Info.Reserves[tokenOutIndex]) {
 		return nil, ErrInsufficientBalance
-	} else if p.exceedsMaxTxU256(tokenOut, &tokenAmountOut.Amount) {
+	} else if p.exceedsMaxTx(tokenOut, &tokenAmountOut.Amount) {
 		return nil, ErrMaxTxExceeded
 	}
 
@@ -198,7 +188,7 @@ func (p *PoolSimulator) CalcAmtInWithPriceLimit(params pool.CalcAmtInParams,
 		return nil, err
 	} else if !p.allowEmptyTicks && result.AmountCalculated.Sign() <= 0 {
 		return nil, ErrZeroAmount
-	} else if p.exceedsMaxTxU256(tokenIn, &result.AmountCalculated) {
+	} else if p.exceedsMaxTx(tokenIn, &result.AmountCalculated) {
 		return nil, ErrMaxTxExceeded
 	}
 
@@ -244,7 +234,7 @@ func (p *PoolSimulator) CalcAmtOutWithPriceLimit(params pool.CalcAmtOutParams,
 		return nil, ErrInvalidToken
 	} else if p.isBuyRestricted(tokenOut) {
 		return nil, ErrBuyRestricted
-	} else if p.exceedsMaxTxU256(tokenIn, &tokenAmountIn.Amount) {
+	} else if p.exceedsMaxTx(tokenIn, &tokenAmountIn.Amount) {
 		return nil, ErrMaxTxExceeded
 	}
 
@@ -255,9 +245,9 @@ func (p *PoolSimulator) CalcAmtOutWithPriceLimit(params pool.CalcAmtOutParams,
 	} else if !p.allowEmptyTicks && result.AmountCalculated.Sign() <= 0 {
 		return nil, ErrZeroAmount
 	}
-	if cmpU256Big(&result.AmountCalculated, p.Info.Reserves[tokenOutIndex]) > 0 {
+	if result.AmountCalculated.Gt(&p.Info.Reserves[tokenOutIndex]) {
 		return nil, ErrInsufficientBalance
-	} else if p.exceedsMaxTxU256(tokenOut, &result.AmountCalculated) {
+	} else if p.exceedsMaxTx(tokenOut, &result.AmountCalculated) {
 		return nil, ErrMaxTxExceeded
 	}
 
@@ -303,44 +293,22 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	p.V3Pool.SqrtRatioX96.Set(si.NextStateSqrtRatioX96)
 	p.V3Pool.Liquidity.Set(&si.NextStateLiquidity)
 	p.V3Pool.TickCurrent = si.NextStateTickCurrent
-	tokenAmtIn, tokenAmtOut := params.TokenAmountIn, params.TokenAmountOut
-	if p.GetTokenIndex(tokenAmtIn.Token) == 0 {
-		p.Info.Reserves = []*big.Int{new(big.Int).Add(p.Info.Reserves[0], tokenAmtIn.Amount.ToBig()),
-			new(big.Int).Sub(p.Info.Reserves[1], tokenAmtOut.Amount.ToBig())}
-	} else {
-		p.Info.Reserves = []*big.Int{new(big.Int).Sub(p.Info.Reserves[0], tokenAmtOut.Amount.ToBig()),
-			new(big.Int).Add(p.Info.Reserves[1], tokenAmtIn.Amount.ToBig())}
+	inIdx, outIdx := 1, 0
+	if p.GetTokenIndex(params.TokenAmountIn.Token) == 0 {
+		inIdx, outIdx = 0, 1
 	}
-}
-
-func (p *PoolSimulator) GetReserves() []uint256.Int {
-	out := make([]uint256.Int, len(p.Info.Reserves))
-	for i, r := range p.Info.Reserves {
-		out[i] = *reserveToU256(r)
+	// Copy on write: simulators embedding this one copy it shallowly in CloneState.
+	p.Info.Reserves = slices.Clone(p.Info.Reserves)
+	in, out := &p.Info.Reserves[inIdx], &p.Info.Reserves[outIdx]
+	in.Add(in, &params.TokenAmountIn.Amount)
+	if _, underflow := out.SubOverflow(out, &params.TokenAmountOut.Amount); underflow {
+		out.Clear()
 	}
-	return out
-}
-
-// CalcLimit returns nil: uniswap-v3 pools have no shared inventory limit.
-func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
-	return nil
-}
-
-// reserveToU256 converts a reserve. A nil, negative, or oversized reserve becomes zero.
-func reserveToU256(b *big.Int) *uint256.Int {
-	if b == nil || b.Sign() < 0 {
-		return new(uint256.Int)
-	}
-	u, overflow := uint256.FromBig(b)
-	if overflow {
-		return new(uint256.Int)
-	}
-	return u
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, _ string) any {
 	return PoolMeta{
-		SwapFee:     uint32(p.Info.SwapFee.Int64()),
+		SwapFee:     uint32(p.swapFee),
 		PriceLimit:  p.GetSqrtPriceLimit(tokenIn == p.Info.Tokens[0]),
 		BlockNumber: p.Info.BlockNumber,
 
@@ -358,32 +326,14 @@ func (p *PoolSimulator) isBuyRestricted(tokenOut string) bool {
 }
 
 // exceedsMaxTx reports whether amount, moved on the launched token's leg of the swap
-// (whichever side that is - see the two CalcAmountOut/In call sites), would revert against
+// (whichever side that is - see the CalcAmtOut/In call sites), would revert against
 // OdysToken's maxTx() launch guard.
-func (p *PoolSimulator) exceedsMaxTx(token string, amount *big.Int) bool {
-	return p.maxTxAmount != nil && strings.EqualFold(token, p.maxTxToken) && amount.Cmp(p.maxTxAmount) > 0
-}
-
-// exceedsMaxTxU256 is exceedsMaxTx for a uint256 amount; it returns the same result.
-func (p *PoolSimulator) exceedsMaxTxU256(token string, amount *uint256.Int) bool {
-	return p.maxTxAmount != nil && strings.EqualFold(token, p.maxTxToken) && cmpU256Big(amount, p.maxTxAmount) > 0
-}
-
-// cmpU256Big returns u.Cmp(b) exactly, without allocating. A negative b is below every uint256,
-// and a b above 2^256-1 is above every uint256.
-func cmpU256Big(u *uint256.Int, b *big.Int) int {
-	if b.Sign() < 0 {
-		return 1
-	}
-	var z uint256.Int
-	if z.SetFromBig(b) {
-		return -1
-	}
-	return u.Cmp(&z)
+func (p *PoolSimulator) exceedsMaxTx(token string, amount *uint256.Int) bool {
+	return p.maxTxAmount != nil && strings.EqualFold(token, p.maxTxToken) && amount.Gt(p.maxTxAmount)
 }
 
 func (p *PoolSimulator) CanSwapTo(address string) []string {
-	out := p.Pool.CanSwapTo(address)
+	out := p.Sim.CanSwapTo(address)
 	if p.buyRestrictedToken == "" {
 		return out
 	}

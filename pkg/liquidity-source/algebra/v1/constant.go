@@ -1,8 +1,6 @@
 package algebrav1
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -38,8 +36,7 @@ const (
 )
 
 var (
-	COMMUNITY_FEE_DENOMINATOR        = uint256.NewInt(1000)
-	COMMUNITY_FEE_DENOMINATOR_BIGINT = big.NewInt(1000)
+	COMMUNITY_FEE_DENOMINATOR = uint256.NewInt(1000)
 
-	slot3 = common.BigToHash(big.NewInt(3))
+	slot3 = common.Hash{31: 3}
 )

@@ -3,7 +3,6 @@ package hermes
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -13,6 +12,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	v3Utils "github.com/KyberNetwork/uniswapv3-sdk-uint256/utils"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
@@ -68,8 +68,8 @@ func tickBounds(extraJSON string) (lower, upper uint256.Int) {
 type poolKey struct {
 	Currency0   common.Address
 	Currency1   common.Address
-	Fee         *big.Int
-	TickSpacing *big.Int
+	Fee         uint32
+	TickSpacing int32
 	Hooks       common.Address
 }
 
@@ -122,9 +122,9 @@ func mainID(k *poolKey) common.Hash {
 	var v uint256.Int
 	copy(buf[12:32], k.Currency0[:])
 	copy(buf[44:64], k.Currency1[:])
-	v.SetFromBig(k.Fee)
+	v.SetUint64(uint64(k.Fee))
 	v.WriteToArray32((*[32]byte)(buf[64:96]))
-	v.SetFromBig(k.TickSpacing) // two's complement for a negative spacing
+	(*int256.Int)(&v).SetInt64(int64(k.TickSpacing)) // two's complement for a negative spacing
 	v.WriteToArray32((*[32]byte)(buf[96:128]))
 	copy(buf[140:160], k.Hooks[:])
 	return crypto.Keccak256Hash(buf[:])

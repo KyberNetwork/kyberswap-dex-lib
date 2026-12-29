@@ -2,10 +2,10 @@ package nabla
 
 import (
 	"math"
-	"math/big"
 	"slices"
 	"time"
 
+	bti256 "github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
@@ -13,7 +13,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	i256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/int256"
 )
 
@@ -22,7 +21,7 @@ var _ = pool.RegisterFactory(DexType, func(params pool.FactoryParams) (*PoolSimu
 })
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	decimals []uint8
 }
@@ -41,21 +40,21 @@ func NewPoolSimulatorWith(ep entity.Pool, maxAge time.Duration) (*PoolSimulator,
 		return nil, ErrStalePrice
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+	// keep the entity's token casing
+	sim.Info.Tokens = lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(item string, _ int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:      sim,
 		Extra:    extra,
 		decimals: lo.Map(ep.Tokens, func(item *entity.PoolToken, _ int) uint8 { return item.Decimals }),
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
 		tokenIn  = params.TokenAmountIn.Token
 		tokenOut = params.TokenOut
@@ -65,7 +64,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	amountIn := int256.MustFromBig(params.TokenAmountIn.Amount)
+	amountIn := new(int256.Int)
+	if err := bti256.SafeConvertToInt256(&params.TokenAmountIn.Amount, amountIn); err != nil {
+		return nil, err
+	}
 	amountOut, swapInfo, err := sell(s.Pools[idxIn], s.Pools[idxOut], amountIn, s.decimals[idxIn], s.decimals[idxOut])
 	if err != nil {
 		return nil, err
@@ -74,16 +76,12 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if amountOut.Gt(s.Pools[idxOut].State.Reserve) {
 		return nil, ErrInsufficientReserves
 	}
+	if amountOut.Sign() < 0 {
+		return nil, ErrZeroSwap
+	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: bignumber.ZeroBI,
-		},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *bti256.UnsafeToUInt256(amountOut)},
 		SwapInfo: SwapInfo{
 			frPoolNewState: swapInfo.frPoolNewState,
 			toPoolNewState: swapInfo.toPoolNewState,
@@ -208,7 +206,7 @@ func sell(fr, to NablaPool, amountIn *int256.Int, frDecimals, toDecimals uint8) 
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		logger.Warnf("failed to update balance for nabla pool")
@@ -234,7 +232,7 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return Meta{BlockNumber: s.Info.BlockNumber}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Pools = slices.Clone(s.Pools)
 	return &cloned

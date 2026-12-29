@@ -1,25 +1,27 @@
 package primeeth
 
 import (
-	"math/big"
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 	"github.com/goccy/go-json"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	paused              bool
-	totalAssetDeposit   *big.Int
-	depositLimitByAsset *big.Int
-	minAmountToDeposit  *big.Int
-	primeETHPrice       *big.Int
+	totalAssetDeposit   *uint256.Int
+	depositLimitByAsset *uint256.Int
+	minAmountToDeposit  *uint256.Int
+	primeETHPrice       *uint256.Int
 
 	gas Gas
 }
@@ -32,15 +34,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:                 sim,
 		paused:              extra.Paused,
 		totalAssetDeposit:   extra.TotalAssetDeposit,
 		depositLimitByAsset: extra.DepositLimitByAsset,
@@ -50,7 +51,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if s.paused {
 		return nil, ErrPoolPaused
 	}
@@ -63,7 +64,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidTokenOut
 	}
 
-	primeETHAmount, err := s._beforeDeposit(params.TokenAmountIn.Amount)
+	primeETHAmount, err := s._beforeDeposit(&params.TokenAmountIn.Amount)
 	if err != nil {
 		return nil, err
 	}
@@ -72,16 +73,17 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	// IPrimeETH(primeETH).mint(msg.sender, amount);
 	// PrimeStakedETH.mint(amount) rate is 1:1
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: primeETHAmount},
-		Fee:            &pool.TokenAmount{Token: params.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: *primeETHAmount},
 		Gas:            s.gas.Deposit,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	s.totalAssetDeposit = new(big.Int).Add(s.totalAssetDeposit, params.TokenAmountIn.Amount)
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	s.totalAssetDeposit = new(uint256.Int).Add(s.totalAssetDeposit, &params.TokenAmountIn.Amount)
 }
+
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return PoolMeta{
@@ -113,34 +115,34 @@ func (s *PoolSimulator) SwapReturnNativeOut(_, tokenOut string, chainId valueobj
 	return valueobject.IsWrappedNative(tokenOut, chainId)
 }
 
-func (s *PoolSimulator) _beforeDeposit(depositAmount *big.Int) (*big.Int, error) {
-	if depositAmount.Cmp(bignumber.ZeroBI) == 0 || depositAmount.Cmp(s.minAmountToDeposit) < 0 {
+func (s *PoolSimulator) _beforeDeposit(depositAmount *uint256.Int) (*uint256.Int, error) {
+	if depositAmount.IsZero() || depositAmount.Lt(s.minAmountToDeposit) {
 		return nil, ErrInvalidAmountToDeposit
 	}
 
-	if depositAmount.Cmp(s.getAssetCurrentLimit()) > 0 {
+	if depositAmount.Gt(s.getAssetCurrentLimit()) {
 		return nil, ErrMaximumDepositLimitReached
 	}
 
-	primeETHAmount := s.getMintAmount(depositAmount)
-
-	if primeETHAmount.Cmp(bignumber.ZeroBI) < 0 {
-		return nil, ErrMinimumAmountToReceiveNotMet
-	}
-
-	return primeETHAmount, nil
+	return s.getMintAmount(depositAmount)
 }
 
-func (s *PoolSimulator) getAssetCurrentLimit() *big.Int {
-	if s.totalAssetDeposit.Cmp(s.depositLimitByAsset) > 0 {
-		return bignumber.ZeroBI
+func (s *PoolSimulator) getAssetCurrentLimit() *uint256.Int {
+	if s.totalAssetDeposit.Gt(s.depositLimitByAsset) {
+		return big256.U0
 	}
-	assetCurrentLimit := new(big.Int).Sub(s.depositLimitByAsset, s.totalAssetDeposit)
-	return assetCurrentLimit
+	return new(uint256.Int).Sub(s.depositLimitByAsset, s.totalAssetDeposit)
 }
 
-func (s *PoolSimulator) getMintAmount(amount *big.Int) *big.Int {
+func (s *PoolSimulator) getMintAmount(amount *uint256.Int) (*uint256.Int, error) {
 	// primeEthAmount = (amount * lrtOracle.getAssetPrice(asset)) / lrtOracle.primeETHPrice();
 	// lrtOracle.getAssetPrice(WETH) = 10^18
-	return new(big.Int).Div(new(big.Int).Mul(amount, bignumber.BONE), s.primeETHPrice)
+	if s.primeETHPrice.IsZero() {
+		return nil, number.ErrDivByZero
+	}
+	mintAmount, overflow := new(uint256.Int).MulDivOverflow(amount, big256.BONE, s.primeETHPrice)
+	if overflow {
+		return nil, number.ErrOverflow
+	}
+	return mintAmount, nil
 }

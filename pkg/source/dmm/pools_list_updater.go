@@ -2,7 +2,6 @@ package dmm
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -41,7 +41,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		}
 	}
 
-	var lengthBI *big.Int
+	var length *uint256.Int
 
 	getNumPoolsRequest := d.ethrpcClient.NewRequest()
 	getNumPoolsRequest.AddCall(&ethrpc.Call{
@@ -49,14 +49,14 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		Target: d.config.FactoryAddress,
 		Method: factoryMethodAllPoolsLength,
 		Params: nil,
-	}, []any{&lengthBI})
+	}, []any{&length})
 
 	if _, err := getNumPoolsRequest.Call(); err != nil {
 		logger.Errorf("failed to get number of pairs from factory, err: %v", err)
 		return nil, metadataBytes, err
 	}
 
-	totalNumberOfPools := int(lengthBI.Int64())
+	totalNumberOfPools := int(length.Uint64())
 
 	currentOffset := metadata.Offset
 	batchSize := d.config.NewPoolLimit
@@ -75,7 +75,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			ABI:    dmmFactoryABI,
 			Target: d.config.FactoryAddress,
 			Method: factoryMethodGetPool,
-			Params: []any{big.NewInt(int64(currentOffset + j))},
+			Params: []any{uint256.NewInt(uint64(currentOffset + j))},
 		}, []any{&pairAddresses[j]})
 	}
 

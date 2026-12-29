@@ -2,7 +2,6 @@ package umbraedamm
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -36,8 +36,8 @@ func (t *PoolTracker) GetNewPoolState(
 
 	var (
 		reserves struct {
-			ReserveX *big.Int
-			ReserveY *big.Int
+			ReserveX *uint256.Int
+			ReserveY *uint256.Int
 		}
 		feeBps   uint16
 		feeToken common.Address
@@ -51,6 +51,9 @@ func (t *PoolTracker) GetNewPoolState(
 		TryBlockAndAggregate()
 	if err != nil {
 		return p, err
+	}
+	if reserves.ReserveX == nil || reserves.ReserveY == nil {
+		return p, ErrInvalidReserve
 	}
 
 	extraBytes, err := json.Marshal(Extra{

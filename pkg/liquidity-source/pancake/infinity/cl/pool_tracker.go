@@ -10,17 +10,20 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"github.com/sourcegraph/conc/pool"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -41,8 +44,6 @@ type PoolTracker struct {
 	graphqlClient *graphqlpkg.Client
 	lensGuard     *ephemeral.Guard
 }
-
-var poolFilterer = lo.Must(abi.NewPancakeInfinityPoolManagerFilterer(common.Address{}, nil))
 
 func NewPoolTracker(
 	config *Config,
@@ -146,6 +147,7 @@ func (t *PoolTracker) fetchOnchainState(
 func (t *PoolTracker) resolveHookState(
 	ctx context.Context, hook Hook, hookParam *HookParam, result *FetchRPCResult, ticks []Tick,
 ) ([]Tick, error) {
+	// v4 estimate: EstimateReservesFromTicksU256 truncates in float64 and drifts from it
 	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
 	hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
 
@@ -168,7 +170,7 @@ func (t *PoolTracker) resolveHookState(
 	}
 	hookParam.Pool.Exchange = hook.GetExchange()
 	if h, ok := hook.(HookWithTicks); ok {
-		result.Liquidity, ticks = h.Ticks(int(result.Slot0.Tick.Int64()))
+		result.Liquidity, ticks = h.Ticks(int(result.Slot0.Tick))
 		reserve0, reserve1 = uniswapv4.EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
 		hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
 	}
@@ -205,10 +207,9 @@ func rescaleNativeReserves(chainID valueobject.ChainID, p *entity.Pool) entity.P
 		return reserves
 	}
 	for i, isNative := range staticExtra.IsNative {
-		if isNative && i < len(reserves) {
-			amount, ok := new(big.Int).SetString(reserves[i], 10)
-			if ok {
-				reserves[i] = valueobject.WrapNativeAmount(chainID, amount).String()
+		if isNative && i < len(reserves) && chainID == valueobject.ChainIDArc {
+			if amount, err := uint256.FromDecimal(reserves[i]); err == nil {
+				reserves[i] = amount.Div(amount, arcNativeScale).Dec()
 			}
 		}
 	}
@@ -382,7 +383,7 @@ func (t *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, para
 		}).Error("failed to fetch data from RPC")
 		return entity.Pool{}, 0, err
 	}
-	if rpcData.Liquidity.Cmp(snap.liquidity) != 0 || rpcData.Slot0.Tick.Int64() != int64(snap.tick) {
+	if !rpcData.Liquidity.Eq(snap.liquidity) || int(rpcData.Slot0.Tick) != snap.tick {
 		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: RPC and lens disagree on liquidity or tick",
 			p.Address, snap.block)
 	}
@@ -486,10 +487,10 @@ func (t *PoolTracker) getPoolTicks(ctx context.Context, poolAddress string) ([]t
 
 type rpcTick struct {
 	Data struct {
-		LiquidityGross        *big.Int
-		LiquidityNet          *big.Int
-		FeeGrowthOutside0X128 *big.Int
-		FeeGrowthOutside1X128 *big.Int
+		LiquidityGross        *uint256.Int
+		LiquidityNet          *int256.Int
+		FeeGrowthOutside0X128 *uint256.Int
+		FeeGrowthOutside1X128 *uint256.Int
 	}
 }
 
@@ -527,7 +528,7 @@ func (t *PoolTracker) getPoolTicksFromRPC(
 			ABI:    shared.CLPoolManagerABI,
 			Target: t.config.CLPoolManagerAddress,
 			Method: shared.CLPoolManagerMethodGetPoolTickInfo,
-			Params: []any{common.HexToHash(p.Address), big.NewInt(tickIdx)},
+			Params: []any{common.HexToHash(p.Address), int32(tickIdx)},
 		}, []any{&rpcTicks[i]})
 	}
 
@@ -555,15 +556,15 @@ func (t *PoolTracker) getPoolTicksFromRPC(
 			// changed, use new value
 			combined = append(combined, ticklens.TickResp{
 				TickIdx:        strconv.FormatInt(tIdx, 10),
-				LiquidityGross: tick.Data.LiquidityGross.String(),
-				LiquidityNet:   tick.Data.LiquidityNet.String(),
+				LiquidityGross: tick.Data.LiquidityGross.Dec(),
+				LiquidityNet:   tick.Data.LiquidityNet.Dec(),
 			})
 		} else {
 			// use old value
 			combined = append(combined, ticklens.TickResp{
 				TickIdx:        strconv.Itoa(t.Index),
-				LiquidityGross: t.LiquidityGross.String(),
-				LiquidityNet:   t.LiquidityNet.String(),
+				LiquidityGross: t.LiquidityGross.Dec(),
+				LiquidityNet:   t.LiquidityNet.Dec(),
 			})
 		}
 	}
@@ -580,13 +581,13 @@ func (t *PoolTracker) getPoolTicksFromRPC(
 }
 
 func transformTickRespToTick(tickResp ticklens.TickResp) (Tick, error) {
-	liquidityGross, ok := new(big.Int).SetString(tickResp.LiquidityGross, 10)
-	if !ok {
+	liquidityGross, err := uint256.FromDecimal(tickResp.LiquidityGross)
+	if err != nil {
 		return Tick{}, fmt.Errorf("can not convert liquidityGross string to bigInt, tick: %v", tickResp.TickIdx)
 	}
 
-	liquidityNet, ok := new(big.Int).SetString(tickResp.LiquidityNet, 10)
-	if !ok {
+	liquidityNet, err := int256.FromDec(tickResp.LiquidityNet)
+	if err != nil {
 		return Tick{}, fmt.Errorf("can not convert liquidityNet string to bigInt, tick: %v", tickResp.TickIdx)
 	}
 
@@ -777,8 +778,11 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 
 		switch event.Topics[0] {
 		case shared.CLPoolManagerABI.Events["ModifyLiquidity"].ID:
-			modifyLiquidity, err := poolFilterer.ParseModifyLiquidity(event)
-			if err != nil {
+			if len(event.Data) == 0 { // UnpackLog skips empty data, which would leave the integers zero
+				return nil, uniswapv3.ErrMalformedLog
+			}
+			var modifyLiquidity modifyLiquidityEvent
+			if err := ethabi.UnpackLog(&shared.CLPoolManagerABI, &modifyLiquidity, "ModifyLiquidity", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -791,8 +795,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   modifyLiquidity,
 			}).Debug("decode ModifyLiquidity event")
 
-			tickSet[int(modifyLiquidity.TickLower.Int64())] = struct{}{}
-			tickSet[int(modifyLiquidity.TickUpper.Int64())] = struct{}{}
+			tickSet[int(modifyLiquidity.TickLower)] = struct{}{}
+			tickSet[int(modifyLiquidity.TickUpper)] = struct{}{}
 
 		default:
 			metrics.IncrUnprocessedEventTopic(DexType, event.Topics[0].Hex())
@@ -836,7 +840,7 @@ func (t *PoolTracker) queryRPCTicksByIndexes(
 func (t *PoolTracker) queryRPCTicksByChunk(
 	ctx context.Context, addr string, ticks []int, blockNumber uint64,
 ) ([]tickspkg.Tick, error) {
-	tickResponses := make([]TicksResp, len(ticks))
+	tickResponses := make([]rpcTick, len(ticks))
 	ticksRequest := t.ethrpcClient.NewRequest()
 	ticksRequest.SetContext(ctx)
 	if blockNumber > 0 {
@@ -850,7 +854,7 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 			ABI:    shared.CLPoolManagerABI,
 			Target: t.config.CLPoolManagerAddress,
 			Method: getPoolTickInfoMethod,
-			Params: []any{common.HexToHash(addr), big.NewInt(int64(tick))},
+			Params: []any{common.HexToHash(addr), int32(tick)},
 		}, []any{&tickResponses[id]})
 	}
 
@@ -955,7 +959,7 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 		return entityPoolTicks[i].Index < entityPoolTicks[j].Index
 	})
 
-	if rpcState.Slot0.SqrtPriceX96.Sign() == 0 {
+	if rpcState.Slot0.SqrtPriceX96.IsZero() {
 		l.Error("sqrtPriceX96 is 0")
 		return p, errors.New("sqrtPriceX96 is 0")
 	}

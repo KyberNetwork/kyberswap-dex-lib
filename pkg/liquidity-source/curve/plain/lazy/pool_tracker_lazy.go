@@ -9,10 +9,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/shared"
 	plain "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/plain"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/shared"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
@@ -58,8 +59,8 @@ func (t *PoolTracker) lazycall(
 	mainRegistryAddress := t.mainRegistryAddress()
 	numTokens := len(p.Tokens)
 	d := &rpcData{
-		balances:   make([]*big.Int, numTokens),
-		balancesV1: make([]*big.Int, numTokens),
+		balances:   make([]*uint256.Int, numTokens),
+		balancesV1: make([]*uint256.Int, numTokens),
 	}
 
 	r := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).

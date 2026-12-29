@@ -1,7 +1,6 @@
 package atokenswap
 
 import (
-	"math/big"
 	"slices"
 
 	"github.com/goccy/go-json"
@@ -11,11 +10,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	shortSymbols []string
 }
@@ -29,17 +27,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}
 
 	prefixLen := len(entityPool.Tokens[0].Symbol) - 4
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:   sim,
 		Extra: extra,
 		shortSymbols: lo.Map(entityPool.Tokens[1:], func(token *entity.PoolToken, _ int) string {
 			return token.Symbol[prefixLen:]
@@ -47,14 +41,14 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	// Check if contract is paused
 	if s.Paused {
 		return nil, ErrContractPaused
 	}
 
-	amountIn, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := &param.TokenAmountIn.Amount
+	if amountIn.IsZero() {
 		return nil, ErrInvalidAmountIn
 	}
 
@@ -81,25 +75,21 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: param.TokenOut, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: *amountOut},
 		Gas:            defaultGas,
 		SwapInfo:       SwapInfo{ShortSymbol: s.shortSymbols[idxOut-1]},
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (s *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	// Check if contract is paused
 	if s.Paused {
 		return nil, ErrContractPaused
 	}
 
-	if param.TokenAmountOut.Amount.Sign() <= 0 {
-		return nil, ErrInvalidAmountOut
-	}
-	amountOut, overflow := uint256.FromBig(param.TokenAmountOut.Amount)
-	if overflow {
+	amountOut := &param.TokenAmountOut.Amount
+	if amountOut.IsZero() {
 		return nil, ErrInvalidAmountOut
 	}
 
@@ -126,47 +116,33 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, ErrExcessiveSwapAmount
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: param.TokenIn, Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: param.TokenAmountOut.Token, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: param.TokenIn, Amount: *amountIn},
 		Gas:           defaultGas,
 		SwapInfo:      SwapInfo{ShortSymbol: s.shortSymbols[idxOut-1]},
 	}, nil
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	input, output := params.TokenAmountIn, params.TokenAmountOut
-	inputAmount, outputAmount := input.Amount, output.Amount
-
 	// Find which output token was swapped
 	idxOut := s.GetTokenIndex(output.Token)
 	if idxOut < 1 || idxOut-1 >= len(s.OutputStates) {
 		return // Invalid output token index
 	}
 
-	// Convert amounts to uint256
-	inputUint256, overflow := uint256.FromBig(inputAmount)
-	if overflow {
-		return
-	}
-	outputUint256, overflow := uint256.FromBig(outputAmount)
-	if overflow {
-		return
-	}
-
 	s.OutputStates = slices.Clone(s.OutputStates)
 	state := &s.OutputStates[idxOut-1]
 
-	// Update AvailableLiquidity (subtract output amount)
-	state.AvailableLiquidity = outputUint256.Sub(state.AvailableLiquidity, outputUint256)
-
-	// Update MaxSwap (subtract input amount)
-	state.MaxSwap = inputUint256.Sub(state.MaxSwap, inputUint256)
+	// Update AvailableLiquidity (subtract output amount) and MaxSwap (subtract input amount).
+	// New pointers: the old ones are shared with clones. The quote bounds both amounts.
+	state.AvailableLiquidity = new(uint256.Int).Sub(state.AvailableLiquidity, &output.Amount)
+	state.MaxSwap = new(uint256.Int).Sub(state.MaxSwap, &input.Amount)
 }
 
 func (s *PoolSimulator) CanSwapTo(address string) []string {

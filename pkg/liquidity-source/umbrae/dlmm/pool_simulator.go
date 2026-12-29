@@ -1,7 +1,6 @@
 package umbraedlmm
 
 import (
-	"math/big"
 	"sort"
 
 	"github.com/goccy/go-json"
@@ -10,11 +9,10 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	binStep          uint16
 	scaleX           *uint256.Int // 10^(18-decimalsX)
@@ -57,16 +55,14 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		binIndex[b.ID] = i
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
+
 	scaleY := pow10(18 - static.DecimalsY)
 	s := &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(r string, _ int) *big.Int { return bignumber.NewBig(r) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:              sim,
 		binStep:          static.BinStep,
 		scaleX:           pow10(18 - static.DecimalsX),
 		scaleY:           scaleY,
@@ -86,19 +82,19 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	return s, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn, indexOut := s.GetTokenIndex(param.TokenAmountIn.Token), s.GetTokenIndex(param.TokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, ErrInvalidToken
 	}
-	amountIn, overflow := uint256.FromBig(param.TokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := &param.TokenAmountIn.Amount
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmountIn
 	}
 
 	swapForY := indexIn == 0 // tokenX (index 0) in -> tokenY out
 
-	amountOut, fee, swapInfo, err := s.traverse(amountIn, swapForY)
+	amountOut, _, swapInfo, err := s.traverse(amountIn, swapForY)
 	if err != nil {
 		return nil, err
 	}
@@ -107,9 +103,8 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInsufficientOutput
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: param.TokenAmountIn.Token, Amount: fee.ToBig()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: *amountOut},
 		Gas:            defaultGas + int64(len(swapInfo.binUpdates))*gasPerBin,
 		SwapInfo:       swapInfo,
 	}, nil
@@ -267,7 +262,7 @@ func (s *PoolSimulator) workingBin(updates map[int]binUpdate, idx int) Bin {
 }
 
 // recordBinUpdate applies a bin's post-swap reserves (output reduced, input increased by the net
-// consumed) so UpdateBalance can replay them without recomputing. Fees never enter bin reserves in
+// consumed) so UpdateState can replay them without recomputing. Fees never enter bin reserves in
 // V2 — only the post-fee consumed input does.
 func (s *PoolSimulator) recordBinUpdate(updates map[int]binUpdate, idx int, outDelta, inDeltaNorm *uint256.Int, swapForY bool) {
 	cur := s.workingBin(updates, idx)
@@ -302,7 +297,7 @@ func (s *PoolSimulator) findNextActiveBin(current uint32, swapForY bool) (uint32
 	return 0, false
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -322,7 +317,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.bins = append([]Bin(nil), s.bins...)
 	// binIndex maps by ID -> index; indices are stable under copy-on-write reassign, safe to share.

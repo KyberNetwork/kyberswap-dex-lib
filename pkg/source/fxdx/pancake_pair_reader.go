@@ -2,11 +2,11 @@ package fxdx
 
 import (
 	"context"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/holiman/uint256"
 )
 
 type PancakePairReader struct {
@@ -28,8 +28,8 @@ func NewPancakePairReader(ethrpcClient *ethrpc.Client) *PancakePairReader {
 
 func (r *PancakePairReader) Read(ctx context.Context, address string) (*PancakePair, error) {
 	var reserves struct {
-		Reserve0           *big.Int
-		Reserve1           *big.Int
+		Reserve0           *uint256.Int
+		Reserve1           *uint256.Int
 		BlockTimestampLast uint32
 	}
 
@@ -48,7 +48,7 @@ func (r *PancakePairReader) Read(ctx context.Context, address string) (*PancakeP
 	}
 
 	return &PancakePair{
-		Reserves: []*big.Int{
+		Reserves: []*uint256.Int{
 			reserves.Reserve0,
 			reserves.Reserve1,
 		},

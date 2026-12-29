@@ -6,6 +6,7 @@ import (
 
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -57,7 +58,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 	// Track the last pool's CreatedAtTimestamp
 	var lastPoolIds []string
-	lastCreatedAtTimestamp := subgraphPools[numSubgraphPools-1].CreatedAtTimestamp.Int64()
+	lastCreatedAtTimestamp := int64(subgraphPools[numSubgraphPools-1].CreatedAtTimestamp.Uint64())
 
 	pools := make([]entity.Pool, 0, len(subgraphPools))
 	for _, p := range subgraphPools {
@@ -75,22 +76,21 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			Swappable: true,
 		}
 
-		publicAmountAvailableBI := p.PublicAmountAvailable
-		if publicAmountAvailableBI.Sign() <= 0 {
-			publicAmountAvailableBI.SetUint64(0)
+		publicAmountAvailable := new(uint256.Int)
+		if p.PublicAmountAvailable.Sign() > 0 {
+			publicAmountAvailable = (*uint256.Int)(p.PublicAmountAvailable)
 		}
-		p.PublicAmountAvailable = publicAmountAvailableBI
 
 		tokens := []*entity.PoolToken{&tokenNative, &tokenTarget}
-		reserves := []string{"0", p.PublicAmountAvailable.String()}
+		reserves := []string{"0", publicAmountAvailable.String()}
 
-		createdAtTimestamp := p.CreatedAtTimestamp.Int64()
+		createdAtTimestamp := int64(p.CreatedAtTimestamp.Uint64())
 
 		extra := Extra{
 			PoolStatus:            p.PoolStatus,
 			IsVisible:             p.IsVisible,
 			BoostPriceBps:         d.config.BoostPriceBps,
-			PublicAmountAvailable: publicAmountAvailableBI,
+			PublicAmountAvailable: publicAmountAvailable,
 		}
 		extraBytes, _ := json.Marshal(extra)
 
@@ -105,7 +105,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		}
 
 		pools = append(pools, newPool)
-		if p.CreatedAtTimestamp.Int64() == lastCreatedAtTimestamp {
+		if int64(p.CreatedAtTimestamp.Uint64()) == lastCreatedAtTimestamp {
 			lastPoolIds = append(lastPoolIds, p.ID)
 		}
 	}

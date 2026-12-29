@@ -3,8 +3,8 @@ package oortprop
 import (
 	"context"
 	"fmt"
-	"math/big"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -62,7 +62,7 @@ func (r *pinnedReader) batch(ctx context.Context, target common.Address, contrac
 		if c.param != nil {
 			args = []any{c.param}
 		}
-		data, err := contract.Pack(c.method, args...)
+		data, err := ethabi.Pack(contract, c.method, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -98,7 +98,7 @@ func (r *pinnedReader) eachID(ctx context.Context, pair common.Address, method s
 	for start := uint64(0); start < count; {
 		calls := make([]getter, min(32, count-start))
 		for i := range calls {
-			calls[i] = getter{method, new(big.Int).SetUint64(start + uint64(i) + 1)}
+			calls[i] = getter{method, uint256.NewInt(start + uint64(i) + 1)}
 		}
 		page, err := r.batch(ctx, pair, &pairABI, calls)
 		if err != nil {

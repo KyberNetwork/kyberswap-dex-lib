@@ -1,9 +1,8 @@
 package prismprop
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 // Pair is one element of getSupportedPairs()'s return. The order inside a
@@ -17,24 +16,24 @@ type Pair struct {
 type QuoteParams struct {
 	MsgSender common.Address
 	TxOrigin  common.Address
-	GasPrice  *big.Int
+	GasPrice  *uint256.Int
 	PathType  uint8 // 0 = swap, 1 = swapWithCallback
 }
 
 // BookLevel is a marginal (not cumulative) level; both amounts are in native
 // decimals, baseAmount in baseToken and quoteAmount in quoteToken.
 type BookLevel struct {
-	BaseAmount  *big.Int
-	QuoteAmount *big.Int
+	BaseAmount  *uint256.Int
+	QuoteAmount *uint256.Int
 }
 
 // BookSide lists levels best price first, already cut to vault inventory and
 // trade-size caps.
 type BookSide struct {
 	Levels             []BookLevel
-	OutputVaultBalance *big.Int
-	MinTradeSize       *big.Int
-	MaxTradeSize       *big.Int
+	OutputVaultBalance *uint256.Int
+	MinTradeSize       *uint256.Int
+	MaxTradeSize       *uint256.Int
 	Tif                uint64
 }
 

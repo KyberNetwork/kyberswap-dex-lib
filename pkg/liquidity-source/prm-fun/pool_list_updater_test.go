@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -18,7 +20,7 @@ func fixtureMarkets() []GetMemeResult {
 		m := &markets[i].Data
 		m.Token = common.BigToAddress(big.NewInt(int64(100 + i)))
 		m.Curve = common.BigToAddress(big.NewInt(int64(200 + i)))
-		m.GraduationDesk = big.NewInt(int64(4200000 + i))
+		m.GraduationDesk = uint256.NewInt(uint64(4200000 + i))
 	}
 	markets[1].Data.SubjectId = crypto.Keccak256Hash([]byte("premium.pair.PRM"))
 	markets[2].Data.SubjectId = crypto.Keccak256Hash([]byte("existing-stock-subject"))
@@ -36,7 +38,16 @@ func discoveryAnswer(markets []GetMemeResult, fail bool) func(common.Address, *a
 		case "getMeme":
 			for _, m := range markets {
 				if m.Data.Token == args[0].(common.Address) {
-					return []any{m.Data}, true
+					// geth's packer, behind the mock, takes big.Int for a uint256
+					d := m.Data
+					return []any{struct {
+						SubjectId      [32]byte
+						Token          common.Address
+						Curve          common.Address
+						Creator        common.Address
+						GraduationDesk *big.Int
+						CreatedAt      uint64
+					}{d.SubjectId, d.Token, d.Curve, d.Creator, d.GraduationDesk.ToBig(), d.CreatedAt}}, true
 				}
 			}
 		}
@@ -77,7 +88,7 @@ func TestDiscoveryAllPairsBackfillAndPaused(t *testing.T) {
 		var extra StaticExtra
 		require.NoError(t, json.Unmarshal([]byte(p.StaticExtra), &extra))
 		require.Equal(t, i == 0, extra.IsNativeQuote)
-		require.Equal(t, markets[i].Data.GraduationDesk.String(), extra.GraduationDesk)
+		require.Equal(t, markets[i].Data.GraduationDesk.Dec(), extra.GraduationDesk)
 	}
 	var m PoolsListUpdaterMetadata
 	require.NoError(t, json.Unmarshal(metadata, &m))
@@ -116,7 +127,7 @@ func TestDiscoveryArbitraryStockPair(t *testing.T) {
 		t.Run(pair, func(t *testing.T) {
 			markets := fixtureMarkets()[:1]
 			markets[0].Data.SubjectId = crypto.Keccak256Hash([]byte("future-stock-subject" + pair))
-			markets[0].Data.GraduationDesk = new(big.Int).Mul(big.NewInt(2532), big.NewInt(1e18))
+			markets[0].Data.GraduationDesk = new(uint256.Int).Mul(uint256.NewInt(2532), uint256.NewInt(1e18))
 			base := discoveryAnswer(markets, false)
 			client := mockClient(t, func(target common.Address, method *abi.Method, args []any) ([]any, bool) {
 				if method.Name == "deskToken" {
@@ -135,7 +146,7 @@ func TestDiscoveryArbitraryStockPair(t *testing.T) {
 			var extra StaticExtra
 			require.NoError(t, json.Unmarshal([]byte(pools[0].StaticExtra), &extra))
 			require.False(t, extra.IsNativeQuote)
-			require.Equal(t, markets[0].Data.GraduationDesk.String(), extra.GraduationDesk)
+			require.Equal(t, markets[0].Data.GraduationDesk.Dec(), extra.GraduationDesk)
 		})
 	}
 }

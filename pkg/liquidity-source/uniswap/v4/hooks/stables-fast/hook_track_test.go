@@ -138,7 +138,7 @@ func TestTrack_UnregisteredPoolIsTrackedAndFree(t *testing.T) {
 // models. Quoting it anyway would under-deliver by the difference, so Track refuses.
 func TestTrack_RejectsARateAboveTheCeiling(t *testing.T) {
 	recipient := common.HexToAddress("0x28569c1716EF81f307d666A1EC08bDAE92AC0373")
-	above := new(big.Int).Add(maxFeePips, big.NewInt(1))
+	above := new(big.Int).Add(maxFeePips.ToBig(), big.NewInt(1))
 	hook := &Hook{Hook: &uniswapv4.BaseHook{}}
 
 	_, err := hook.Track(context.Background(), trackParam(stubRPC(t, above, recipient)))
@@ -151,10 +151,10 @@ func TestTrack_AcceptsExactlyTheCeiling(t *testing.T) {
 	recipient := common.HexToAddress("0x28569c1716EF81f307d666A1EC08bDAE92AC0373")
 	hook := &Hook{Hook: &uniswapv4.BaseHook{}}
 
-	raw, err := hook.Track(context.Background(), trackParam(stubRPC(t, maxFeePips, recipient)))
+	raw, err := hook.Track(context.Background(), trackParam(stubRPC(t, maxFeePips.ToBig(), recipient)))
 	require.NoError(t, err)
 
 	var got Hook
 	require.NoError(t, json.Unmarshal(raw, &got))
-	assert.Equal(t, maxFeePips.Int64(), got.FeePips)
+	assert.Equal(t, int64(maxFeePips.Uint64()), got.FeePips)
 }

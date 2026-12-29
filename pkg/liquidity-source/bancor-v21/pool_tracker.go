@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -219,7 +220,7 @@ func (d *PoolTracker) filterStandardPoolConverters(
 // getAnchorCount gets the number of anchors
 // nolint: unused
 func (d *PoolTracker) getAnchorCount(ctx context.Context) (int, error) {
-	anchorCount := new(big.Int)
+	anchorCount := new(uint256.Int)
 	if _, err := d.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI:    converterRegistryABI,
 		Target: d.config.ConverterRegistry,
@@ -235,7 +236,7 @@ func (d *PoolTracker) buildUpdatedPool(
 	pool entity.Pool,
 	innerPools []entity.Pool,
 	anchors []common.Address,
-	reserveData [][]*big.Int,
+	reserveData [][]*uint256.Int,
 	fees []uint64,
 	feeOk []bool,
 	blockNumber *big.Int,
@@ -251,7 +252,7 @@ func (d *PoolTracker) buildUpdatedPool(
 	// 1. update inner pools fee and reserves, retaining only non-zero reserve pools
 	entityPoolByAnchor := make(map[string]*entity.Pool, len(innerPools))
 	filteredTokensByAnchor := make(map[string][]string, len(innerPools))
-	rawReserveByToken := make(map[string]*big.Int)
+	rawReserveByToken := make(map[string]*uint256.Int)
 
 	for i, innerPool := range innerPools {
 		if i >= len(feeOk) || !feeOk[i] {
@@ -261,7 +262,7 @@ func (d *PoolTracker) buildUpdatedPool(
 			continue
 		}
 		if reserveData[i][0] == nil || reserveData[i][1] == nil ||
-			reserveData[i][0].Sign() <= 0 || reserveData[i][1].Sign() <= 0 {
+			reserveData[i][0].IsZero() || reserveData[i][1].IsZero() {
 			continue
 		}
 
@@ -297,9 +298,9 @@ func (d *PoolTracker) buildUpdatedPool(
 		for j, tok := range innerPool.Tokens {
 			addr := strings.ToLower(tok.Address)
 			if prev, ok := rawReserveByToken[addr]; ok {
-				rawReserveByToken[addr] = new(big.Int).Add(prev, reserveData[i][j])
+				rawReserveByToken[addr] = new(uint256.Int).Add(prev, reserveData[i][j])
 			} else {
-				rawReserveByToken[addr] = new(big.Int).Set(reserveData[i][j])
+				rawReserveByToken[addr] = reserveData[i][j].Clone()
 			}
 		}
 	}
@@ -325,26 +326,26 @@ func (d *PoolTracker) buildUpdatedPool(
 	nativeAddr := strings.ToLower(valueobject.NativeAddress)
 	wrappedNative := strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDEthereum])
 
-	exposedReserveByToken := make(map[string]*big.Int, len(reachable))
+	exposedReserveByToken := make(map[string]*uint256.Int, len(reachable))
 	for tok := range reachable {
 		res := rawReserveByToken[tok]
-		if res == nil || res.Sign() <= 0 {
+		if res == nil || res.IsZero() {
 			continue
 		}
 		if tok == nativeAddr {
 			// Match PoolSimulator.toBancorToken: expose WETH with the higher of native ETH vs WETH reserve.
 			if prev, ok := exposedReserveByToken[wrappedNative]; !ok || res.Cmp(prev) > 0 {
-				exposedReserveByToken[wrappedNative] = new(big.Int).Set(res)
+				exposedReserveByToken[wrappedNative] = res.Clone()
 			}
 			continue
 		}
 		if tok == wrappedNative {
 			if prev, ok := exposedReserveByToken[wrappedNative]; !ok || res.Cmp(prev) > 0 {
-				exposedReserveByToken[wrappedNative] = new(big.Int).Set(res)
+				exposedReserveByToken[wrappedNative] = res.Clone()
 			}
 			continue
 		}
-		exposedReserveByToken[tok] = new(big.Int).Set(res)
+		exposedReserveByToken[tok] = res.Clone()
 	}
 
 	tokenAddrs := make([]string, 0, len(exposedReserveByToken))
@@ -443,8 +444,8 @@ func (d *PoolTracker) getFee(ctx context.Context, pools []entity.Pool) ([]uint64
 	return results, okFlags, nil
 }
 
-func (d *PoolTracker) getReservesFromRPCNode(ctx context.Context, pools []entity.Pool) ([][]*big.Int, *big.Int, error) {
-	reserves := make([][]*big.Int, len(pools))
+func (d *PoolTracker) getReservesFromRPCNode(ctx context.Context, pools []entity.Pool) ([][]*uint256.Int, *big.Int, error) {
+	reserves := make([][]*uint256.Int, len(pools))
 	getReservesRequest := d.ethrpcClient.NewRequest().SetContext(ctx)
 
 	type resCall struct {
@@ -453,7 +454,7 @@ func (d *PoolTracker) getReservesFromRPCNode(ctx context.Context, pools []entity
 	}
 	var calls []resCall
 	for i, pool := range pools {
-		reserves[i] = make([]*big.Int, len(pool.Tokens))
+		reserves[i] = make([]*uint256.Int, len(pool.Tokens))
 		for j, token := range pool.Tokens {
 			calls = append(calls, resCall{poolIdx: i, tokIdx: j})
 			getReservesRequest.AddCall(&ethrpc.Call{

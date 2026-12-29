@@ -5,8 +5,10 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -47,7 +49,7 @@ func testSequentialDispatch(t *testing.T, addr common.Address, vs []vector, init
 	s := initial
 	raw, err := json.Marshal(&s)
 	require.NoError(t, err)
-	extra := uniswapv4.Extra{Extra: &uniswapv3.Extra{Liquidity: s.Liquidity.ToBig(), SqrtPriceX96: s.SqrtPriceX96.ToBig(), TickSpacing: 60, Tick: n(int64(s.Tick)), Ticks: []uniswapv3.Tick{{Index: minTick, LiquidityGross: s.Liquidity.ToBig(), LiquidityNet: s.Liquidity.ToBig()}, {Index: maxTick, LiquidityGross: s.Liquidity.ToBig(), LiquidityNet: new(big.Int).Neg(s.Liquidity.ToBig())}}}, HookExtra: raw}
+	extra := uniswapv4.Extra{Extra: &uniswapv3.Extra{Liquidity: s.Liquidity.Clone(), SqrtPriceX96: s.SqrtPriceX96.Clone(), TickSpacing: 60, Tick: lo.ToPtr(int(s.Tick)), Ticks: []uniswapv3.Tick{{Index: minTick, LiquidityGross: s.Liquidity.Clone(), LiquidityNet: int256.MustFromBig(s.Liquidity.ToBig())}, {Index: maxTick, LiquidityGross: s.Liquidity.Clone(), LiquidityNet: int256.MustFromBig(new(big.Int).Neg(s.Liquidity.ToBig()))}}}, HookExtra: raw}
 	eb, err := json.Marshal(extra)
 	require.NoError(t, err)
 	se, err := json.Marshal(uniswapv4.StaticExtra{Fee: 3000, TickSpacing: 60, HooksAddress: addr})
@@ -75,7 +77,7 @@ func testSequentialDispatch(t *testing.T, addr common.Address, vs []vector, init
 		}
 		amount := pool.TokenAmount{Token: in, Amount: v.Input.ToBig()}
 		before := newHook(s).PoolState()
-		_, e := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: in, Amount: new(big.Int).Lsh(n(1), 128)}, out, nil)
+		_, e := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: in, Amount: new(big.Int).Lsh(big.NewInt(1), 128)}, out, nil)
 		require.Error(t, e)
 		result, e := testutil.CalcAmountOutNative(sim, amount, out, nil)
 		require.NoError(t, e)
@@ -84,11 +86,11 @@ func testSequentialDispatch(t *testing.T, addr common.Address, vs []vector, init
 		require.Equal(t, before.Liquidity, sim.V3Pool.Liquidity)
 		require.Equal(t, before.Tick, sim.V3Pool.TickCurrent)
 		for j := range before.Reserves {
-			require.Zero(t, before.Reserves[j].Cmp(sim.Info.Reserves[j]))
+			require.Zero(t, before.Reserves[j].Cmp(&sim.Info.Reserves[j]))
 		}
 		require.Equal(t, v.Output.Dec(), result.TokenAmountOut.Amount.String())
 		// CalcAmountIn reverses exact-in, so the vector's output needs at most its input
-		resIn, e := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{TokenIn: in, TokenAmountOut: pool.TokenAmount{Token: out, Amount: v.Output.ToBig()}})
+		resIn, e := testutil.CalcAmountInNative(sim, testutil.CalcAmountInParams{TokenIn: in, TokenAmountOut: pool.TokenAmount{Token: out, Amount: v.Output.ToBig()}})
 		require.NoError(t, e)
 		require.LessOrEqual(t, resIn.TokenAmountIn.Amount.Cmp(v.Input.ToBig()), 0)
 		require.Empty(t, sim.GetMetaInfo(in, out).(uniswapv4.PoolMetaInfo).HookData)
@@ -100,7 +102,7 @@ func testSequentialDispatch(t *testing.T, addr common.Address, vs []vector, init
 		require.Equal(t, expected.Liquidity, sim.V3Pool.Liquidity)
 		require.Equal(t, expected.Tick, sim.V3Pool.TickCurrent)
 		for j := range expected.Reserves {
-			require.Zero(t, expected.Reserves[j].Cmp(sim.Info.Reserves[j]))
+			require.Zero(t, expected.Reserves[j].Cmp(&sim.Info.Reserves[j]))
 		}
 	}
 	require.Equal(t, initial.SqrtPriceX96, original.V3Pool.SqrtRatioX96)

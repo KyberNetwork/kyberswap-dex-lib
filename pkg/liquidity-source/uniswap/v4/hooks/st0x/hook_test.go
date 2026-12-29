@@ -72,7 +72,7 @@ func TestPoolSimulatorWithMissingHookExtraReserves(t *testing.T) {
 	}
 	sim, err := uniswapv4.NewPoolSimulator(p, valueobject.ChainID(8453))
 	require.NoError(t, err)
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: token0, Amount: big.NewInt(10)}, TokenOut: token1}
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: token0, Amount: big.NewInt(10)}, TokenOut: token1}
 	for range 2 {
 		result, err := testutil.CalcAmountOutNative(sim, params.TokenAmountIn, params.TokenOut, nil)
 		require.NoError(t, err)

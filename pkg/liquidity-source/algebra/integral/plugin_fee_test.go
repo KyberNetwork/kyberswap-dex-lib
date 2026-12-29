@@ -52,21 +52,21 @@ func pluginFeePool(t *testing.T, mutate func(*Extra)) *PoolSimulator {
 	return sim
 }
 
-func quoteOut(sim *PoolSimulator, zeroToOne bool, amount int64) (*sourcePool.CalcAmountOutResult, error) {
+func quoteOut(sim *PoolSimulator, zeroToOne bool, amount int64) (*testutil.CalcAmountOutResult, error) {
 	in, out := pluginFeeToken0, pluginFeeToken1
 	if !zeroToOne {
 		in, out = out, in
 	}
-	return sim.CalcAmountOut(sourcePool.CalcAmountOutParams{
+	return sim.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: sourcePool.TokenAmount{Token: in, Amount: big.NewInt(amount)}, TokenOut: out})
 }
 
-func quoteIn(sim *PoolSimulator, zeroToOne bool, amount int64) (*sourcePool.CalcAmountInResult, error) {
+func quoteIn(sim *PoolSimulator, zeroToOne bool, amount int64) (*testutil.CalcAmountInResult, error) {
 	in, out := pluginFeeToken0, pluginFeeToken1
 	if !zeroToOne {
 		in, out = out, in
 	}
-	return sim.CalcAmountIn(sourcePool.CalcAmountInParams{
+	return sim.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: sourcePool.TokenAmount{Token: out, Amount: big.NewInt(amount)}, TokenIn: in})
 }
 
@@ -105,8 +105,8 @@ func TestUnknownPluginFeePricesWithFee(t *testing.T) {
 	require.NoError(t, err)
 	ref, err := quoteOut(want, true, amount)
 	require.NoError(t, err)
-	unknown.UpdateBalance(sourcePool.UpdateBalanceParams{SwapInfo: got.SwapInfo})
-	want.UpdateBalance(sourcePool.UpdateBalanceParams{SwapInfo: ref.SwapInfo})
+	unknown.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: got.SwapInfo})
+	want.UpdateBalance(testutil.UpdateBalanceParams{SwapInfo: ref.SwapInfo})
 	assert.Equal(t, uint16(10000), unknown.globalState.LastFee)
 	got, err = quoteOut(unknown, true, amount)
 	require.NoError(t, err)

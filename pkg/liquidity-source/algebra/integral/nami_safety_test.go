@@ -12,6 +12,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/algebra/integral/nami"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func namiSnapshotPool(t *testing.T, timestamp uint64) entity.Pool {
@@ -83,7 +84,7 @@ func TestNamiCachedQuoteExpiresWithoutRefresh(t *testing.T) {
 	require.NoError(t, decoder.Decode(&restored))
 	now += uint32(nami.MaxSnapshotAge) + 1
 	tokens := sim.GetTokens()
-	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1_000_000)}, TokenOut: tokens[1]})
+	_, err = sim.CalcAmountOut(testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1_000_000)}, TokenOut: tokens[1]})
 	require.ErrorIs(t, err, ErrNamiStaleSnapshot)
 	clone := sim.CloneState().(*PoolSimulator)
 	require.ErrorIs(t, clone.checkNamiSnapshot(), ErrNamiStaleSnapshot)
@@ -94,7 +95,7 @@ func TestNamiGasBudgetIsNotConsumedGas(t *testing.T) {
 	baseline := ps.CloneState().(*PoolSimulator)
 	baseline.globalState.PluginConfig = AFTER_SWAP_FLAG
 	tokens := baseline.GetTokens()
-	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1_000_000)}, TokenOut: tokens[1]}
+	params := testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1_000_000)}, TokenOut: tokens[1]}
 	q, err := baseline.CalcAmountOut(params)
 	require.NoError(t, err)
 	for _, tc := range []struct {

@@ -1,11 +1,12 @@
 package maplesyrup
 
 import (
+	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/erc4626"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/goccy/go-json"
-	"github.com/holiman/uint256"
 )
 
 type PoolSimulator struct {
@@ -36,29 +37,29 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if !s.active {
 		return nil, ErrNotActive
 	}
 
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
-	if new(uint256.Int).Add(amountIn, s.PoolSimulator.TotalAssets).Gt(s.liquidityCap) {
+	var total uint256.Int
+	if total.Add(&params.TokenAmountIn.Amount, s.PoolSimulator.TotalAssets).Gt(s.liquidityCap) {
 		return nil, ErrDepositGtLiqCap
 	}
 
-	return s.PoolSimulator.CalcAmountOut(params)
+	return s.PoolSimulator.CalcAmtOut(params)
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.MaxDeposit = new(uint256.Int).Set(s.MaxDeposit)
 	cloned.TotalAssets = new(uint256.Int).Set(s.TotalAssets)
 	return &cloned
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	s.PoolSimulator.UpdateBalance(params)
-	s.TotalAssets = new(uint256.Int).Add(s.TotalAssets, uint256.MustFromBig(params.TokenAmountIn.Amount))
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	s.PoolSimulator.UpdateState(params)
+	s.TotalAssets = new(uint256.Int).Add(s.TotalAssets, &params.TokenAmountIn.Amount)
 }
 
 func (s *PoolSimulator) GetApprovalAddress(_, _ string) string {

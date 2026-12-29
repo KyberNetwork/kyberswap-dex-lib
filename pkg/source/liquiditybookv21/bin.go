@@ -1,37 +1,27 @@
 package liquiditybookv21
 
-import (
-	"math/big"
-
-	"github.com/holiman/uint256"
-)
+import "github.com/holiman/uint256"
 
 type Bin struct {
-	ID       uint32   `json:"id"`
-	ReserveX *big.Int `json:"reserveX"`
-	ReserveY *big.Int `json:"reserveY"`
-}
-
-type BinU256 struct {
 	ID       uint32       `json:"id"`
 	ReserveX *uint256.Int `json:"reserveX"`
 	ReserveY *uint256.Int `json:"reserveY"`
 }
 
-func (b *BinU256) isEmptyForSwap(swapForX bool) bool {
+func (b *Bin) isEmptyForSwap(swapForX bool) bool {
 	if swapForX {
 		return b.ReserveX.IsZero()
 	}
 	return b.ReserveY.IsZero()
 }
 
-func (b *BinU256) isEmpty() bool {
+func (b *Bin) isEmpty() bool {
 	return b.ReserveX.IsZero() && b.ReserveY.IsZero()
 }
 
 // getAmounts writes into amountIn, amountOut and fee what a swap of amountsInLeft takes into the
 // bin at activeID, fee included, what it gets out of it, and the fee.
-func (b *BinU256) getAmounts(
+func (b *Bin) getAmounts(
 	parameters *parameters,
 	binStep uint16,
 	swapForY bool,
@@ -92,7 +82,7 @@ func (b *BinU256) getAmounts(
 	return nil
 }
 
-func (b *BinU256) getReserveOut(swapForX bool) *uint256.Int {
+func (b *Bin) getReserveOut(swapForX bool) *uint256.Int {
 	if swapForX {
 		return b.ReserveX
 	}
@@ -112,7 +102,7 @@ func (b *BinU256) getReserveOut(swapForX bool) *uint256.Int {
  * @param first Whether to decode as the first or second uint128
  * @return x The decoded uint128
  */
-func (b *BinU256) decode(first bool) *uint256.Int {
+func (b *Bin) decode(first bool) *uint256.Int {
 	if first {
 		return b.ReserveX
 	}

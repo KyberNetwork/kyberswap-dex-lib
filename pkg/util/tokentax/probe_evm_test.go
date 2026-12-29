@@ -144,7 +144,7 @@ type measured struct {
 }
 
 func (r probeResult) at(i int) measured {
-	return measured{r.Taxes[i].Status, r.Taxes[i].BuyBps.Int64(), r.Taxes[i].SellBps.Int64()}
+	return measured{r.Taxes[i].Status, int64(r.Taxes[i].BuyBps.Uint64()), int64(r.Taxes[i].SellBps.Uint64())}
 }
 
 // TestProbeEVM runs the embedded TokenTaxProbe creation code, as Track sends it, in an in-process

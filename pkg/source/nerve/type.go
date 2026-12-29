@@ -1,7 +1,7 @@
 package nerve
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 )
@@ -18,14 +18,14 @@ type PoolItem struct {
 }
 
 type SwapStorage struct {
-	InitialA           *big.Int
-	FutureA            *big.Int
-	InitialATime       *big.Int
-	FutureATime        *big.Int
-	SwapFee            *big.Int
-	AdminFee           *big.Int
-	DefaultDepositFee  *big.Int
-	DefaultWithdrawFee *big.Int
+	InitialA           *uint256.Int
+	FutureA            *uint256.Int
+	InitialATime       *uint256.Int
+	FutureATime        *uint256.Int
+	SwapFee            *uint256.Int
+	AdminFee           *uint256.Int
+	DefaultDepositFee  *uint256.Int
+	DefaultWithdrawFee *uint256.Int
 	Devaddr            common.Address
 	LpToken            common.Address
 }

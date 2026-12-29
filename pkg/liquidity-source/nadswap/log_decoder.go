@@ -3,8 +3,8 @@ package nadswap
 import (
 	"math/big"
 
+	"github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 )
@@ -23,26 +23,11 @@ func (d *LogDecoder) Decode(logs []types.Log, _ map[uint64]entity.BlockHeader) (
 		return ReserveData{}, nil, nil
 	}
 
-	event := pairABI.Events["Sync"]
-	unpacked, err := event.Inputs.Unpack(latest.Data)
-	if err != nil {
+	var rd ReserveData
+	if err := abi.UnpackIntoInterface(&pairABI, &rd, "Sync", latest.Data); err != nil {
 		return ReserveData{}, nil, err
 	}
-	if len(unpacked) != 2 {
-		return ReserveData{}, nil, nil
-	}
-	r0 := unpacked[0].(*big.Int)
-	r1 := unpacked[1].(*big.Int)
-
-	u0, overflow := uint256.FromBig(r0)
-	if overflow {
-		return ReserveData{}, nil, ErrOverflow
-	}
-	u1, overflow := uint256.FromBig(r1)
-	if overflow {
-		return ReserveData{}, nil, ErrOverflow
-	}
-	return ReserveData{Reserve0: u0, Reserve1: u1}, new(big.Int).SetUint64(latest.BlockNumber), nil
+	return rd, new(big.Int).SetUint64(latest.BlockNumber), nil
 }
 
 func (d *LogDecoder) findLatestSyncEvent(logs []types.Log) types.Log {

@@ -2,7 +2,6 @@ package odysfun
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -78,7 +77,7 @@ func (h *OdysFunHook) Track(ctx context.Context, param *uniswapv4.HookParam) (js
 			LaunchTime      uint64
 			Graduated       bool
 			InitialFeeBps   uint16
-			PlatformAccrued *big.Int
+			PlatformAccrued *uint256.Int
 			SettledFeeBps   uint16
 			SettleTimestamp uint64
 		}
@@ -109,7 +108,7 @@ func (h *OdysFunHook) Track(ctx context.Context, param *uniswapv4.HookParam) (js
 			LaunchTime      uint64
 			Graduated       bool
 			InitialFeeBps   uint16
-			PlatformAccrued *big.Int
+			PlatformAccrued *uint256.Int
 		}
 		req.AddCall(&ethrpc.Call{
 			ABI:    odysHookLegacyABI,
@@ -184,7 +183,7 @@ func (h *OdysFunHook) feeGrossUp(amount *uint256.Int) *uint256.Int {
 
 // specifiedIsETH reports whether BeforeSwapParams.AmountSpecified is ETH-denominated.
 // ETH is always currency0 for Elite pools, and AmountSpecified is amountIn for
-// CalcAmountOut or amountOut for CalcAmountIn, so it is the ETH leg exactly when:
+// CalcAmtOut or amountOut for CalcAmtIn, so it is the ETH leg exactly when:
 //   - CalcOut (amountIn specified) and ZeroForOne (ETH in, token out) -- a buy, or
 //   - !CalcOut (amountOut specified) and !ZeroForOne (token in, ETH out) -- a sell.
 func specifiedIsETH(params *uniswapv4.BeforeSwapParams) bool {
@@ -193,7 +192,7 @@ func specifiedIsETH(params *uniswapv4.BeforeSwapParams) bool {
 
 // BeforeSwap taxes the ETH leg when it is the specified amount (see specifiedIsETH); the
 // other leg -- the unspecified amount -- is taxed in AfterSwap instead. CalcOut (dex-lib's
-// CalcAmountOut, i.e. a fixed amountIn) mirrors OdysHook2's exactIn branch, which withholds
+// CalcAmtOut, i.e. a fixed amountIn) mirrors OdysHook2's exactIn branch, which withholds
 // the tax on top of that fixed amount; CalcIn (a fixed amountOut) mirrors its exactOut
 // branch, which grosses the pool-side amount up so the fixed amount is left untouched.
 func (h *OdysFunHook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {

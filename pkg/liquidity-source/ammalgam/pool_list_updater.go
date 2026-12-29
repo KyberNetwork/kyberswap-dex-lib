@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -84,7 +84,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, errors.New("negative Ammalgam discovery offset")
 	}
 
-	var total *big.Int
+	var total *uint256.Int
 	var beacon common.Address
 	initial, err := u.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{ABI: factoryABI, Target: u.config.FactoryAddress, Method: "allPairsLength"}, []any{&total}).
@@ -96,8 +96,8 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	if err := requireAllCallsSucceeded(initial, 2); err != nil {
 		return nil, metadataBytes, err
 	}
-	if initial.BlockNumber == nil || !initial.BlockNumber.IsUint64() || total == nil || !total.IsInt64() ||
-		total.Sign() < 0 || total.Int64() > int64(^uint(0)>>1) || !validPairAddress(beacon.Hex()) {
+	if initial.BlockNumber == nil || !initial.BlockNumber.IsUint64() || total == nil || !total.IsUint64() ||
+		total.Uint64() > uint64(^uint(0)>>1) || !validPairAddress(beacon.Hex()) {
 		return nil, metadataBytes, errors.New("invalid Ammalgam factory response")
 	}
 	blockNumber := initial.BlockNumber
@@ -106,7 +106,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, err
 	}
 
-	count := discoveryBatchSize(int(total.Int64()), metadata.Offset, u.config.NewPoolLimit)
+	count := discoveryBatchSize(int(total.Uint64()), metadata.Offset, u.config.NewPoolLimit)
 	if count == 0 {
 		return nil, metadataBytes, nil
 	}
@@ -115,7 +115,7 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	for i := range pairs {
 		req.AddCall(&ethrpc.Call{
 			ABI: factoryABI, Target: u.config.FactoryAddress, Method: "allPairs",
-			Params: []any{big.NewInt(int64(metadata.Offset + i))},
+			Params: []any{uint256.NewInt(uint64(metadata.Offset + i))},
 		}, []any{&pairs[i]})
 	}
 	pairResponse, err := req.TryAggregate()

@@ -13,6 +13,8 @@ var (
 	ErrVaultReserveExceedsPool             = errors.New("vault: reserve exceeds pool") // code: 50
 	ErrVaultPoolAmountLessThanBufferAmount = errors.New("vault: poolAmount < buffer")
 
+	ErrVaultInvalidTokenWeights = errors.New("vault: invalid total token weights")
+
 	ErrAmountOutZero = errors.New("amountOut is zero")
 
 	ErrVaultPriceFeedInvalidPriceFeed         = errors.New("vaultPriceFeed: invalid price feed")

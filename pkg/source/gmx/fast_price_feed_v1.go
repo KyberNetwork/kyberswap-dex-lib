@@ -1,19 +1,20 @@
 package gmx
 
 import (
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 )
 
 type FastPriceFeedV1 struct {
-	DisableFastPriceVoteCount *big.Int            `json:"disableFastPriceVoteCount,omitempty"`
-	IsSpreadEnabled           bool                `json:"isSpreadEnabled,omitempty"`
-	LastUpdatedAt             *big.Int            `json:"lastUpdatedAt,omitempty"`
-	MaxDeviationBasisPoints   *big.Int            `json:"maxDeviationBasisPoints,omitempty"`
-	MinAuthorizations         *big.Int            `json:"minAuthorizations,omitempty"`
-	PriceDuration             *big.Int            `json:"priceDuration,omitempty"`
-	VolBasisPoints            *big.Int            `json:"volBasisPoints,omitempty"`
-	Prices                    map[string]*big.Int `json:"prices,omitempty"`
+	DisableFastPriceVoteCount *uint256.Int            `json:"disableFastPriceVoteCount,omitempty"`
+	IsSpreadEnabled           bool                    `json:"isSpreadEnabled,omitempty"`
+	LastUpdatedAt             *uint256.Int            `json:"lastUpdatedAt,omitempty"`
+	MaxDeviationBasisPoints   *uint256.Int            `json:"maxDeviationBasisPoints,omitempty"`
+	MinAuthorizations         *uint256.Int            `json:"minAuthorizations,omitempty"`
+	PriceDuration             *uint256.Int            `json:"priceDuration,omitempty"`
+	VolBasisPoints            *uint256.Int            `json:"volBasisPoints,omitempty"`
+	Prices                    map[string]*uint256.Int `json:"prices,omitempty"`
 }
 
 func (pf *FastPriceFeedV1) GetVersion() int {
@@ -22,7 +23,7 @@ func (pf *FastPriceFeedV1) GetVersion() int {
 
 func NewFastPriceFeedV1() *FastPriceFeedV1 {
 	return &FastPriceFeedV1{
-		Prices: make(map[string]*big.Int),
+		Prices: make(map[string]*uint256.Int),
 	}
 }
 
@@ -37,29 +38,29 @@ const (
 	fastPriceFeedMethodV1VolBasisPoints            = "volBasisPoints"
 )
 
-func (pf *FastPriceFeedV1) GetPrice(token string, refPrice *big.Int, maximise bool) *big.Int {
-	if time.Now().Unix() > pf.LastUpdatedAt.Int64()+pf.PriceDuration.Int64() {
+func (pf *FastPriceFeedV1) GetPrice(token string, refPrice *uint256.Int, maximise bool) *uint256.Int {
+	if time.Now().Unix() > int64(pf.LastUpdatedAt.Uint64())+int64(pf.PriceDuration.Uint64()) {
 		return refPrice
 	}
 
 	fastPrice := pf.Prices[token]
-	if fastPrice.Sign() == 0 {
+	if fastPrice.IsZero() {
 		return refPrice
 	}
 
-	maxPrice := new(big.Int).Add(BasisPointsDivisor, pf.MaxDeviationBasisPoints)
-	maxPrice = maxPrice.Div(maxPrice.Mul(refPrice, maxPrice), BasisPointsDivisor)
-	minPrice := new(big.Int).Sub(BasisPointsDivisor, pf.MaxDeviationBasisPoints)
-	minPrice = minPrice.Div(minPrice.Mul(refPrice, minPrice), BasisPointsDivisor)
+	maxPrice := new(uint256.Int).Add(BasisPointsDivisor, pf.MaxDeviationBasisPoints)
+	maxPrice.Div(maxPrice.Mul(refPrice, maxPrice), BasisPointsDivisor)
+	minPrice := subBps(pf.MaxDeviationBasisPoints)
+	minPrice.Div(minPrice.Mul(refPrice, minPrice), BasisPointsDivisor)
 
 	if pf.favorFastPrice() {
 		if fastPrice.Cmp(minPrice) >= 0 && fastPrice.Cmp(maxPrice) <= 0 {
 			if maximise {
-				if refPrice.Cmp(fastPrice) > 0 {
-					volPrice := new(big.Int).Add(BasisPointsDivisor, pf.VolBasisPoints)
-					volPrice = volPrice.Div(volPrice.Mul(fastPrice, volPrice), BasisPointsDivisor)
+				if refPrice.Gt(fastPrice) {
+					volPrice := new(uint256.Int).Add(BasisPointsDivisor, pf.VolBasisPoints)
+					volPrice.Div(volPrice.Mul(fastPrice, volPrice), BasisPointsDivisor)
 
-					if volPrice.Cmp(refPrice) > 0 {
+					if volPrice.Gt(refPrice) {
 						return refPrice
 					} else {
 						return volPrice
@@ -69,11 +70,11 @@ func (pf *FastPriceFeedV1) GetPrice(token string, refPrice *big.Int, maximise bo
 				return fastPrice
 			}
 
-			if refPrice.Cmp(fastPrice) < 0 {
-				volPrice := new(big.Int).Sub(BasisPointsDivisor, pf.VolBasisPoints)
-				volPrice = volPrice.Div(volPrice.Mul(fastPrice, volPrice), BasisPointsDivisor)
+			if refPrice.Lt(fastPrice) {
+				volPrice := subBps(pf.VolBasisPoints)
+				volPrice.Div(volPrice.Mul(fastPrice, volPrice), BasisPointsDivisor)
 
-				if volPrice.Cmp(refPrice) < 0 {
+				if volPrice.Lt(refPrice) {
 					return refPrice
 				} else {
 					return volPrice
@@ -85,22 +86,22 @@ func (pf *FastPriceFeedV1) GetPrice(token string, refPrice *big.Int, maximise bo
 	}
 
 	if maximise {
-		if refPrice.Cmp(fastPrice) > 0 {
+		if refPrice.Gt(fastPrice) {
 			return refPrice
 		}
 
-		if fastPrice.Cmp(maxPrice) > 0 {
+		if fastPrice.Gt(maxPrice) {
 			return maxPrice
 		} else {
 			return fastPrice
 		}
 	}
 
-	if refPrice.Cmp(fastPrice) < 0 {
+	if refPrice.Lt(fastPrice) {
 		return refPrice
 	}
 
-	if fastPrice.Cmp(minPrice) < 0 {
+	if fastPrice.Lt(minPrice) {
 		return minPrice
 	} else {
 		return fastPrice
@@ -112,7 +113,7 @@ func (pf *FastPriceFeedV1) favorFastPrice() bool {
 		return false
 	}
 
-	if pf.DisableFastPriceVoteCount.Cmp(pf.MinAuthorizations) >= 0 {
+	if !pf.DisableFastPriceVoteCount.Lt(pf.MinAuthorizations) {
 		return false
 	}
 

@@ -1,8 +1,6 @@
 package kuruobv2
 
 import (
-	"math/big"
-
 	"github.com/KyberNetwork/blockchain-toolkit/time/durationjson"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -40,17 +38,17 @@ type Metadata struct {
 
 type MarketParamsRPC struct {
 	PricePrecision     uint32
-	SizePrecision      *big.Int
-	BaseSizeMultiplier *big.Int
+	SizePrecision      *uint256.Int
+	BaseSizeMultiplier *uint256.Int
 	QuoteTokenDecimals uint8
 	Verified           bool // AccountCore.verifiedSpotOrderBook
 }
 
 type L2Book struct {
-	BidPrices []uint32   `abi:"bidPrices"`
-	BidSizes  []*big.Int `abi:"bidSizes"`
-	AskPrices []uint32   `abi:"askPrices"`
-	AskSizes  []*big.Int `abi:"askSizes"`
+	BidPrices []uint32       `abi:"bidPrices"`
+	BidSizes  []*uint256.Int `abi:"bidSizes"`
+	AskPrices []uint32       `abi:"askPrices"`
+	AskSizes  []*uint256.Int `abi:"askSizes"`
 }
 
 // StaticExtra holds immutable OrderBook params. Book quantity q is q*BaseSizeMultiplier base atoms;
@@ -76,7 +74,7 @@ type Extra struct {
 	TakerFeePps uint64  `json:"f,omitempty"`
 }
 
-// SwapInfo tells UpdateBalance how far the swap walked the book on the consumed side.
+// SwapInfo tells UpdateState how far the swap walked the book on the consumed side.
 type SwapInfo struct {
 	FullLevels  int         `json:"-"`
 	PartialFill uint256.Int `json:"-"`

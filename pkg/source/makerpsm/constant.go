@@ -1,6 +1,6 @@
 package makerpsm
 
-import "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+import "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 
 const DexTypeMakerPSM = "maker-psm"
 
@@ -23,5 +23,5 @@ const (
 
 var (
 	DefaultGas = Gas{SellGem: 115000, BuyGem: 115000}
-	WAD        = bignumber.BONE
+	WAD        = big256.BONE
 )

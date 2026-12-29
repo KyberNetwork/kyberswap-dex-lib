@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	eabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
@@ -22,6 +23,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -322,7 +324,7 @@ func checkSwaps(t *testing.T, fx *forkFixture, sims []map[string]*PoolSimulator)
 		in, _ := new(big.Int).SetString(sw.AmountIn, 10)
 		unused, _ := new(big.Int).SetString(sw.AmountUnused, 10)
 		chain, _ := new(big.Int).SetString(sw.AmountOut, 10)
-		res, err := s.CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: sw.TokenIn, Amount: in}, TokenOut: sw.TokenOut})
 		if sw.Reverts {
 			require.Error(t, err, "%s at %s: the swap reverts, the simulator quotes", label, sw.AmountIn)
@@ -392,7 +394,7 @@ func recordedProbes(t *testing.T, fx *forkFixture, n *node) int {
 		var a sampleAnswer
 		r, ok := nearCall(fx.Calls, callKey(c.from, c.to, c.data))
 		require.True(t, ok)
-		require.NoError(t, samplerABI.UnpackIntoInterface(&a, "sample", common.FromHex(r.Ret)))
+		require.NoError(t, eabi.UnpackIntoInterface(&samplerABI, &a, "sample", common.FromHex(r.Ret)))
 		for _, w := range a.Walks {
 			probes += len(w.Probes)
 		}
@@ -412,8 +414,8 @@ func TestForkRouteCrossingOnePoolTwice(t *testing.T) {
 		require.True(t, ok, s)
 		return a
 	}
-	params := func(sw forkSwap) pool.CalcAmountOutParams {
-		return pool.CalcAmountOutParams{
+	params := func(sw forkSwap) testutil.CalcAmountOutParams {
+		return testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: sw.TokenIn, Amount: amount(sw.AmountIn)}, TokenOut: sw.TokenOut}
 	}
 	var refused, otherWay int
@@ -427,13 +429,13 @@ func TestForkRouteCrossingOnePoolTwice(t *testing.T) {
 		require.True(t, ok, label)
 		s, err := NewPoolSimulator(pool.FactoryParams{EntityPool: quoting(t, p)})
 		require.NoError(t, err)
-		first, err := s.CalcAmountOut(params(pr.First))
+		first, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params(pr.First))
 		require.NoError(t, err, label)
 		require.LessOrEqual(t, first.TokenAmountOut.Amount.Cmp(amount(pr.First.AmountOut)), 0, label)
-		s.UpdateBalance(pool.UpdateBalanceParams{
+		testutil.LegacySim{IPoolSim: s}.UpdateBalance(testutil.UpdateBalanceParams{
 			TokenAmountIn:  pool.TokenAmount{Token: pr.First.TokenIn, Amount: amount(pr.First.AmountIn)},
-			TokenAmountOut: *first.TokenAmountOut, Fee: *first.Fee, SwapInfo: first.SwapInfo})
-		second, err := s.CalcAmountOut(params(pr.Second))
+			TokenAmountOut: *first.TokenAmountOut, SwapInfo: first.SwapInfo})
+		second, err := testutil.LegacySim{IPoolSim: s}.CalcAmountOut(params(pr.Second))
 		if pr.First.TokenIn == pr.Second.TokenIn {
 			require.ErrorIs(t, err, ladder.ErrNoQuote, label)
 			refused++
@@ -473,7 +475,7 @@ func TestForkCappedPoolPaysItsTopAndReturnsTheRest(t *testing.T) {
 		label := fmt.Sprintf("%s, %s at %s", fx.Kinds[sw.Pool], sw.TokenIn[:6], sw.AmountIn)
 		require.False(t, sw.Reverts, label)
 		chain, unused := amount(sw.AmountOut), amount(sw.AmountUnused)
-		res, err := sims[sw.Pool].CalcAmountOut(pool.CalcAmountOutParams{
+		res, err := testutil.LegacySim{IPoolSim: sims[sw.Pool]}.CalcAmountOut(testutil.CalcAmountOutParams{
 			TokenAmountIn: pool.TokenAmount{Token: sw.TokenIn, Amount: amount(sw.AmountIn)}, TokenOut: sw.TokenOut})
 		if err != nil {
 			require.ErrorIs(t, err, ladder.ErrAmountInTooLarge, label)

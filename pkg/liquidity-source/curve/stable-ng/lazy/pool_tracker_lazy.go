@@ -7,6 +7,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/curve/shared"
@@ -47,7 +48,7 @@ func (t *PoolTracker) lazycall(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (poolpkg.ILazyRequest, func(*big.Int) (entity.Pool, error)) {
 	lg := t.logger.WithFields(map[string]any{"poolAddress": p.Address})
-	d := &rpcData{balances: make([]*big.Int, len(p.Tokens))}
+	d := &rpcData{balances: make([]*uint256.Int, len(p.Tokens))}
 
 	r := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
 		SetFrom(shared.AddrDummy) // poolMethodStoredRates behaves differently for tx.origin == 0

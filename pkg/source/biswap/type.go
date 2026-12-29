@@ -1,7 +1,7 @@
 package biswap
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 )
 
 type Metadata struct {
@@ -9,7 +9,7 @@ type Metadata struct {
 }
 
 type Reserves struct {
-	Reserve0           *big.Int
-	Reserve1           *big.Int
+	Reserve0           *uint256.Int
+	Reserve1           *uint256.Int
 	BlockTimestampLast uint32
 }

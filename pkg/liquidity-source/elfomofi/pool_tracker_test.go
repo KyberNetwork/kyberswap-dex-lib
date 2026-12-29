@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -78,18 +80,18 @@ func TestHelperOrderbookABIDecode(t *testing.T) {
 	book := HelperOrderbook{
 		Base:                base,
 		Quote:               quote,
-		AskCumulativeLevels: []CumulativeLevel{{big.NewInt(100), big.NewInt(200)}},
-		BidCumulativeLevels: []CumulativeLevel{{big.NewInt(300), big.NewInt(400)}},
-		BalanceBase:         big.NewInt(500),
-		BalanceQuote:        big.NewInt(600),
+		AskCumulativeLevels: []CumulativeLevel{{uint256.NewInt(100), uint256.NewInt(200)}},
+		BidCumulativeLevels: []CumulativeLevel{{uint256.NewInt(300), uint256.NewInt(400)}},
+		BalanceBase:         uint256.NewInt(500),
+		BalanceQuote:        uint256.NewInt(600),
 	}
-	encoded, err := helperABI.Methods["getOrderbook"].Outputs.Pack(book, big.NewInt(123), big.NewInt(456))
+	encoded, err := ethrpcabi.PackArgs(helperABI.Methods["getOrderbook"].Outputs, book, uint256.NewInt(123), uint256.NewInt(456))
 	require.NoError(t, err)
 	var decoded getOrderbookResult
-	require.NoError(t, helperABI.UnpackIntoInterface(&decoded, "getOrderbook", encoded))
+	require.NoError(t, ethrpcabi.UnpackIntoInterface(&helperABI, &decoded, "getOrderbook", encoded))
 	require.Equal(t, book, decoded.Book)
 	require.Equal(t, uint64(123), decoded.BlockNumber.Uint64())
-	require.Equal(t, int64(456), decoded.BlockTimestamp.Int64())
+	require.Equal(t, uint64(456), decoded.BlockTimestamp.Uint64())
 }
 
 // Base block 51,988,102: the helper's bid probes and swap.getAmountOut
@@ -98,10 +100,10 @@ func TestHelperOrderbookABIDecode(t *testing.T) {
 func TestHelperLevelsMatchOnchainQuote(t *testing.T) {
 	t.Parallel()
 	probes := []CumulativeLevel{
-		{mustBigInt("600000000000000000"), big.NewInt(1616347179)},
-		{mustBigInt("3600000000000000000"), big.NewInt(9693153117)},
-		{mustBigInt("4836006608468564358"), big.NewInt(13020415384)},
-		{mustBigInt("38299425196365215770"), big.NewInt(58095068741)},
+		{uint256.MustFromDecimal("600000000000000000"), uint256.NewInt(1616347179)},
+		{uint256.MustFromDecimal("3600000000000000000"), uint256.NewInt(9693153117)},
+		{uint256.MustFromDecimal("4836006608468564358"), uint256.NewInt(13020415384)},
+		{uint256.MustFromDecimal("38299425196365215770"), uint256.NewInt(58095068741)},
 	}
 	bids, err := cumulativeLevelsToOrderbook(probes, 18, 6, 10_000)
 	require.NoError(t, err)
@@ -121,9 +123,9 @@ func TestHelperLevelsMatchOnchainQuote(t *testing.T) {
 func TestHelperLevelsFixAAPLUnderquote(t *testing.T) {
 	t.Parallel()
 	probes := []CumulativeLevel{
-		{big.NewInt(117000000), big.NewInt(384999675)},
-		{big.NewInt(260712482), big.NewInt(857563518)},
-		{big.NewInt(20600311981), big.NewInt(34326946722)},
+		{uint256.NewInt(117000000), uint256.NewInt(384999675)},
+		{uint256.NewInt(260712482), uint256.NewInt(857563518)},
+		{uint256.NewInt(20600311981), uint256.NewInt(34326946722)},
 	}
 	bids, err := cumulativeLevelsToOrderbook(probes, 8, 6, 10_000)
 	require.NoError(t, err)
@@ -147,15 +149,15 @@ func TestHelperLevelsFixAAPLUnderquote(t *testing.T) {
 func TestCumulativeLevelsToOrderbookBuffer(t *testing.T) {
 	t.Parallel()
 	probes := []CumulativeLevel{
-		{big.NewInt(0), big.NewInt(0)},
-		{big.NewInt(10), big.NewInt(100)},
-		{big.NewInt(20), big.NewInt(200)},
+		{uint256.NewInt(0), uint256.NewInt(0)},
+		{uint256.NewInt(10), uint256.NewInt(100)},
+		{uint256.NewInt(20), uint256.NewInt(200)},
 	}
 	levels, err := cumulativeLevelsToOrderbook(probes, 0, 0, 9_900)
 	require.NoError(t, err)
 	require.Equal(t, []orderbook.Level{{0, 0}, {10, 9.9}, {10, 9.9}}, levels)
-	require.Equal(t, int64(100), probes[1].AmountOut.Int64(), "conversion must not modify helper data")
-	_, err = cumulativeLevelsToOrderbook([]CumulativeLevel{{AmountIn: big.NewInt(1)}}, 0, 0, 10_000)
+	require.Equal(t, uint64(100), probes[1].AmountOut.Uint64(), "conversion must not modify helper data")
+	_, err = cumulativeLevelsToOrderbook([]CumulativeLevel{{AmountIn: uint256.NewInt(1)}}, 0, 0, 10_000)
 	require.Error(t, err)
 }
 

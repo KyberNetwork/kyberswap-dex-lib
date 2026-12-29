@@ -2,7 +2,6 @@ package ambient
 
 import (
 	"fmt"
-	"math/big"
 	"os"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -40,7 +40,7 @@ func newTestConfig() *Config {
 			Timeout: durationjson.Duration{Duration: 10 * time.Second},
 		},
 		IndexerChainId: testLTIndexerChainID,
-		PoolIdx:        big.NewInt(420),
+		PoolIdx:        uint256.NewInt(420),
 		SwapDex:        testLTSwapDex,
 		Multicall3:     testLTMulticallContract,
 	}

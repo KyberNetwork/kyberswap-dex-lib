@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
@@ -58,8 +60,8 @@ func (d *PoolTracker) GetNewPoolState(
 
 	extra := Extra{
 		StableSwap:           pair.StableSwap,
-		Token0FeePercent:     big.NewInt(int64(pair.Token0FeePercent)),
-		Token1FeePercent:     big.NewInt(int64(pair.Token1FeePercent)),
+		Token0FeePercent:     uint256.NewInt(uint64(pair.Token0FeePercent)),
+		Token1FeePercent:     uint256.NewInt(uint64(pair.Token1FeePercent)),
 		PrecisionMultiplier0: pair.PrecisionMultiplier0,
 		PrecisionMultiplier1: pair.PrecisionMultiplier1,
 		Factory:              factory,

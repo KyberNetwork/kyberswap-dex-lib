@@ -1,8 +1,6 @@
 package ponsv2
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 )
 
@@ -62,7 +60,7 @@ type Extra struct {
 	Graduated bool `json:"graduated"`
 }
 
-// SwapInfo is the swap-specific state CalcAmountOut hands to UpdateBalance.
+// SwapInfo is the swap-specific state CalcAmtOut hands to UpdateState.
 // Both buy and sell only ever move QuoteReserve/TokenReserve by the amounts
 // actually applied on-chain (buy's clamp-and-refund means "amount offered"
 // can differ from "amount actually spent").
@@ -93,12 +91,8 @@ type MetaInfo struct {
 	BlockNumber uint64 `json:"blockNumber"`
 }
 
-// curveReservesResult mirrors PonsV2BondingCurve.getReserves()'s two return
-// values for ethrpc decoding. Fields must stay *big.Int (not *uint256.Int):
-// go-ethereum's reflection-based abi.set only knows how to populate
-// *big.Int for a uint256 output; converting to *uint256.Int happens
-// afterward in pool_tracker.go.
+// curveReservesResult mirrors PonsV2BondingCurve.getReserves()'s two return values.
 type curveReservesResult struct {
-	QuoteReserve *big.Int
-	TokenReserve *big.Int
+	QuoteReserve *uint256.Int
+	TokenReserve *uint256.Int
 }

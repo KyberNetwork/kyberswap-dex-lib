@@ -1,12 +1,10 @@
 package v2
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/KyberNetwork/blockchain-toolkit/integer"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -17,11 +15,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/v2/hooks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	StaticExtra
 	DynamicParams
 	Pause           uint32
@@ -57,17 +54,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		})
 	}
 
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:  entityPool.Address,
-			Exchange: entityPool.Exchange,
-			Type:     entityPool.Type,
-			Tokens: lo.Map(entityPool.Tokens,
-				func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves: lo.Map(entityPool.Reserves,
-				func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:             sim,
 		StaticExtra:     staticExtra,
 		DynamicParams:   extra.DynamicParams,
 		Pause:           extra.Pause,
@@ -75,13 +68,13 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		BorrowVault:     extra.BorrowVault,
 		ControllerVault: extra.ControllerVault,
 		Collaterals:     extra.Collaterals,
-		reserves:        [2]*uint256.Int{big256.New(entityPool.Reserves[0]), big256.New(entityPool.Reserves[1])},
+		reserves:        [2]*uint256.Int{sim.Info.Reserves[0].Clone(), sim.Info.Reserves[1].Clone()},
 		collateralValue: uint256.NewInt(0),
 		hook:            hook,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if err := p.checkSwappable(); err != nil {
 		return nil, err
 	}
@@ -92,26 +85,22 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, shared.ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, shared.ErrInvalidAmountIn
-	}
+	amountIn := tokenAmountIn.Amount
 
 	zeroForOne := indexIn == 0
-	_, amountOut, swapInfo, err := p.swap(true, zeroForOne, amountIn)
+	_, amountOut, swapInfo, err := p.swap(true, zeroForOne, &amountIn)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: p.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: p.Info.Tokens[indexIn], Amount: integer.Zero()},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: p.Info.Tokens[indexOut], Amount: *amountOut},
 		Gas:            DefaultGas,
 		SwapInfo:       swapInfo,
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+func (p *PoolSimulator) CalcAmtIn(param pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
 	if err := p.checkSwappable(); err != nil {
 		return nil, err
 	}
@@ -122,20 +111,16 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		return nil, shared.ErrInvalidToken
 	}
 
-	amountOut, overflow := uint256.FromBig(tokenAmountOut.Amount)
-	if overflow {
-		return nil, shared.ErrInvalidAmountOut
-	}
+	amountOut := tokenAmountOut.Amount
 
 	zeroForOne := indexIn == 0
-	amountIn, _, swapInfo, err := p.swap(false, zeroForOne, amountOut)
+	amountIn, _, swapInfo, err := p.swap(false, zeroForOne, &amountOut)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{Token: p.Info.Tokens[indexIn], Amount: amountIn.ToBig()},
-		Fee:           &pool.TokenAmount{Token: p.Info.Tokens[indexIn], Amount: integer.Zero()},
+	return &pool.CalcAmtInResult{
+		TokenAmountIn: &pool.TokenAmt{Token: p.Info.Tokens[indexIn], Amount: *amountIn},
 		Gas:           DefaultGas,
 		SwapInfo:      swapInfo,
 	}, nil
@@ -683,7 +668,7 @@ func (p *PoolSimulator) findCurvePoint(amount *uint256.Int, isExactIn bool, isZe
 	return output, nil
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.reserves = [2]*uint256.Int{p.reserves[0].Clone(), p.reserves[1].Clone()}
 	cloned.collateralValue = p.collateralValue.Clone()
@@ -705,7 +690,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	return &cloned
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(*shared.SwapInfo)
 	if !ok {
 		return

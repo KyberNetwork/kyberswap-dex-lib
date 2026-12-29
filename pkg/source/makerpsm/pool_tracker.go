@@ -2,8 +2,10 @@ package makerpsm
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	"github.com/KyberNetwork/blockchain-toolkit/number"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -93,16 +95,21 @@ func (d *PoolTracker) getNewPoolState(
 		return entity.Pool{}, err
 	}
 
-	reserve0 := new(big.Int).Sub(
-		new(big.Int).Div(
-			psm.Vat.ILK.Line,
-			psm.Vat.ILK.Rate,
-		),
-		psm.Vat.ILK.Art,
-	)
-	reserve1 := psm.Vat.ILK.Art
+	if psm.Vat.ILK.Rate.IsZero() {
+		return entity.Pool{}, number.ErrDivByZero
+	}
 
-	pool.Reserves = []string{reserve0.String(), reserve1.String()}
+	// reserve0 = line / rate - art, which is negative when the debt ceiling was lowered below the debt
+	var reserve0 uint256.Int
+	reserve1 := psm.Vat.ILK.Art
+	_, negative := reserve0.SubOverflow(reserve0.Div(psm.Vat.ILK.Line, psm.Vat.ILK.Rate), reserve1)
+	sign := ""
+	if negative {
+		sign = "-"
+		reserve0.Neg(&reserve0)
+	}
+
+	pool.Reserves = []string{sign + reserve0.Dec(), reserve1.String()}
 	pool.Extra = string(extraBytes)
 	pool.Timestamp = time.Now().Unix()
 

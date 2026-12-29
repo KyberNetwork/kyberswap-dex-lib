@@ -39,7 +39,7 @@ type Meta struct {
 	BlockNumber uint64 `json:"blockNumber"`
 }
 
-// SwapInfo carries what UpdateBalance applies: the PSM asset delta (credited on buy,
+// SwapInfo carries what UpdateState applies: the PSM asset delta (credited on buy,
 // debited on sell), the PSM vault share delta (zero without vault) and, for Spark vaults,
 // the Lite PSM USDS moved and the USDC moved through its pocket.
 type SwapInfo struct {

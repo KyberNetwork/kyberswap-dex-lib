@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"math"
-	"math/big"
 	mbits "math/bits"
+
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -74,7 +76,7 @@ const stepUnread = 0xff
 func viewCall(front string, listing uint32, out *doorViewOut) (*ethrpc.Call, []any) {
 	out.View.StepPpm = stepUnread
 	return &ethrpc.Call{ABI: frontABI, UnpackABI: []abi.ABI{viewLongABI, frontABI}, Target: front,
-		Method: "doorView", Params: []any{big.NewInt(int64(listing))}}, []any{new([viewWords + 1]*big.Int), out}
+		Method: "doorView", Params: []any{listing}}, []any{new([viewWords + 1]*uint256.Int), out}
 }
 
 // viewOf is the verdict on a doorView call that answered: nil for 25 words naming a reserved listing's step base (10,
@@ -91,7 +93,7 @@ func viewOf(v DoorView) error {
 // else ErrGeneration and out untouched.
 func unpackView(ret []byte, out *doorViewOut) error {
 	var v doorViewOut
-	if len(ret) != viewWords*32 || frontABI.UnpackIntoInterface(&v, "doorView", ret) != nil {
+	if len(ret) != viewWords*32 || ethabi.UnpackIntoInterface(&frontABI, &v, "doorView", ret) != nil {
 		return fmt.Errorf("%w: a doorView answer of %d bytes", ErrGeneration, len(ret))
 	}
 	if err := viewOf(v.View); err != nil {
@@ -104,28 +106,28 @@ func unpackView(ret []byte, out *doorViewOut) error {
 // DoorView is the front's cold read of one listing, field for field its `doorView(uint24)` answer: all zero for a
 // listing never reserved.
 type DoorView struct {
-	PairWord    *big.Int       `json:"pairWord"`
-	Token0      common.Address `json:"token0"`
-	Token1      common.Address `json:"token1"`
-	Pool        common.Address `json:"pool"`
-	BaseIndex   uint8          `json:"baseIndex"`
-	QuoteIndex  uint8          `json:"quoteIndex"`
-	Flags       uint8          `json:"flags"`
-	KeyEpoch    uint32         `json:"keyEpoch"`
-	Desk        uint32         `json:"desk"`
-	WordIndex   uint8          `json:"wordIndex"`
-	Scopes      uint8          `json:"scopes"`
-	FenceBidPpm uint32         `json:"fenceBidPpm"`
-	FenceAskPpm uint32         `json:"fenceAskPpm"`
-	TipCap      uint16         `json:"tipCap"`
-	ConfMul     uint8          `json:"confMul"`
-	CreditMode  uint8          `json:"creditMode"`
-	BidFillMs   *big.Int       `json:"bidFillMs"`
-	AskFillMs   *big.Int       `json:"askFillMs"`
-	Ticket      *big.Int       `json:"ticket"`
-	Word        *big.Int       `json:"word"`
-	Depth       [4]*big.Int    `json:"depth"`
-	StepPpm     uint8          `json:"stepPpm"`
+	PairWord    *uint256.Int    `json:"pairWord"`
+	Token0      common.Address  `json:"token0"`
+	Token1      common.Address  `json:"token1"`
+	Pool        common.Address  `json:"pool"`
+	BaseIndex   uint8           `json:"baseIndex"`
+	QuoteIndex  uint8           `json:"quoteIndex"`
+	Flags       uint8           `json:"flags"`
+	KeyEpoch    uint32          `json:"keyEpoch"`
+	Desk        uint32          `json:"desk"`
+	WordIndex   uint8           `json:"wordIndex"`
+	Scopes      uint8           `json:"scopes"`
+	FenceBidPpm uint32          `json:"fenceBidPpm"`
+	FenceAskPpm uint32          `json:"fenceAskPpm"`
+	TipCap      uint16          `json:"tipCap"`
+	ConfMul     uint8           `json:"confMul"`
+	CreditMode  uint8           `json:"creditMode"`
+	BidFillMs   uint64          `json:"bidFillMs"`
+	AskFillMs   uint64          `json:"askFillMs"`
+	Ticket      *uint256.Int    `json:"ticket"`
+	Word        *uint256.Int    `json:"word"`
+	Depth       [4]*uint256.Int `json:"depth"`
+	StepPpm     uint8           `json:"stepPpm"`
 }
 
 // doorViewOut is the shape ethrpc unpacks doorView's one tuple output into.
@@ -146,8 +148,8 @@ func tipCapWei(c uint16) uint64 {
 // fillableOut is a door's quoteFillable answer: the prefix of the amount asked that the listing fills now, and what
 // it pays.
 type fillableOut struct {
-	FillableAmountIn *big.Int
-	AmountOut        *big.Int
+	FillableAmountIn *uint256.Int
+	AmountOut        *uint256.Int
 }
 
 // tiedScopes is a tied listing's scopes bits 1-4 (the binding's fence kind and carry life read as one number): its
@@ -166,13 +168,13 @@ const kindSource = 34
 // frontClock is the front's clock() answer, seven words: its maker-time windows and clock, ms. On a block-count clock
 // pin then records how it reads at the state's block, which sets where place puts a later moment.
 type frontClock struct {
-	MaxLeadMs  *big.Int
-	MaxTtlMs   *big.Int
-	PullLeadMs *big.Int
-	AgeSlackMs *big.Int
-	ClockMode  *big.Int
-	ClockBlock *big.Int
-	ClockMs    *big.Int
+	MaxLeadMs  *uint256.Int
+	MaxTtlMs   *uint256.Int
+	PullLeadMs *uint256.Int
+	AgeSlackMs *uint256.Int
+	ClockMode  *uint256.Int
+	ClockBlock *uint256.Int
+	ClockMs    *uint256.Int
 
 	// reads is how a block-count clock reads at the state's block (pin): readsCount, readsBaseTime or readsSecond
 	reads uint8
@@ -226,7 +228,7 @@ func (c frontClock) place(ms uint64) (o override, ok bool) {
 			}
 			o = override{time: ms / 1000, number: c.number0 + (ms-c.baseTime0)/blockMs, baseTimeMs: ms,
 				baseTime: c.baseTime}
-			return o, c.moment(o.time, o.number, new(big.Int).SetUint64(ms)) == ms
+			return o, c.moment(o.time, o.number, uint256.NewInt(ms)) == ms
 		}
 		ms0, block0 := c.ClockMs.Uint64(), c.ClockBlock.Uint64()
 		if ms < ms0 || block0 == 0 {
@@ -261,7 +263,7 @@ func (c frontClock) firstFrom(ms uint64) (o override, ok bool) {
 // block-count clock the anchor's milliseconds where they fall in the block's second, else BaseTime's (baseTimeMs,
 // nil where it did not answer) where they do, else the start of the second; on any other clock the start of the
 // second, the least it may read.
-func (c frontClock) moment(sec, number uint64, baseTimeMs *big.Int) uint64 {
+func (c frontClock) moment(sec, number uint64, baseTimeMs *uint256.Int) uint64 {
 	if c.ClockMode.Uint64() == clockBlocks {
 		if ms0, block0 := c.ClockMs.Uint64(), c.ClockBlock.Uint64(); number >= block0 {
 			if ms := ms0 + (number-block0)*blockMs; ms/1000 == sec {
@@ -281,7 +283,7 @@ func (c frontClock) moment(sec, number uint64, baseTimeMs *big.Int) uint64 {
 // after the anchor moves it off: off by less than a second, the front reads the count in the blocks where it falls in
 // the block's second and BaseTime in the others, so it may step back; a second or more off, it reads BaseTime in every
 // block, and the count's blocks are not where it reads. Any other clock is not pinned and never steps back here.
-func (c *frontClock) pin(sec, number uint64, baseTimeMs *big.Int) (stepsBack bool) {
+func (c *frontClock) pin(sec, number uint64, baseTimeMs *uint256.Int) (stepsBack bool) {
 	if c.ClockMode.Uint64() != clockBlocks {
 		return false
 	}
@@ -307,7 +309,7 @@ func (c *frontClock) pin(sec, number uint64, baseTimeMs *big.Int) (stepsBack boo
 
 // valid is whether every word of the clock was read and fits 64 bits.
 func (c frontClock) valid() bool {
-	for _, v := range []*big.Int{c.MaxLeadMs, c.MaxTtlMs, c.AgeSlackMs, c.ClockMode, c.ClockBlock, c.ClockMs} {
+	for _, v := range []*uint256.Int{c.MaxLeadMs, c.MaxTtlMs, c.AgeSlackMs, c.ClockMode, c.ClockBlock, c.ClockMs} {
 		if v == nil || !v.IsUint64() {
 			return false
 		}
@@ -327,12 +329,12 @@ func (c frontClock) sightMs() uint64 {
 }
 
 // bits is the n-bit field of w from bit lo up.
-func bits(w *big.Int, lo, n uint) uint64 {
+func bits(w *uint256.Int, lo, n uint) uint64 {
 	if w == nil {
 		return 0
 	}
-	f := new(big.Int).Rsh(w, lo)
-	return f.And(f, new(big.Int).SetUint64(1<<n-1)).Uint64()
+	var f uint256.Int
+	return f.Rsh(w, lo).Uint64() & (1<<n - 1) // n <= 64
 }
 
 // validUntil is the last unix second in which a fill of the listing certainly finds its desk's word standing; 0 where
@@ -341,7 +343,7 @@ func bits(w *big.Int, lo, n uint) uint64 {
 // second, its milliseconds where it knows them, else the start of the second plus ageSlackMs, so in a block of unix
 // second T the age clock reads at most T*1000 + max(999, ageSlackMs).
 func validUntil(v DoorView, maxTtlMs, ageSlackMs uint64) uint64 {
-	if v.Word == nil || v.Word.Sign() == 0 {
+	if v.Word == nil || v.Word.IsZero() {
 		return 0
 	}
 	end := bits(v.Word, 72, 48) + min(bits(v.Word, 120, 16)*1000, maxTtlMs)
@@ -393,14 +395,24 @@ func sourceIdsSlot(listing uint32) common.Hash {
 // keccak256(abi.encode(id, namespace + 15)). Bits 0-159 of the entry are the contract a fill calls for the source (a
 // storage build's stored price lane, a builder build's pull check).
 func sourceSlot(id uint32) common.Hash {
-	base := new(big.Int).Add(frontStore.Big(), big.NewInt(frontSourcesIndex))
-	return crypto.Keccak256Hash(common.BigToHash(big.NewInt(int64(id))).Bytes(), common.BigToHash(base).Bytes())
+	return crypto.Keccak256Hash(uintHash(uint64(id)).Bytes(), frontSlot(frontSourcesIndex).Bytes())
 }
 
 // listingSlot is the front's storage slot of word w of a listing's record, which sits at keccak256(abi.encode(listing,
 // namespace + 18)).
 func listingSlot(listing uint32, w int64) common.Hash {
-	base := new(big.Int).Add(frontStore.Big(), big.NewInt(frontPoolsIndex))
-	rec := crypto.Keccak256(common.BigToHash(big.NewInt(int64(listing))).Bytes(), common.BigToHash(base).Bytes())
-	return common.BigToHash(new(big.Int).Add(new(big.Int).SetBytes(rec), big.NewInt(w)))
+	rec := crypto.Keccak256(uintHash(uint64(listing)).Bytes(), frontSlot(frontPoolsIndex).Bytes())
+	var slot uint256.Int
+	slot.SetBytes(rec)
+	return slot.AddUint64(&slot, uint64(w)).Bytes32() // wraps as the chain's slot math does; w is a small constant
+}
+
+// uintHash is v as a 32-byte word.
+func uintHash(v uint64) common.Hash { return uint256.NewInt(v).Bytes32() }
+
+// frontSlot is the slot at index of the front's storage namespace.
+func frontSlot(index uint64) common.Hash {
+	var slot uint256.Int
+	slot.SetBytes32(frontStore[:])
+	return slot.AddUint64(&slot, index).Bytes32() // frontStore is far under 2^256
 }

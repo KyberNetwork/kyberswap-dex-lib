@@ -1,8 +1,6 @@
 package gyro3clp
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 )
@@ -43,27 +41,27 @@ type StaticExtra struct {
 
 type PoolTokensResp struct {
 	Tokens          []common.Address
-	Balances        []*big.Int
-	LastChangeBlock *big.Int
+	Balances        []*uint256.Int
+	LastChangeBlock *uint256.Int
 }
 
 type PausedStateResp struct {
 	Paused              bool
-	PauseWindowEndTime  *big.Int
-	BufferPeriodEndTime *big.Int
+	PauseWindowEndTime  *uint256.Int
+	BufferPeriodEndTime *uint256.Int
 }
 
 type PoolTokenInfoResp struct {
-	Cash            *big.Int
-	Managed         *big.Int
-	LastChangeBlock *big.Int
+	Cash            *uint256.Int
+	Managed         *uint256.Int
+	LastChangeBlock *uint256.Int
 	AssetManager    common.Address
 }
 
 type rpcRes struct {
 	PoolTokens        PoolTokensResp
 	PoolTokenInfos    []PoolTokenInfoResp
-	SwapFeePercentage *big.Int
+	SwapFeePercentage *uint256.Int
 	PausedState       PausedStateResp
 	BlockNumber       uint64
 }

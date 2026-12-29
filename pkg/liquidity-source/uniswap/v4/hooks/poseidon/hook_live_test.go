@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/KyberNetwork/int256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -206,15 +208,15 @@ func readPool(t *testing.T, live *testutil.LiveClient, block *big.Int) *uniswapv
 	for i, tk := range tickIdx {
 		infoSlots[i] = mapSlot(4, tk) // ticks
 	}
-	extra := &uniswapv3.Extra{Liquidity: new(big.Int).SetBytes(words[1][16:]), SqrtPriceX96: sqrtP,
-		TickSpacing: spacing, Tick: big.NewInt(tick)}
+	extra := &uniswapv3.Extra{Liquidity: new(uint256.Int).SetBytes(words[1][16:]), SqrtPriceX96: uint256.MustFromBig(sqrtP),
+		TickSpacing: spacing, Tick: lo.ToPtr(int(tick))}
 	for i, info := range read(infoSlots) {
 		net := new(big.Int).SetBytes(info[:16])
 		if net.Bit(127) == 1 {
 			net.Sub(net, new(big.Int).Lsh(big.NewInt(1), 128))
 		}
 		extra.Ticks = append(extra.Ticks, uniswapv3.Tick{Index: int(tickIdx[i]),
-			LiquidityGross: new(big.Int).SetBytes(info[16:]), LiquidityNet: net})
+			LiquidityGross: new(uint256.Int).SetBytes(info[16:]), LiquidityNet: int256.MustFromBig(net)})
 	}
 	t.Logf("pool: sqrtP %s tick %d liquidity %s ticks %d", sqrtP, tick, extra.Liquidity, len(extra.Ticks))
 	return extra

@@ -70,8 +70,8 @@ func TestPoolF5f5_CalcAmountOut(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			out, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return p.CalcAmountOut(pool.CalcAmountOutParams{
+			out, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountOutResult, error) {
+				return p.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.inAmt)},
 					TokenOut:      tc.out,
 				})
@@ -118,8 +118,8 @@ func TestPoolF5f5_CalcAmountIn(t *testing.T) {
 
 	for idx, tc := range testcases {
 		t.Run(fmt.Sprintf("test %d", idx), func(t *testing.T) {
-			res, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountInResult, error) {
-				return p.CalcAmountIn(pool.CalcAmountInParams{
+			res, err := testutil.MustConcurrentSafe(t, func() (*testutil.CalcAmountInResult, error) {
+				return p.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: tc.tokenOut, Amount: bignumber.NewBig10(tc.amtOut)},
 					TokenIn:        tc.tokenIn,
 				})
@@ -139,5 +139,5 @@ func TestPoolF5f5_TestCalcAmountIn(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(poolF5JSON), &poolEntity))
 	p, err := NewPoolSimulator(poolEntity)
 	require.NoError(t, err)
-	testutil.TestCalcAmountIn(t, p)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: p})
 }

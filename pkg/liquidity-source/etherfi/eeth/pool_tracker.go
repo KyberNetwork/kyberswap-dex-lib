@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	gethcommon "github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -71,8 +73,8 @@ func (t *PoolTracker) getNewPoolState(
 func (t *PoolTracker) getExtra(ctx context.Context, overrides map[gethcommon.Address]gethclient.OverrideAccount,
 ) (PoolExtra, uint64, error) {
 	var (
-		totalShares      *big.Int
-		totalPooledEther *big.Int
+		totalShares      *uint256.Int
+		totalPooledEther *uint256.Int
 	)
 
 	getPoolStateRequest := t.ethrpcClient.NewRequest().SetContext(ctx)

@@ -4,15 +4,15 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
+
+	ethrpcabi "github.com/KyberNetwork/ethrpc/abi"
 
 	"github.com/KyberNetwork/int256"
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/abis"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/v3/quoting"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type (
@@ -171,39 +171,22 @@ func (p *BoostedFeesPool) ApplyEvent(event Event, data []byte, blockTimestamp ui
 			return nil
 		}
 
-		values, err := abis.PoolBoostedEvent.Inputs.Unpack(data)
-		if err != nil {
+		var values struct {
+			PoolId    [32]byte
+			StartTime uint64
+			EndTime   uint64
+			Rate0     *uint256.Int
+			Rate1     *uint256.Int
+		}
+		if err := ethrpcabi.UnpackArgs(abis.PoolBoostedEvent.Inputs, &values, data); err != nil {
 			return fmt.Errorf("unpacking event data: %w", err)
 		}
+		startTime, endTime := values.StartTime, values.EndTime
 
-		startTime, ok := values[1].(uint64)
-		if !ok {
-			return errors.New("failed to parse startTime")
+		if values.Rate0.IsZero() && values.Rate1.IsZero() {
+			return nil
 		}
-
-		endTime, ok := values[2].(uint64)
-		if !ok {
-			return errors.New("failed to parse endTime")
-		}
-
-		var rate0, rate1 *int256.Int
-		{
-			rate0Abi, ok := values[3].(*big.Int)
-			if !ok {
-				return errors.New("failed to parse rate0")
-			}
-
-			rate1Abi, ok := values[4].(*big.Int)
-			if !ok {
-				return errors.New("failed to parse rate1")
-			}
-
-			if rate0Abi.Sign() == 0 && rate1Abi.Sign() == 0 {
-				return nil
-			}
-
-			rate0, rate1 = big256.SFromBig(rate0Abi), big256.SFromBig(rate1Abi)
-		}
+		rate0, rate1 := (*int256.Int)(values.Rate0), (*int256.Int)(values.Rate1)
 
 		startIdx := 0
 		orderBoundaries := [2]TimeRateDelta{

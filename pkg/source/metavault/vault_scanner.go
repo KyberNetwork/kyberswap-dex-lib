@@ -3,11 +3,11 @@ package metavault
 import (
 	"context"
 	"errors"
-	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type VaultScanner struct {
@@ -101,9 +101,9 @@ func (vs *VaultScanner) getVaultPriceFeed(ctx context.Context, address string, t
 func (vs *VaultScanner) getPriceFeeds(
 	ctx context.Context,
 	priceFeedAddresses map[string]common.Address,
-	priceSampleSpace *big.Int,
+	priceSampleSpace *uint256.Int,
 ) (map[string]*PriceFeed, error) {
-	roundCount := int(priceSampleSpace.Int64())
+	roundCount := int(priceSampleSpace.Uint64())
 	priceFeeds := make(map[string]*PriceFeed, len(priceFeedAddresses))
 
 	for tokenAddress, priceFeedAddress := range priceFeedAddresses {

@@ -17,6 +17,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -846,10 +850,8 @@ func TestBuilderQuotesNothingWhereTheDeskMovedBetweenReads(t *testing.T) {
 		state stateDiffs) (bool, []byte) {
 		ok, ret := chain.builderRespond(to, data, at, number, sub, state)
 		if m, err := frontABI.MethodById(data[:4]); err == nil && m.Name == "doorView" && number == 1235 && ok {
-			vals, err := m.Outputs.Unpack(ret)
-			require.NoError(t, err)
 			var out doorViewOut
-			require.NoError(t, m.Outputs.Copy(&out, vals))
+			require.NoError(t, ethabi.UnpackArgs(m.Outputs, &out, ret))
 			out.View.Desk = 8
 			return true, packOut(frontABI, "doorView", out.View)
 		}
@@ -1457,7 +1459,7 @@ func TestBuilderPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	e := r.tr.cache.m[common.HexToAddress(r.p.Address)]
 	e.mu.Lock()
 	require.NotNil(t, e.next)
-	e.next = &nextAsk{sizes: [2][]*big.Int{e.next.sizes[0][1:], e.next.sizes[1]}, plan: e.next.plan,
+	e.next = &nextAsk{sizes: [2][]*uint256.Int{e.next.sizes[0][1:], e.next.sizes[1]}, plan: e.next.plan,
 		view: e.next.view}
 	e.mu.Unlock()
 	last = r.p

@@ -3,7 +3,9 @@ package ekubo
 import (
 	"context"
 	"fmt"
-	"math/big"
+
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -14,31 +16,30 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/abis"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/math"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ekubo/pools"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type BasicQuoteData struct {
 	Tick           int32           `json:"tick"`
-	SqrtRatioFloat *big.Int        `json:"sqrtRatio"`
-	Liquidity      *big.Int        `json:"liquidity"`
+	SqrtRatioFloat *uint256.Int    `json:"sqrtRatio"`
+	Liquidity      *uint256.Int    `json:"liquidity"`
 	MinTick        int32           `json:"minTick"`
 	MaxTick        int32           `json:"maxTick"`
 	Ticks          []pools.TickRPC `json:"ticks"`
 }
 
 type TwammSaleRateDelta struct {
-	Time           *big.Int `json:"time"`
-	SaleRateDelta0 *big.Int `json:"saleRateDelta0"`
-	SaleRateDelta1 *big.Int `json:"saleRateDelta1"`
+	Time           *uint256.Int `json:"time"`
+	SaleRateDelta0 *int256.Int  `json:"saleRateDelta0"`
+	SaleRateDelta1 *int256.Int  `json:"saleRateDelta1"`
 }
 
 type TwammQuoteData struct {
-	SqrtRatio                     *big.Int             `json:"sqrtRatio"`
+	SqrtRatio                     *uint256.Int         `json:"sqrtRatio"`
 	Tick                          int32                `json:"tick"`
-	Liquidity                     *big.Int             `json:"liquidity"`
-	LastVirtualOrderExecutionTime *big.Int             `json:"lastVirtualOrderExecutionTime"`
-	SaleRateToken0                *big.Int             `json:"saleRateToken0"`
-	SaleRateToken1                *big.Int             `json:"saleRateToken1"`
+	Liquidity                     *uint256.Int         `json:"liquidity"`
+	LastVirtualOrderExecutionTime *uint256.Int         `json:"lastVirtualOrderExecutionTime"`
+	SaleRateToken0                *uint256.Int         `json:"saleRateToken0"`
+	SaleRateToken1                *uint256.Int         `json:"saleRateToken1"`
 	SaleRateDeltas                []TwammSaleRateDelta `json:"saleRateDeltas"`
 }
 
@@ -193,15 +194,12 @@ func (f *dataFetchers) fetchPools(
 
 func NewBasePoolState(data *BasicQuoteData) *pools.BasePoolState {
 	ticks := lo.Map(data.Ticks, func(tick pools.TickRPC, _ int) pools.Tick {
-		return pools.Tick{
-			Number:         tick.Number,
-			LiquidityDelta: big256.SFromBig(tick.LiquidityDelta),
-		}
+		return pools.Tick(tick)
 	})
 	state := pools.BasePoolState{
 		BasePoolSwapState: &pools.BasePoolSwapState{
-			SqrtRatio:       math.FloatSqrtRatioToFixed(big256.FromBig(data.SqrtRatioFloat)),
-			Liquidity:       big256.FromBig(data.Liquidity),
+			SqrtRatio:       math.FloatSqrtRatioToFixed(data.SqrtRatioFloat),
+			Liquidity:       data.Liquidity,
 			ActiveTickIndex: pools.NearestInitializedTickIndex(ticks, data.Tick),
 		},
 		ActiveTick:  data.Tick,
@@ -216,18 +214,18 @@ func NewBasePoolState(data *BasicQuoteData) *pools.BasePoolState {
 func NewFullRangePoolState(data *BasicQuoteData) *pools.FullRangePoolState {
 	return &pools.FullRangePoolState{
 		FullRangePoolSwapState: &pools.FullRangePoolSwapState{
-			SqrtRatio: math.FloatSqrtRatioToFixed(big256.FromBig(data.SqrtRatioFloat)),
+			SqrtRatio: math.FloatSqrtRatioToFixed(data.SqrtRatioFloat),
 		},
-		Liquidity: big256.FromBig(data.Liquidity),
+		Liquidity: data.Liquidity,
 	}
 }
 
 func NewOraclePoolState(data *BasicQuoteData) *pools.OraclePoolState {
 	return &pools.OraclePoolState{
 		FullRangePoolSwapState: &pools.FullRangePoolSwapState{
-			SqrtRatio: math.FloatSqrtRatioToFixed(big256.FromBig(data.SqrtRatioFloat)),
+			SqrtRatio: math.FloatSqrtRatioToFixed(data.SqrtRatioFloat),
 		},
-		Liquidity: big256.FromBig(data.Liquidity),
+		Liquidity: data.Liquidity,
 	}
 }
 
@@ -235,18 +233,18 @@ func NewTwammPoolState(data *TwammQuoteData) *pools.TwammPoolState {
 	return &pools.TwammPoolState{
 		FullRangePoolState: &pools.FullRangePoolState{
 			FullRangePoolSwapState: &pools.FullRangePoolSwapState{
-				SqrtRatio: math.FloatSqrtRatioToFixed(big256.FromBig(data.SqrtRatio)),
+				SqrtRatio: math.FloatSqrtRatioToFixed(data.SqrtRatio),
 			},
-			Liquidity: big256.FromBig(data.Liquidity),
+			Liquidity: data.Liquidity,
 		},
-		Token0SaleRate:    big256.FromBig(data.SaleRateToken0),
-		Token1SaleRate:    big256.FromBig(data.SaleRateToken1),
+		Token0SaleRate:    data.SaleRateToken0,
+		Token1SaleRate:    data.SaleRateToken1,
 		LastExecutionTime: data.LastVirtualOrderExecutionTime.Uint64(),
 		VirtualOrderDeltas: lo.Map(data.SaleRateDeltas, func(srd TwammSaleRateDelta, _ int) pools.TwammSaleRateDelta {
 			return pools.TwammSaleRateDelta{
 				Time:           srd.Time.Uint64(),
-				SaleRateDelta0: big256.SFromBig(srd.SaleRateDelta0),
-				SaleRateDelta1: big256.SFromBig(srd.SaleRateDelta1),
+				SaleRateDelta0: srd.SaleRateDelta0,
+				SaleRateDelta1: srd.SaleRateDelta1,
 			}
 		}),
 	}

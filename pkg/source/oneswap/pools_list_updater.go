@@ -2,8 +2,9 @@ package oneswap
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -44,7 +45,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		}
 	}
 
-	var lengthBI *big.Int
+	var lengthBI *uint256.Int
 	if _, err := d.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI:    oneSwapFactoryABI,
 		Target: d.config.FactoryAddress,
@@ -57,7 +58,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		return nil, metadataBytes, err
 	}
 
-	totalPools := int(lengthBI.Int64())
+	totalPools := int(lengthBI.Uint64())
 	currentOffset := metadata.Offset
 	batchSize := d.config.NewPoolLimit
 	if currentOffset+batchSize > totalPools {
@@ -74,7 +75,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 			ABI:    oneSwapFactoryABI,
 			Target: d.config.FactoryAddress,
 			Method: poolFactoryMethodAllPools,
-			Params: []any{big.NewInt(int64(currentOffset + i))},
+			Params: []any{uint256.NewInt(uint64(currentOffset + i))},
 		}, []any{&poolAddresses[i]})
 	}
 	if _, err := poolAddressRequest.Aggregate(); err != nil {
@@ -104,7 +105,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []common.Address) ([]entity.Pool, error) {
 	var (
-		precisionMultipliers = make([][]*big.Int, len(poolAddresses))
+		precisionMultipliers = make([][]*uint256.Int, len(poolAddresses))
 		poolTokens           = make([][]common.Address, len(poolAddresses))
 	)
 

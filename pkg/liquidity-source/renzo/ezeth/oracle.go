@@ -1,15 +1,18 @@
 package ezeth
 
-import "math/big"
+import (
+	"github.com/KyberNetwork/int256"
+	"github.com/holiman/uint256"
+)
 
 type Oracle struct {
-	RoundId         *big.Int `json:"-"`
-	Answer          *big.Int `json:"answer"`
-	StartedAt       *big.Int `json:"-"`
-	UpdatedAt       *big.Int `json:"updatedAt"`
-	AnsweredInRound *big.Int `json:"-"`
+	RoundId         *uint256.Int `json:"-"`
+	Answer          *int256.Int  `json:"answer"`
+	StartedAt       *uint256.Int `json:"-"`
+	UpdatedAt       *uint256.Int `json:"updatedAt"`
+	AnsweredInRound *uint256.Int `json:"-"`
 }
 
-func (o *Oracle) LatestRoundData() (*big.Int, *big.Int) {
+func (o *Oracle) LatestRoundData() (*int256.Int, *uint256.Int) {
 	return o.Answer, o.UpdatedAt
 }

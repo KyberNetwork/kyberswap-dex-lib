@@ -18,7 +18,7 @@ func TestCalcAmtOutMatchesLegacy(t *testing.T) {
 	inv := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(s.CalculateLimit()))
 	for in := range 2 {
 		for _, amount := range []*uint256.Int{e18(1), e18(10), e18(900)} {
-			legacy, lerr := quoteOut(s, in, amount, pool.AsSwapLimitBig(inv))
+			legacy, lerr := quoteOut(s, in, amount, inv)
 			native, nerr := s.CalcAmtOut(pool.CalcAmtOutParams{
 				TokenAmountIn: pool.TokenAmt{Token: s.Info.Tokens[in], Amount: *amount},
 				TokenOut:      s.Info.Tokens[1-in],
@@ -61,7 +61,7 @@ func TestCalcAmtOutLimitBindsLikeLegacy(t *testing.T) {
 	out := probe.TokenAmountOut.Amount
 	key := s.limitKeys[1]
 	tight := swaplimit.NewInventory(DexType, swaplimit.ToU256Balances(map[string]*big.Int{key: new(big.Int).Sub(out, big.NewInt(1))}))
-	_, lerr := quoteOut(s, 0, e18(10), pool.AsSwapLimitBig(tight))
+	_, lerr := quoteOut(s, 0, e18(10), tight)
 	_, nerr := s.CalcAmtOut(pool.CalcAmtOutParams{
 		TokenAmountIn: pool.TokenAmt{Token: s.Info.Tokens[0], Amount: *e18(10)},
 		TokenOut:      s.Info.Tokens[1],

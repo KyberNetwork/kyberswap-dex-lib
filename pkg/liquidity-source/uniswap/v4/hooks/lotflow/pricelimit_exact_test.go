@@ -66,7 +66,7 @@ func TestPriceLimitExact(t *testing.T) {
 						continue // spread guard refuses this band
 					}
 					require.NotNil(t, got, "%s band %d dec %d buy %v", path, band, dec, buy)
-					want, edge, k := expectedLimit(nav, offset, dec, buy)
+					want, edge, k := expectedLimit(nav.ToBig(), offset, dec, buy)
 					require.Zero(t, want.Cmp(got.ToBig()), "%s band %d dec %d buy %v: limit %s, spec %s", path,
 						band, dec, buy, got, want)
 					// rounding direction, both sides: inside the band, and the 1-wei neighbour outside it
@@ -82,8 +82,8 @@ func TestPriceLimitExact(t *testing.T) {
 						require.Positive(t, sq(next).Cmp(k), "1 wei higher is past the edge")
 					}
 					// closed bounds: a limit 1 bps looser or tighter is a different value
-					looser, _, _ := expectedLimit(nav, offset+1, dec, buy)
-					tighter, _, _ := expectedLimit(nav, offset-1, dec, buy)
+					looser, _, _ := expectedLimit(nav.ToBig(), offset+1, dec, buy)
+					tighter, _, _ := expectedLimit(nav.ToBig(), offset-1, dec, buy)
 					require.NotZero(t, looser.Cmp(l))
 					require.NotZero(t, tighter.Cmp(l))
 					if buy { // the buy limit falls as the band widens
@@ -113,7 +113,9 @@ func TestPriceLimitExact(t *testing.T) {
 // partial; $100k on the same state fills inside the limit.
 func TestPriceLimitRefusalEndToEnd(t *testing.T) {
 	h, _ := integrationHook(t, "testdata/a5/mag5-sell-floatBoundary-standing-first.json")
-	usd := func(k int64) *big.Int { return new(big.Int).Mul(big.NewInt(k), pow10(h.Market.Venue.UsdgDecimals)) }
+	usd := func(k uint64) *uint256.Int {
+		return new(uint256.Int).Mul(uint256.NewInt(k), pow10(h.Market.Venue.UsdgDecimals))
+	}
 	big300k := usd(300_000)
 	free, err := QuoteConservative(h.cfg(), h.Market, SwapInput{BuyLot: true, AmountIn: big300k, Prefund: true})
 	require.NoError(t, err)
@@ -121,16 +123,16 @@ func TestPriceLimitRefusalEndToEnd(t *testing.T) {
 	limit := h.SqrtPriceLimit(h.Market.Venue.UsdgIs0)
 	require.NotNil(t, limit)
 	capped, err := QuoteConservative(h.cfg(), h.Market, SwapInput{BuyLot: true, AmountIn: big300k, Prefund: true,
-		SqrtPriceLimitX96: limit.ToBig()})
+		SqrtPriceLimitX96: limit})
 	require.NoError(t, err)
 	require.Negative(t, capped.Venue.AmountIn.Cmp(big300k), "the NAV-band limit cuts the venue swap short")
 
 	sim, err := pool.FactoryPoolSim(uniswapv4.DexType)(pool.FactoryParams{EntityPool: integrationPool(t, h),
 		ChainID: valueobject.ChainIDRobinhood})
 	require.NoError(t, err)
-	_, err = sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: h.Usdg, Amount: *uint256.MustFromBig(big300k)}, TokenOut: h.Lot})
+	_, err = sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: h.Usdg, Amount: *big300k}, TokenOut: h.Lot})
 	require.ErrorIs(t, err, ErrPartialFill)
-	res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: h.Usdg, Amount: *uint256.MustFromBig(usd(100_000))}, TokenOut: h.Lot})
+	res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: h.Usdg, Amount: *usd(100_000)}, TokenOut: h.Lot})
 	require.NoError(t, err)
 	require.Positive(t, res.TokenAmountOut.Amount.Sign())
 	t.Logf("$300k: unlimited fill, limited venue input %s of %s -> ErrPartialFill; $100k fills %s LOT wei",

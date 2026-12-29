@@ -2,7 +2,6 @@ package lazy
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -28,7 +27,7 @@ type PoolTracker struct {
 
 var (
 	_ pool.IBatchRPCPoolTracker = (*PoolTracker)(nil)
-	_ = pooltrack.RegisterFactoryCE(eclp.DexType, NewPoolTracker)
+	_                           = pooltrack.RegisterFactoryCE(eclp.DexType, NewPoolTracker)
 )
 
 func NewPoolTracker(
@@ -99,12 +98,15 @@ func buildPoolState(p *entity.Pool, res *eclp.RpcResult, staticExtra shared.Stat
 	extra.ShouldCallComputeDynamicSwapFee = res.HooksConfigData.ShouldCallComputeDynamicSwapFee
 	extra.ShouldCallBeforeSwap = res.HooksConfigData.ShouldCallBeforeSwap
 	extra.ShouldCallAfterSwap = res.HooksConfigData.ShouldCallAfterSwap
-	extra.StaticSwapFeePercentage, _ = uint256.FromBig(res.StaticSwapFeePercentage)
+	extra.StaticSwapFeePercentage = res.StaticSwapFeePercentage
 	extra.AggregateSwapFeePercentage = res.AggregateSwapFee()
-	extra.BalancesLiveScaled18 = shared.FromBigs(res.PoolData.BalancesLiveScaled18)
-	extra.DecimalScalingFactors = shared.FromBigs(res.PoolData.DecimalScalingFactors)
-	extra.TokenRates = shared.FromBigs(res.PoolData.TokenRates)
+	extra.BalancesLiveScaled18 = res.PoolData.BalancesLiveScaled18
+	extra.DecimalScalingFactors = res.PoolData.DecimalScalingFactors
+	extra.TokenRates = res.PoolData.TokenRates
 	extra.Buffers = res.Buffers()
+	if res.Params.Alpha == nil || res.D.DSq == nil {
+		return *p, eclp.ErrECLPParamsNotRead
+	}
 	extra.ECLPParams = res.ToInt256()
 
 	extraBytes, err := json.Marshal(extra)
@@ -119,7 +121,7 @@ func buildPoolState(p *entity.Pool, res *eclp.RpcResult, staticExtra shared.Stat
 	if res.IsPoolDisabled || !shared.IsHookSupported(staticExtra.HookType) || staticExtra.HasUnreviewedRateProvider {
 		p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
 	} else {
-		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(v *big.Int, _ int) string { return v.String() })
+		p.Reserves = lo.Map(res.PoolData.BalancesRaw, func(v *uint256.Int, _ int) string { return v.Dec() })
 	}
 	return *p, nil
 }

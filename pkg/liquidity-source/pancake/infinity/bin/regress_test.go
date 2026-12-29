@@ -18,6 +18,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/internal/fakerpc"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -83,14 +84,14 @@ func regressSimOutputs(t *testing.T) map[string]string {
 			for _, a := range amounts {
 				amt, _ := new(big.Int).SetString(a, 10)
 				key := fmt.Sprintf("sim/%s/%d/%s", name, dir, a)
-				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+				res, err := sim.CalcAmountOut(testutil.CalcAmountOutParams{
 					TokenAmountIn: pool.TokenAmount{Token: in, Amount: amt}, TokenOut: to})
 				if err != nil {
 					out[key+"/calcOut"] = "err:" + err.Error()
 				} else {
 					out[key+"/calcOut"] = fmt.Sprintf("%s fee=%s gas=%d", res.TokenAmountOut.Amount, res.Fee.Amount, res.Gas)
 				}
-				res2, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+				res2, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 					TokenAmountOut: pool.TokenAmount{Token: to, Amount: amt}, TokenIn: in})
 				if err != nil {
 					out[key+"/calcIn"] = "err:" + err.Error()

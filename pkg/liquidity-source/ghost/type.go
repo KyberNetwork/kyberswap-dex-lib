@@ -1,8 +1,6 @@
 package ghost
 
 import (
-	"math/big"
-
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -37,9 +35,9 @@ type StaticExtra struct {
 // DirectionExtra holds the mutable fee-curve/reserve state for one direction, refreshed by the
 // tracker.
 type DirectionExtra struct {
-	MaxFee     *big.Int `json:"maxFee"`
-	HalfAmount *big.Int `json:"halfAmt"`
-	Reserve    *big.Int `json:"reserve"`
+	MaxFee     *uint256.Int `json:"maxFee"`
+	HalfAmount *uint256.Int `json:"halfAmt"`
+	Reserve    *uint256.Int `json:"reserve"`
 }
 
 type Extra struct {

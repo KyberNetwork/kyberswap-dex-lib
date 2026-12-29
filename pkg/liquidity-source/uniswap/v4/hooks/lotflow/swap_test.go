@@ -68,7 +68,7 @@ func checkOutcome(c *Case, res *SwapResult, err error) string {
 		for j, l := range c.Derived.Legs {
 			g := res.Legs[j]
 			if l.Buy != g.Buy || l.ConstituentIndex != g.ConstituentIndex ||
-				!strings.EqualFold(l.Source, g.Source.ID) || l.Paid.Cmp(g.Paid) != 0 || l.Got.Cmp(g.Got) != 0 {
+				!strings.EqualFold(l.Source, g.Source.ID) || l.Paid.Cmp(g.Paid.ToBig()) != 0 || l.Got.Cmp(g.Got.ToBig()) != 0 {
 				return fmt.Sprintf("leg %d: %+v != sim %s %s/%s", j, l, g.Source.ID, g.Paid, g.Got)
 			}
 		}
@@ -85,10 +85,10 @@ func checkOutcome(c *Case, res *SwapResult, err error) string {
 				}
 			}
 		}
-		if c.Input.IsBuy() && c.Derived.BasketMinted[0].Cmp(res.Inventory) != 0 {
+		if c.Input.IsBuy() && c.Derived.BasketMinted[0].Cmp(res.Inventory.ToBig()) != 0 {
 			return "minted LOT differs"
 		}
-		if len(c.Derived.BasketRedeemed) > 0 && c.Derived.BasketRedeemed[0].Cmp(res.LotRedeemed) != 0 {
+		if len(c.Derived.BasketRedeemed) > 0 && c.Derived.BasketRedeemed[0].Cmp(res.LotRedeemed.ToBig()) != 0 {
 			return "redeemed LOT differs"
 		}
 		return ""

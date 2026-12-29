@@ -2,7 +2,6 @@ package flap
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -26,28 +25,28 @@ var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
 // from the contract's. Shared between the tracker and the TokenCreated pool factory decoder.
 type tokenStateV8Result struct {
 	Status                   uint8
-	Reserve                  *big.Int
-	CirculatingSupply        *big.Int
-	Price                    *big.Int
+	Reserve                  *uint256.Int
+	CirculatingSupply        *uint256.Int
+	Price                    *uint256.Int
 	TokenVersion             uint8
-	R                        *big.Int
-	H                        *big.Int
-	K                        *big.Int
-	DexSupplyThresh          *big.Int
+	R                        *uint256.Int
+	H                        *uint256.Int
+	K                        *uint256.Int
+	DexSupplyThresh          *uint256.Int
 	QuoteTokenAddress        common.Address
 	NativeToQuoteSwapEnabled bool
 	ExtensionID              [32]byte
-	BuyTaxRate               *big.Int
-	SellTaxRate              *big.Int
+	BuyTaxRate               *uint256.Int
+	SellTaxRate              *uint256.Int
 	Pool                     common.Address
-	Progress                 *big.Int
+	Progress                 *uint256.Int
 	LpFeeProfile             uint8
 	DexId                    uint8
 }
 
 type feeRateResult struct {
-	BuyFeeRate  *big.Int
-	SellFeeRate *big.Int
+	BuyFeeRate  *uint256.Int
+	SellFeeRate *uint256.Int
 }
 
 type PoolTracker struct {
@@ -147,15 +146,15 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 
 	curve := Curve{
-		R: uint256.MustFromBig(stateResult.R),
-		H: uint256.MustFromBig(stateResult.H),
-		K: uint256.MustFromBig(stateResult.K),
+		R: stateResult.R,
+		H: stateResult.H,
+		K: stateResult.K,
 	}
-	circulatingSupply := uint256.MustFromBig(stateResult.CirculatingSupply)
-	dexSupplyThresh := uint256.MustFromBig(stateResult.DexSupplyThresh)
-	reserve := uint256.MustFromBig(stateResult.Reserve)
+	circulatingSupply := stateResult.CirculatingSupply
+	dexSupplyThresh := stateResult.DexSupplyThresh
+	reserve := stateResult.Reserve
 
-	tokenReserve := new(uint256.Int).Sub(totalSupply, circulatingSupply)
+	tokenReserve := new(uint256.Int).Sub(totalSupply, circulatingSupply) // circulating supply is minted from totalSupply
 
 	extra := Extra{
 		Status:                   status,

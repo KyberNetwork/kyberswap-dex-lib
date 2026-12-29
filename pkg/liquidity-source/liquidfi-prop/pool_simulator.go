@@ -1,7 +1,6 @@
 package liquidfiprop
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -10,7 +9,6 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -18,7 +16,7 @@ import (
 // Not modelled: same-block opposing flow, which only tightens the on-chain price (the simulator
 // quotes conservatively), and exact-output swaps.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra       Extra
 	StaticExtra StaticExtra
 	StaleCheck  bool
@@ -47,21 +45,15 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 			return nil, ErrInvalidState
 		}
 	}
-	s.Info = pool.PoolInfo{
-		Address:     strings.ToLower(ep.Address),
-		Exchange:    ep.Exchange,
-		Type:        ep.Type,
-		Tokens:      []string{ep.Tokens[0].Address, ep.Tokens[1].Address},
-		Reserves:    make([]*big.Int, 2),
-		BlockNumber: ep.BlockNumber,
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
 	}
-	for i, r := range ep.Reserves {
-		s.Info.Reserves[i] = bignumber.NewBig(r)
-	}
+	sim.Info.Address = strings.ToLower(ep.Address)
+	s.Sim = sim
 	return s, nil
 }
 
-// CalcAmtOut is CalcAmountOut with uint256 amounts. It shares quote with the legacy method.
 func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
 	if in < 0 || out < 0 || in == out {
@@ -110,7 +102,7 @@ func (s *PoolSimulator) quote(in, out int, amountIn *uint256.Int) (*quoteResult,
 		return nil, ErrZeroOutput
 	}
 	// Output is paid from the vault, so its balance caps the swap.
-	if amountOut.ToBig().Cmp(s.Info.Reserves[out]) > 0 {
+	if amountOut.Gt(&s.Info.Reserves[out]) {
 		return nil, pool.ErrNotEnoughInventory
 	}
 	return &quoteResult{
@@ -119,32 +111,32 @@ func (s *PoolSimulator) quote(in, out int, amountIn *uint256.Int) (*quoteResult,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swap, ok := params.SwapInfo.(SwapInfo)
 	if !ok || swap.IndexIn < 0 || swap.IndexIn > 1 {
 		return
 	}
 	in, out := swap.IndexIn, 1-swap.IndexIn
-	amountIn, amountOut := swap.AmountIn.ToBig(), swap.AmountOut.ToBig()
-	if params.SwapLimitBig != nil {
-		if _, _, err := params.SwapLimitBig.UpdateLimit(
-			s.limitKey(s.Info.Tokens[out]), s.limitKey(s.Info.Tokens[in]), amountOut, amountIn); err != nil {
+	amountIn, amountOut := swap.AmountIn, swap.AmountOut
+	if params.SwapLimit != nil {
+		if _, _, err := params.SwapLimit.UpdateLimit(
+			s.limitKey(s.Info.Tokens[out]), s.limitKey(s.Info.Tokens[in]), &amountOut, &amountIn); err != nil {
 			return
 		}
 	}
-	s.Info.Reserves[in] = new(big.Int).Add(s.Info.Reserves[in], amountIn)
-	s.Info.Reserves[out] = new(big.Int).Sub(s.Info.Reserves[out], amountOut)
+	s.Info.Reserves[in].Add(&s.Info.Reserves[in], &amountIn)
+	// A stale SwapInfo may exceed the reserve: floor at 0, which refuses later quotes as a negative reserve did.
+	if _, underflow := s.Info.Reserves[out].SubOverflow(&s.Info.Reserves[out], &amountOut); underflow {
+		s.Info.Reserves[out].Clear()
+	}
 	// quote bounded cum + amountIn by the uint128 capacity, so this cannot overflow.
 	s.Extra.Cum[in].Add(&s.Extra.Cum[in], &swap.AmountIn)
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Info.Tokens = slices.Clone(s.Info.Tokens)
-	cloned.Info.Reserves = make([]*big.Int, len(s.Info.Reserves))
-	for i, r := range s.Info.Reserves {
-		cloned.Info.Reserves[i] = new(big.Int).Set(r)
-	}
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
 }
 
@@ -153,10 +145,10 @@ func (s *PoolSimulator) limitKey(token string) string {
 	return s.StaticExtra.Vault + ":" + token
 }
 
-func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
-	return map[string]*big.Int{
-		s.limitKey(s.Info.Tokens[0]): new(big.Int).Set(s.Info.Reserves[0]),
-		s.limitKey(s.Info.Tokens[1]): new(big.Int).Set(s.Info.Reserves[1]),
+func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
+	return map[string]*uint256.Int{
+		s.limitKey(s.Info.Tokens[0]): s.Info.Reserves[0].Clone(),
+		s.limitKey(s.Info.Tokens[1]): s.Info.Reserves[1].Clone(),
 	}
 }
 

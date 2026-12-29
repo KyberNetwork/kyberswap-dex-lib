@@ -40,7 +40,7 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 	return json.Marshal(h)
 }
 
-// CanBeforeSwap is true for the simulator only: the contract has no beforeSwap, but CalcAmountIn
+// CanBeforeSwap is true for the simulator only: the contract has no beforeSwap, but CalcAmtIn
 // needs ponsv2.Extra.BeforeSwap to gross the requested output up by the fee.
 func (h *Hook) CanBeforeSwap(common.Address) bool { return true }
 

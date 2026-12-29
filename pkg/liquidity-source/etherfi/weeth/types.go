@@ -1,6 +1,8 @@
 package weeth
 
-import "math/big"
+import (
+	"github.com/holiman/uint256"
+)
 
 type PoolMeta struct {
 	BlockNumber     uint64 `json:"blockNumber"`
@@ -10,6 +12,6 @@ type PoolMeta struct {
 }
 
 type PoolExtra struct {
-	TotalPooledEther *big.Int `json:"totalPooledEther"`
-	TotalShares      *big.Int `json:"totalShares"`
+	TotalPooledEther *uint256.Int `json:"totalPooledEther"`
+	TotalShares      *uint256.Int `json:"totalShares"`
 }

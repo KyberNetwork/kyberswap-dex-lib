@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -216,27 +218,27 @@ func TestUpdatePoolFromSnapshotDerivesMissingAssets(t *testing.T) {
 		BlockTimestamp: 100,
 		Beacon:         beacon,
 		Reserves: getReservesRPC{
-			ReserveX:             big.NewInt(1_000),
-			ReserveY:             big.NewInt(2_000),
+			ReserveX:             uint256.NewInt(1_000),
+			ReserveY:             uint256.NewInt(2_000),
 			LastLendingTimestamp: 77,
 		},
 		References: referenceReservesRPC{
-			ReferenceReserveX: big.NewInt(900),
-			ReferenceReserveY: big.NewInt(1_800),
+			ReferenceReserveX: uint256.NewInt(900),
+			ReferenceReserveY: uint256.NewInt(1_800),
 		},
 		RawTotals: totalAssetsAndSharesRPC{
-			AllAssets: [6]*big.Int{
-				big.NewInt(0), big.NewInt(10), big.NewInt(8),
-				big.NewInt(0), big.NewInt(40), big.NewInt(5),
+			AllAssets: [6]*uint256.Int{
+				uint256.NewInt(0), uint256.NewInt(10), uint256.NewInt(8),
+				uint256.NewInt(0), uint256.NewInt(40), uint256.NewInt(5),
 			},
-			AllShares: [6]*big.Int{
-				big.NewInt(0), big.NewInt(0), big.NewInt(0),
-				big.NewInt(0), big.NewInt(0), big.NewInt(0),
+			AllShares: [6]*uint256.Int{
+				uint256.NewInt(0), uint256.NewInt(0), uint256.NewInt(0),
+				uint256.NewInt(0), uint256.NewInt(0), uint256.NewInt(0),
 			},
 		},
-		AccruedTotals: totalAssetsAndSharesRPC{AllAssets: [6]*big.Int{
-			big.NewInt(0), big.NewInt(10), big.NewInt(8),
-			big.NewInt(0), big.NewInt(40), big.NewInt(5),
+		AccruedTotals: totalAssetsAndSharesRPC{AllAssets: [6]*uint256.Int{
+			uint256.NewInt(0), uint256.NewInt(10), uint256.NewInt(8),
+			uint256.NewInt(0), uint256.NewInt(40), uint256.NewInt(5),
 		}},
 	}
 	p := entity.Pool{BlockNumber: 9, Timestamp: 1, Reserves: entity.PoolReserves{"1", "2"}}
@@ -284,14 +286,14 @@ func TestUpdatePoolFromSnapshotSelectsTotalsAtSwapThresholdAndTimestampWrap(t *t
 				BlockTimestamp: tc.now,
 				Beacon:         beacon,
 				Reserves: getReservesRPC{
-					ReserveX: big.NewInt(1_000), ReserveY: big.NewInt(2_000), LastLendingTimestamp: uint32(tc.last),
+					ReserveX: uint256.NewInt(1_000), ReserveY: uint256.NewInt(2_000), LastLendingTimestamp: uint32(tc.last),
 				},
-				References: referenceReservesRPC{ReferenceReserveX: big.NewInt(900), ReferenceReserveY: big.NewInt(1_800)},
-				RawTotals: totalAssetsAndSharesRPC{AllAssets: [6]*big.Int{
-					big.NewInt(0), big.NewInt(10), big.NewInt(8), big.NewInt(0), big.NewInt(40), big.NewInt(5),
+				References: referenceReservesRPC{ReferenceReserveX: uint256.NewInt(900), ReferenceReserveY: uint256.NewInt(1_800)},
+				RawTotals: totalAssetsAndSharesRPC{AllAssets: [6]*uint256.Int{
+					uint256.NewInt(0), uint256.NewInt(10), uint256.NewInt(8), uint256.NewInt(0), uint256.NewInt(40), uint256.NewInt(5),
 				}},
-				AccruedTotals: totalAssetsAndSharesRPC{AllAssets: [6]*big.Int{
-					big.NewInt(0), big.NewInt(15), big.NewInt(8), big.NewInt(0), big.NewInt(55), big.NewInt(5),
+				AccruedTotals: totalAssetsAndSharesRPC{AllAssets: [6]*uint256.Int{
+					uint256.NewInt(0), uint256.NewInt(15), uint256.NewInt(8), uint256.NewInt(0), uint256.NewInt(55), uint256.NewInt(5),
 				}},
 			}
 			got, err := updatePoolFromSnapshot(entity.Pool{}, &Config{FactoryAddress: factory.Hex()}, StaticExtra{},
@@ -323,17 +325,17 @@ func TestUpdatePoolFromSnapshotScheduledRefreshPreservesActivityTimestamp(t *tes
 	beacon := common.HexToAddress("0x2222222222222222222222222222222222222222")
 	snapshot := trackerSnapshot{
 		BlockNumber: 10, BlockTimestamp: 1_000, Beacon: beacon,
-		Reserves: getReservesRPC{ReserveX: big.NewInt(1_000), ReserveY: big.NewInt(2_000)},
+		Reserves: getReservesRPC{ReserveX: uint256.NewInt(1_000), ReserveY: uint256.NewInt(2_000)},
 		References: referenceReservesRPC{
-			ReferenceReserveX: big.NewInt(900), ReferenceReserveY: big.NewInt(1_800),
+			ReferenceReserveX: uint256.NewInt(900), ReferenceReserveY: uint256.NewInt(1_800),
 		},
-		RawTotals: totalAssetsAndSharesRPC{AllAssets: [6]*big.Int{
-			big.NewInt(0), big.NewInt(10), big.NewInt(8),
-			big.NewInt(0), big.NewInt(40), big.NewInt(5),
+		RawTotals: totalAssetsAndSharesRPC{AllAssets: [6]*uint256.Int{
+			uint256.NewInt(0), uint256.NewInt(10), uint256.NewInt(8),
+			uint256.NewInt(0), uint256.NewInt(40), uint256.NewInt(5),
 		}},
-		AccruedTotals: totalAssetsAndSharesRPC{AllAssets: [6]*big.Int{
-			big.NewInt(0), big.NewInt(10), big.NewInt(8),
-			big.NewInt(0), big.NewInt(40), big.NewInt(5),
+		AccruedTotals: totalAssetsAndSharesRPC{AllAssets: [6]*uint256.Int{
+			uint256.NewInt(0), uint256.NewInt(10), uint256.NewInt(8),
+			uint256.NewInt(0), uint256.NewInt(40), uint256.NewInt(5),
 		}},
 	}
 	p := entity.Pool{BlockNumber: 9, Timestamp: 123, Reserves: entity.PoolReserves{"1", "2"}}
@@ -402,26 +404,26 @@ func TestTrackerABIMultiReturnDecodeShape(t *testing.T) {
 	reservesData, err := pairABI.Methods["getReserves"].Outputs.Pack(big.NewInt(11), big.NewInt(22), uint32(33))
 	require.NoError(t, err)
 	var reserves getReservesRPC
-	require.NoError(t, pairABI.UnpackIntoInterface(&reserves, "getReserves", reservesData))
-	require.Equal(t, int64(11), reserves.ReserveX.Int64())
-	require.Equal(t, int64(22), reserves.ReserveY.Int64())
+	require.NoError(t, ethabi.UnpackIntoInterface(&pairABI, &reserves, "getReserves", reservesData))
+	require.Equal(t, uint64(11), reserves.ReserveX.Uint64())
+	require.Equal(t, uint64(22), reserves.ReserveY.Uint64())
 	require.Equal(t, uint32(33), reserves.LastLendingTimestamp)
 
 	referencesData, err := pairABI.Methods["referenceReserves"].Outputs.Pack(big.NewInt(44), big.NewInt(55))
 	require.NoError(t, err)
 	var references referenceReservesRPC
-	require.NoError(t, pairABI.UnpackIntoInterface(&references, "referenceReserves", referencesData))
-	require.Equal(t, int64(44), references.ReferenceReserveX.Int64())
-	require.Equal(t, int64(55), references.ReferenceReserveY.Int64())
+	require.NoError(t, ethabi.UnpackIntoInterface(&pairABI, &references, "referenceReserves", referencesData))
+	require.Equal(t, uint64(44), references.ReferenceReserveX.Uint64())
+	require.Equal(t, uint64(55), references.ReferenceReserveY.Uint64())
 
 	assets := [6]*big.Int{big.NewInt(1), big.NewInt(2), big.NewInt(3), big.NewInt(4), big.NewInt(5), big.NewInt(6)}
 	shares := [6]*big.Int{big.NewInt(7), big.NewInt(8), big.NewInt(9), big.NewInt(10), big.NewInt(11), big.NewInt(12)}
 	totalsData, err := pairABI.Methods["totalAssetsAndShares"].Outputs.Pack(assets, shares)
 	require.NoError(t, err)
 	var totals totalAssetsAndSharesRPC
-	require.NoError(t, pairABI.UnpackIntoInterface(&totals, "totalAssetsAndShares", totalsData))
-	require.Equal(t, int64(5), totals.AllAssets[4].Int64())
-	require.Equal(t, int64(9), totals.AllShares[2].Int64())
+	require.NoError(t, ethabi.UnpackIntoInterface(&pairABI, &totals, "totalAssetsAndShares", totalsData))
+	require.Equal(t, uint64(5), totals.AllAssets[4].Uint64())
+	require.Equal(t, uint64(9), totals.AllShares[2].Uint64())
 }
 
 // A beacon implementation upgrade must not stop updates, and pools stored with

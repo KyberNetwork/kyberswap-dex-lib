@@ -16,12 +16,14 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/titan"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -119,7 +121,7 @@ func (c *fakeChain) stands(l *fakeListing, number uint64, state stateDiffs) bool
 	if !ok {
 		return false
 	}
-	if d := c.deskWord(l.view.Desk); d.Bit(224) == 1 || bits(d, 160, 31) != bits(w.Big(), 32, 31) {
+	if d := c.deskWord(l.view.Desk); d.Bit(224) == 1 || bits(u256(d), 160, 31) != bits(u256(w.Big()), 32, 31) {
 		return false
 	}
 	stamp := w.Big().Uint64() & 0xffffffff
@@ -153,14 +155,14 @@ func (c *fakeChain) builderRespondAt(to common.Address, data []byte, at, number 
 			args, _ := m.Inputs.Unpack(data[4:])
 			if l, ok := c.listings[uint32(args[0].(*big.Int).Uint64())]; ok {
 				v := l.answered()
-				v.Word = new(big.Int).Set(l.view.Word)
+				v.Word = new(uint256.Int).Set(l.view.Word)
 				if w, ok := state[c.cellFor(l.view.Desk)][quoteKey(l.view.WordIndex)]; ok {
 					stamp := new(big.Int).SetUint64(w.Big().Uint64() & 0xffffffff)
 					keep := new(big.Int).Lsh(big.NewInt(0xffffffff), 168)
-					v.Word.AndNot(v.Word, keep).Or(v.Word, stamp.Lsh(stamp, 168))
-					v.Word.AndNot(v.Word, big.NewInt(0xf0))
+					v.Word.And(v.Word, new(uint256.Int).Not(u256(keep))).Or(v.Word, u256(stamp.Lsh(stamp, 168)))
+					v.Word.And(v.Word, new(uint256.Int).Not(uint256.NewInt(0xf0)))
 					if w.Big().Bit(63) == 1 {
-						v.Word.SetBit(v.Word, max(l.carryBit, 4), 1)
+						v.Word.Or(v.Word, new(uint256.Int).Lsh(uint256.NewInt(1), uint(max(l.carryBit, 4))))
 					}
 				}
 				return true, packOut(frontABI, "doorView", v)
@@ -325,8 +327,8 @@ func TestBuilderSamplesTheDoorUnderTheTargetBlocksState(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
 	pt := e.Ladders[0][len(e.Ladders[0])/2]
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{
-		Token: hexutil.Encode(testWETH[:]), Amount: pt[0].ToBig()}, TokenOut: hexutil.Encode(testUSDC[:])})
+	res, err := quoteBig(sim, testutil.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{
+		Token: hexutil.Encode(testWETH[:]), Amount: pt[0].ToBig()}, TokenOut: hexutil.Encode(testUSDC[:])}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, pt[1].ToBig(), res.TokenAmountOut.Amount)
 }

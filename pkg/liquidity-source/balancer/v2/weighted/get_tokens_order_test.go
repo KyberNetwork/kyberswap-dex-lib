@@ -1,9 +1,9 @@
 package weighted
 
 import (
-	"math/big"
 	"testing"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 )
 
@@ -12,9 +12,9 @@ func TestGetTokensPairsWithReserves(t *testing.T) {
 	t.Parallel()
 
 	s := newNestedPools(true)
-	s.Info.Reserves = make([]*big.Int, len(s.Info.Tokens))
+	s.Info.Reserves = make([]uint256.Int, len(s.Info.Tokens))
 	for i := range s.Info.Reserves {
-		s.Info.Reserves[i] = big.NewInt(int64(i + 1))
+		s.Info.Reserves[i] = *uint256.NewInt(uint64(i + 1))
 	}
 
 	tokens := s.GetTokens()

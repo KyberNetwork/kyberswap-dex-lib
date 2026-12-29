@@ -2,11 +2,11 @@
 package helper
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -29,7 +29,7 @@ func TestEncodeTakerTraits(t *testing.T) {
 	}
 
 	takerTraits := NewDefaultTakerTraits()
-	takerTraits.SetExtension(extension).SetAmountMode(AmountModeMaker).SetAmountThreshold(big.NewInt(1))
+	takerTraits.SetExtension(extension).SetAmountMode(AmountModeMaker).SetAmountThreshold(uint256.NewInt(1))
 	takerTraits.SetInteraction(interaction)
 
 	encodedTakerTraits, args := takerTraits.Encode()

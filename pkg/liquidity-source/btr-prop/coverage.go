@@ -96,13 +96,9 @@ func legRoom(a *rpcAsset, neg bool) *uint256.Int {
 	if a == nil || a.Reserves == nil || a.Liabilities == nil {
 		return nil
 	}
-	var r, l uint256.Int
-	if r.SetFromBig(a.Reserves) || l.SetFromBig(a.Liabilities) {
-		return nil
-	}
 	var knee uint16
 	if a.Flags&KneeBit != 0 {
 		knee = a.KneeBits
 	}
-	return coverageRoom(a.CovBits, knee, neg, kappaBps(uint64((a.CovBits>>20)&63)), &r, &l)
+	return coverageRoom(a.CovBits, knee, neg, kappaBps(uint64((a.CovBits>>20)&63)), a.Reserves, a.Liabilities)
 }

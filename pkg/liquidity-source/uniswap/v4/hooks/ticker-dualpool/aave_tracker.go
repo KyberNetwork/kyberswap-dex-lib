@@ -3,7 +3,6 @@ package tickerdualpool
 import (
 	"context"
 	_ "embed"
-	"math/big"
 	"strings"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -27,11 +26,11 @@ var aaveABI = func() abi.ABI {
 }()
 
 type reserveData struct {
-	Configuration, LiquidityIndex, CurrentLiquidityRate, VariableBorrowIndex, CurrentVariableBorrowRate, CurrentStableBorrowRate *big.Int
-	LastUpdateTimestamp                                                                                                          *big.Int
+	Configuration, LiquidityIndex, CurrentLiquidityRate, VariableBorrowIndex, CurrentVariableBorrowRate, CurrentStableBorrowRate *uint256.Int
+	LastUpdateTimestamp                                                                                                          *uint256.Int
 	Id                                                                                                                           uint16
 	ATokenAddress, StableDebtTokenAddress, VariableDebtTokenAddress, InterestRateStrategyAddress                                 common.Address
-	AccruedToTreasury, Unbacked, IsolationModeTotalDebt                                                                          *big.Int
+	AccruedToTreasury, Unbacked, IsolationModeTotalDebt                                                                          *uint256.Int
 }
 
 func readAaveReserve(ctx context.Context, p *uniswapv4.HookParam, strategy, asset common.Address, rate *uint256.Int) (*AaveReserve, error) {
@@ -42,7 +41,7 @@ func readAaveReserve(ctx context.Context, p *uniswapv4.HookParam, strategy, asse
 		return nil, err
 	}
 	var response struct{ Data reserveData }
-	var cash, normalizedDebt *big.Int
+	var cash, normalizedDebt *uint256.Int
 	req = p.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(p.BlockNumber).SetOverrides(p.Overrides)
 	target := hexutil.Encode(pool[:])
 	req.AddCall(&ethrpc.Call{ABI: aaveABI, Target: target, Method: "getReserveData", Params: []any{asset}}, []any{&response})
@@ -52,19 +51,19 @@ func readAaveReserve(ctx context.Context, p *uniswapv4.HookParam, strategy, asse
 		return nil, err
 	}
 	data := response.Data
-	var scaledSupply, scaledDebt *big.Int
+	var scaledSupply, scaledDebt *uint256.Int
 	req = p.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(p.BlockNumber).SetOverrides(p.Overrides)
 	req.AddCall(&ethrpc.Call{ABI: aaveABI, Target: hexutil.Encode(data.ATokenAddress[:]), Method: "scaledTotalSupply"}, []any{&scaledSupply})
 	req.AddCall(&ethrpc.Call{ABI: aaveABI, Target: hexutil.Encode(data.VariableDebtTokenAddress[:]), Method: "scaledTotalSupply"}, []any{&scaledDebt})
 	if _, err := req.Aggregate(); err != nil {
 		return nil, err
 	}
-	for _, v := range []*big.Int{cash, normalizedDebt, scaledSupply, scaledDebt, data.Configuration, data.AccruedToTreasury, data.VariableBorrowIndex} {
-		if v == nil || v.Sign() < 0 || v.BitLen() > 256 {
+	for _, v := range []*uint256.Int{cash, normalizedDebt, scaledSupply, scaledDebt, data.Configuration, data.AccruedToTreasury, data.VariableBorrowIndex} {
+		if v == nil {
 			return nil, ErrInvalidState
 		}
 	}
-	conf := uint256.MustFromBig(data.Configuration)
+	conf := data.Configuration
 	bit := func(n uint) bool { return new(uint256.Int).Rsh(conf, n).Uint64()&1 != 0 }
 	decimals := new(uint256.Int).Rsh(conf, 48).Uint64() & 255
 	if decimals > 77 {
@@ -76,18 +75,18 @@ func readAaveReserve(ctx context.Context, p *uniswapv4.HookParam, strategy, asse
 	if _, over := cap.MulOverflow(scale, uint256.NewInt(capUnits)); over {
 		return nil, ErrInvalidState
 	}
-	supply, err := addChecked(uint256.MustFromBig(scaledSupply), uint256.MustFromBig(data.AccruedToTreasury))
+	supply, err := addChecked(scaledSupply, data.AccruedToTreasury)
 	if err != nil {
 		return nil, err
 	}
 	// Aave accrues the reserve's share of new interest on its next supply/withdraw.
 	// Native maxDeposit still uses the stored treasury amount until that mutation.
 	factor := new(uint256.Int).Rsh(conf, 64).Uint64() & 65535
-	pending, err := pendingTreasuryShares(uint256.MustFromBig(scaledDebt), uint256.MustFromBig(data.VariableBorrowIndex), uint256.MustFromBig(normalizedDebt), rate, factor)
+	pending, err := pendingTreasuryShares(scaledDebt, data.VariableBorrowIndex, normalizedDebt, rate, factor)
 	if err != nil {
 		return nil, err
 	}
-	return &AaveReserve{Cash: uint256.MustFromBig(cash), ScaledSupply: supply, SupplyCap: cap, PendingTreasury: pending, Active: bit(56), Frozen: bit(57), Paused: bit(60)}, nil
+	return &AaveReserve{Cash: cash, ScaledSupply: supply, SupplyCap: cap, PendingTreasury: pending, Active: bit(56), Frozen: bit(57), Paused: bit(60)}, nil
 }
 
 func pendingTreasuryShares(debt, previous, current, rate *uint256.Int, factor uint64) (*uint256.Int, error) {

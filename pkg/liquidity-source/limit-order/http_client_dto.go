@@ -2,8 +2,8 @@ package limitorder
 
 import (
 	"fmt"
-	"math/big"
 	"strconv"
+	"strings"
 
 	"github.com/holiman/uint256"
 
@@ -95,38 +95,38 @@ type (
 	}
 
 	order struct {
-		ID                   int64    `json:"id"`
-		ChainID              string   `json:"chainId"`
-		OrderHash            string   `json:"orderHash"`
-		Salt                 string   `json:"salt"`
-		Signature            string   `json:"signature"`
-		MakerAsset           string   `json:"makerAsset"`
-		TakerAsset           string   `json:"takerAsset"`
-		Maker                string   `json:"maker"`
-		Receiver             string   `json:"receiver"`
-		AllowedSenders       string   `json:"allowedSenders"`
-		MakingAmount         *big.Int `json:"makingAmount"`
-		TakingAmount         *big.Int `json:"takingAmount"`
-		FeeConfig            *big.Int `json:"feeConfig"`
-		FeeRecipient         string   `json:"feeRecipient"`
-		FilledMakingAmount   *big.Int `json:"filledMakingAmount"`
-		FilledTakingAmount   *big.Int `json:"filledTakingAmount"`
-		MakerTokenFeePercent uint32   `json:"makerTokenFeePercent"`
-		MakerAssetData       string   `json:"makerAssetData"`
-		TakerAssetData       string   `json:"takerAssetData"`
-		GetMakerAmount       string   `json:"getMakerAmount"`
-		GetTakerAmount       string   `json:"getTakerAmount"`
-		Predicate            string   `json:"predicate"`
-		Permit               string   `json:"permit"`
-		Interaction          string   `json:"interaction"`
-		ExpiredAt            int64    `json:"expiredAt"`
-		IsTakerAssetFee      bool     `json:"isTakerAssetFee"`
+		ID                   int64        `json:"id"`
+		ChainID              string       `json:"chainId"`
+		OrderHash            string       `json:"orderHash"`
+		Salt                 string       `json:"salt"`
+		Signature            string       `json:"signature"`
+		MakerAsset           string       `json:"makerAsset"`
+		TakerAsset           string       `json:"takerAsset"`
+		Maker                string       `json:"maker"`
+		Receiver             string       `json:"receiver"`
+		AllowedSenders       string       `json:"allowedSenders"`
+		MakingAmount         *uint256.Int `json:"makingAmount"`
+		TakingAmount         *uint256.Int `json:"takingAmount"`
+		FeeConfig            *uint256.Int `json:"feeConfig"`
+		FeeRecipient         string       `json:"feeRecipient"`
+		FilledMakingAmount   *uint256.Int `json:"filledMakingAmount"`
+		FilledTakingAmount   *uint256.Int `json:"filledTakingAmount"`
+		MakerTokenFeePercent uint32       `json:"makerTokenFeePercent"`
+		MakerAssetData       string       `json:"makerAssetData"`
+		TakerAssetData       string       `json:"takerAssetData"`
+		GetMakerAmount       string       `json:"getMakerAmount"`
+		GetTakerAmount       string       `json:"getTakerAmount"`
+		Predicate            string       `json:"predicate"`
+		Permit               string       `json:"permit"`
+		Interaction          string       `json:"interaction"`
+		ExpiredAt            int64        `json:"expiredAt"`
+		IsTakerAssetFee      bool         `json:"isTakerAssetFee"`
 
-		AvailableMakingAmount *big.Int `json:"availableMakingAmount"`
+		AvailableMakingAmount *uint256.Int `json:"availableMakingAmount"`
 
 		// min(balance, allowance) of `maker` for `makerAsset`
 		// (this is a global property for a pair of maker:makerAsset, but LO backend will return it for each order)
-		MakerBalanceAllowance *big.Int `json:"makerBalanceAllowance"`
+		MakerBalanceAllowance *uint256.Int `json:"makerBalanceAllowance"`
 	}
 
 	operatorSignatures struct {
@@ -166,45 +166,45 @@ func toOrder(ordersData []*orderData) ([]*order, error) {
 			return nil, fmt.Errorf("parsing makerTokenFeePercent error by %s", err.Error())
 		}
 		result[i].MakerTokenFeePercent = uint32(makerTokenFeePercent)
-		takingAmount, ok := new(big.Int).SetString(o.TakingAmount, 10)
-		if !ok {
+		takingAmount, err := uint256.FromDecimal(o.TakingAmount)
+		if err != nil {
 			return nil, fmt.Errorf("invalid takingAmount")
 		}
-		makingAmount, ok := new(big.Int).SetString(o.MakingAmount, 10)
-		if !ok {
+		makingAmount, err := uint256.FromDecimal(o.MakingAmount)
+		if err != nil {
 			return nil, fmt.Errorf("invalid makingAmount")
 		}
 		if len(o.FeeConfig) > 0 {
-			feeConfig, ok := new(big.Int).SetString(o.FeeConfig, 10)
-			if !ok {
+			feeConfig, err := uint256.FromDecimal(o.FeeConfig)
+			if err != nil {
 				return nil, fmt.Errorf("invalid feeConfig %v", o.FeeConfig)
 			}
 			result[i].FeeConfig = feeConfig
 		}
 		if len(o.FilledTakingAmount) > 0 {
-			filledTakingAmount, ok := new(big.Int).SetString(o.FilledTakingAmount, 10)
-			if !ok {
+			filledTakingAmount, err := uint256.FromDecimal(o.FilledTakingAmount)
+			if err != nil {
 				return nil, fmt.Errorf("parsing filledTakingAmount error")
 			}
 			result[i].FilledTakingAmount = filledTakingAmount
 		}
 		if len(o.FilledMakingAmount) > 0 {
-			filledMakingAmount, ok := new(big.Int).SetString(o.FilledMakingAmount, 10)
-			if !ok {
+			filledMakingAmount, err := uint256.FromDecimal(o.FilledMakingAmount)
+			if err != nil {
 				return nil, fmt.Errorf("invalid filledMakingAmount")
 			}
 			result[i].FilledMakingAmount = filledMakingAmount
 		}
 		if len(o.AvailableMakingAmount) > 0 {
-			availableMakingAmount, ok := new(big.Int).SetString(o.AvailableMakingAmount, 10)
-			if !ok {
+			availableMakingAmount, err := parseBalance(o.AvailableMakingAmount)
+			if err != nil {
 				return nil, fmt.Errorf("invalid availableMakingAmount")
 			}
 			result[i].AvailableMakingAmount = availableMakingAmount
 		}
 		if len(o.MakerBalanceAllowance) > 0 {
-			makerBalanceAllowance, ok := new(big.Int).SetString(o.MakerBalanceAllowance, 10)
-			if !ok {
+			makerBalanceAllowance, err := parseBalance(o.MakerBalanceAllowance)
+			if err != nil {
 				return nil, fmt.Errorf("invalid makerBalanceAllowance")
 			}
 			result[i].MakerBalanceAllowance = makerBalanceAllowance
@@ -265,4 +265,15 @@ func (o *order) capByMakerBalance(making *uint256.Int, limit pool.SwapLimit,
 		making.Set(&balance)
 	}
 	return true
+}
+
+// parseBalance reads a balance from the API. A negative one holds nothing, so it reads as zero.
+func parseBalance(s string) (*uint256.Int, error) {
+	if digits, negative := strings.CutPrefix(s, "-"); negative {
+		if _, err := uint256.FromDecimal(digits); err != nil {
+			return nil, err
+		}
+		return new(uint256.Int), nil
+	}
+	return uint256.FromDecimal(s)
 }

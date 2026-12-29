@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
@@ -176,8 +178,8 @@ func (t *PoolTracker) refreshStateKeepingTicks(ctx context.Context, p entity.Poo
 	extra.SqrtPriceX96 = rpcData.Slot0.SqrtPriceX96
 	extra.Liquidity = rpcData.Liquidity
 	extra.TicksBasedStateBlock = rpcData.TicksBasedStateBlock
-	if rpcData.TickSpacing != nil && rpcData.TickSpacing.Sign() > 0 {
-		extra.TickSpacing = rpcData.TickSpacing.Uint64()
+	if rpcData.TickSpacing != nil && *rpcData.TickSpacing > 0 {
+		extra.TickSpacing = uint64(*rpcData.TickSpacing)
 	}
 
 	if err = setExtra(&p, extra); err != nil {
@@ -203,8 +205,8 @@ func (t *PoolTracker) applyMachimaState(ctx context.Context, p entity.Pool,
 
 	var (
 		taxResult          struct{ Data TaxConfig }
-		poolDeploymentTime *big.Int
-		xmaSellPriceLimit  *big.Int
+		poolDeploymentTime *uint256.Int
+		xmaSellPriceLimit  *uint256.Int
 	)
 
 	req := t.ethrpcClient.NewRequest().SetContext(ctx)
@@ -273,28 +275,14 @@ func (t *PoolTracker) applyMachimaState(ctx context.Context, p entity.Pool,
 
 // unmarshalExtra decodes the Extra written by either layer. Machima's Extra is a superset of the
 // UniV3 one and shares its JSON field names, so the UniV3 output round-trips through it.
-// unmarshalExtra decodes Extra written by either layer. uniswapv3.Tracker now always writes the
-// uint256-based ExtraTickU256 (quoted decimal strings), which math/big refuses to read, so this
-// reads through that tolerant shape (uint256.Int/int256.Int accept quoted or plain numbers) and
-// converts back to the big.Int Extra this package writes - keeping Extra's own JSON output
-// byte-compatible with consumers that unmarshal it as big.Int directly.
 func unmarshalExtra(raw string) (Extra, error) {
 	var extra Extra
 	if raw == "" {
 		return extra, nil
 	}
-
-	var u256 struct {
-		uniswapv3.ExtraTickU256
-		ProtocolState
-	}
-	if err := json.Unmarshal([]byte(raw), &u256); err != nil {
+	if err := json.Unmarshal([]byte(raw), &extra); err != nil {
 		return Extra{}, errors.WithMessage(err, "unmarshal extra")
 	}
-
-	extra.Extra = u256.ToExtra()
-	extra.ProtocolState = u256.ProtocolState
-
 	return extra, nil
 }
 

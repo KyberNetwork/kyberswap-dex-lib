@@ -2,7 +2,7 @@ package saddle
 
 import (
 	"context"
-	"math/big"
+	"slices"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -55,10 +56,10 @@ func (d *PoolTracker) getNewPoolState(
 	logger.Infof("[%s] Start getting new state of pool: %v", d.config.DexID, p.Address)
 
 	var (
-		lpSupply    *big.Int
+		lpSupply    *uint256.Int
 		paused      bool
 		swapStorage SwapStorage
-		balances    = make([]*big.Int, len(p.Tokens))
+		balances    = make([]*uint256.Int, len(p.Tokens))
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx)
@@ -106,11 +107,15 @@ func (d *PoolTracker) getNewPoolState(
 		return entity.Pool{}, err
 	}
 
+	if swapStorage.InitialA == nil || lpSupply == nil || slices.Contains(balances, nil) {
+		return entity.Pool{}, errMissingState
+	}
+
 	extra := Extra{
 		InitialA:     swapStorage.InitialA.String(),
 		FutureA:      swapStorage.FutureA.String(),
-		InitialATime: swapStorage.InitialATime.Int64(),
-		FutureATime:  swapStorage.FutureATime.Int64(),
+		InitialATime: int64(swapStorage.InitialATime.Uint64()),
+		FutureATime:  int64(swapStorage.FutureATime.Uint64()),
 		SwapFee:      swapStorage.SwapFee.String(),
 		AdminFee:     swapStorage.AdminFee.String(),
 		Paused:       paused,

@@ -1,9 +1,8 @@
 package whlp
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type StaticExtra struct {
@@ -13,7 +12,7 @@ type StaticExtra struct {
 }
 
 type Extra struct {
-	RateInQuote *big.Int `json:"rateInQuote"`
+	RateInQuote *uint256.Int `json:"rateInQuote"`
 }
 
 type MetaInfo struct {

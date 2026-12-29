@@ -2,12 +2,12 @@ package uniswaplo
 
 import (
 	"fmt"
-	"math/big"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 const (
@@ -158,32 +158,32 @@ func (o *DutchOrder) GetTakerAsset() string {
 	return o.Outputs[0].Token.String()
 }
 
-func (o *DutchOrder) GetMakingAmount() *big.Int {
-	return o.Input.StartAmount.ToBig()
+func (o *DutchOrder) GetMakingAmount() *uint256.Int {
+	return o.Input.StartAmount.Clone()
 }
 
-func (o *DutchOrder) GetTakingAmount() *big.Int {
-	return o.Outputs[0].StartAmount.ToBig()
+func (o *DutchOrder) GetTakingAmount() *uint256.Int {
+	return o.Outputs[0].StartAmount.Clone()
 }
 
-func (o *DutchOrder) GetAvailableMakingAmount() *big.Int {
-	return o.Input.StartAmount.ToBig()
+func (o *DutchOrder) GetAvailableMakingAmount() *uint256.Int {
+	return o.Input.StartAmount.Clone()
 }
 
-func (o *DutchOrder) SetAvailableMakingAmount(amount *big.Int) {
+func (o *DutchOrder) SetAvailableMakingAmount(amount *uint256.Int) {
 	// unix lo can't change amount and don't support partial fill
 }
 
-func (o *DutchOrder) GetRemainingTakingAmount() *big.Int {
-	return o.Outputs[0].StartAmount.ToBig()
+func (o *DutchOrder) GetRemainingTakingAmount() *uint256.Int {
+	return o.Outputs[0].StartAmount.Clone()
 }
 
-func (o *DutchOrder) SetRemainingTakingAmount(amount *big.Int) {
+func (o *DutchOrder) SetRemainingTakingAmount(amount *uint256.Int) {
 	// unix lo can't change amount and don't support partial fill
 }
 
-func (o *DutchOrder) GetFilledMakingAmount() *big.Int {
-	return big.NewInt(0)
+func (o *DutchOrder) GetFilledMakingAmount() *uint256.Int {
+	return new(uint256.Int)
 }
 
 func (o *DutchOrder) GetRateWithGasFee() float64 {

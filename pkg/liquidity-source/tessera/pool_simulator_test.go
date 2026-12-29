@@ -1,7 +1,6 @@
 package tessera
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/holiman/uint256"
@@ -19,13 +18,13 @@ const (
 func newParitySim(t *testing.T) *PoolSimulator {
 	t.Helper()
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
+		Sim: pool.Sim{Info: pool.SimInfo{
 			Address:  "0xpool",
 			Exchange: "tessera",
 			Type:     DexType,
 			Tokens:   []string{testBase, testQuote},
-			Reserves: []*big.Int{big.NewInt(1_000_000_000), big.NewInt(1_000_000_000)},
-		},
+			Reserves: []uint256.Int{*uint256.NewInt(1_000_000_000), *uint256.NewInt(1_000_000_000)},
+		}},
 		extra: Extra{
 			BaseToQuotePrefetches: []PrefetchRate{
 				{AmountIn: uint256.NewInt(1000), Rate: uint256.NewInt(990)},
@@ -40,45 +39,6 @@ func newParitySim(t *testing.T) *PoolSimulator {
 			TradingEnabled: true,
 			IsInitialised:  true,
 		},
-	}
-}
-
-// TestCalcAmtOutMatchesLegacy checks the native quote against the legacy one over several inputs and limits.
-func TestCalcAmtOutMatchesLegacy(t *testing.T) {
-	t.Parallel()
-
-	sim := newParitySim(t)
-	amounts := []int64{1, 999, 1000, 5000, 10000, 50000, 100000, 200000}
-	limits := map[string]*uint256.Int{
-		"none":      nil,
-		"loose":     uint256.NewInt(1_000_000_000),
-		"binds-out": uint256.NewInt(1),
-	}
-
-	for name, lim := range limits {
-		for _, amt := range amounts {
-			var swapLimit pool.SwapLimit
-			if lim != nil {
-				swapLimit = swaplimit.NewInventory(DexType, map[string]*uint256.Int{testQuote: lim})
-			}
-			legacy, legacyErr := sim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: testBase, Amount: big.NewInt(amt)},
-				TokenOut:      testQuote,
-				Limit:         pool.AsSwapLimitBig(swapLimit),
-			})
-			native, nativeErr := sim.CalcAmtOut(pool.CalcAmtOutParams{
-				TokenAmountIn: pool.TokenAmt{Token: testBase, Amount: *uint256.NewInt(uint64(amt))},
-				TokenOut:      testQuote,
-				Limit:         swapLimit,
-			})
-			require.Equal(t, legacyErr, nativeErr, "%s/%d error", name, amt)
-			if legacyErr != nil {
-				continue
-			}
-			require.Equal(t, legacy.TokenAmountOut.Token, native.TokenAmountOut.Token, "%s/%d token out", name, amt)
-			require.Equal(t, 0, legacy.TokenAmountOut.Amount.Cmp(native.TokenAmountOut.Amount.ToBig()), "%s/%d amount out", name, amt)
-			require.Equal(t, legacy.Gas, native.Gas, "%s/%d gas", name, amt)
-		}
 	}
 }
 

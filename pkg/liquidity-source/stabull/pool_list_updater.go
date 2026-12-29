@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/kutils"
 	"github.com/KyberNetwork/logger"
@@ -19,7 +21,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 type PoolsListUpdater struct {
@@ -145,12 +146,12 @@ func (u *PoolsListUpdater) initPools(ctx context.Context, poolStrs []string) ([]
 			ABI:    stabullPoolABI,
 			Target: pool,
 			Method: poolMethodNumeraires,
-			Params: []any{bignumber.ZeroBI},
+			Params: []any{big256.U0},
 		}, []any{&tokens[i][0]}).AddCall(&ethrpc.Call{
 			ABI:    stabullPoolABI,
 			Target: pool,
 			Method: poolMethodNumeraires,
-			Params: []any{bignumber.One},
+			Params: []any{big256.U1},
 		}, []any{&tokens[i][1]})
 	}
 	if _, err := req.Aggregate(); err != nil {

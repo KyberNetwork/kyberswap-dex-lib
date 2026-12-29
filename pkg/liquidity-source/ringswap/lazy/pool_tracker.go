@@ -11,13 +11,13 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
 	ringswap "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ringswap"
+	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 const (
@@ -130,14 +130,14 @@ func validateTokens(tokens []*entity.PoolToken) error {
 
 type rpcData struct {
 	reservesResult   uniswapv2.ReserveData
-	originalReserve0 *big.Int
-	originalReserve1 *big.Int
+	originalReserve0 *uint256.Int
+	originalReserve1 *uint256.Int
 }
 
 func newRPCData() *rpcData {
 	return &rpcData{
-		originalReserve0: new(big.Int),
-		originalReserve1: new(big.Int),
+		originalReserve0: new(uint256.Int),
+		originalReserve1: new(uint256.Int),
 	}
 }
 
@@ -167,10 +167,13 @@ func buildPoolState(p entity.Pool, d *rpcData, blockNumber *big.Int) (entity.Poo
 		Reserve1: d.reservesResult.Reserve1,
 	}
 	if d.originalReserve0 == nil {
-		d.originalReserve0 = bignumber.ZeroBI
+		d.originalReserve0 = new(uint256.Int)
 	}
 	if d.originalReserve1 == nil {
-		d.originalReserve1 = bignumber.ZeroBI
+		d.originalReserve1 = new(uint256.Int)
+	}
+	if fwReserves.Reserve0 == nil || fwReserves.Reserve1 == nil {
+		return p, uniswapv2.ErrGetReservesUndecoded
 	}
 	originalReserves := uniswapv2.ReserveData{
 		Reserve0: d.originalReserve0,

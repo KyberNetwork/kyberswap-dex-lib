@@ -1,21 +1,21 @@
 package liquiditybookv20
 
 import (
-	"math/big"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	blockTimestamp uint64
 	feeParams      feeParameters
@@ -23,57 +23,37 @@ type PoolSimulator struct {
 	bins           []Bin
 
 	// swapInLimits is swapInLimit per direction (index 1 when swapping X for Y): getSwapOut fails a larger amount at
-	// once. NewPoolSimulator sets it and quotes only read it. nil (after UpdateBalance or msgpack decoding) is unused.
-	swapInLimits [2]*big.Int `msgpack:"-"`
+	// once. NewPoolSimulator sets it and quotes only read it. nil (after UpdateState or msgpack decoding) is unused.
+	swapInLimits [2]*uint256.Int `msgpack:"-"`
 }
 
 var _ = pool.RegisterFactory0(DexTypeLiquidityBookV20, NewPoolSimulator)
 
 func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
-	var (
-		tokens   = make([]string, 2)
-		reserves = make([]*big.Int, 2)
-
-		extra Extra
-	)
-
-	if len(entityPool.Reserves) == 2 && len(entityPool.Tokens) == 2 {
-		tokens[0] = entityPool.Tokens[0].Address
-		reserves[0] = bignumber.NewBig10(entityPool.Reserves[0])
-
-		tokens[1] = entityPool.Tokens[1].Address
-		reserves[1] = bignumber.NewBig10(entityPool.Reserves[1])
+	var extra Extra
+	if err := json.Unmarshal([]byte(entityPool.Extra), &extra); err != nil {
+		return nil, err
 	}
 
-	err := json.Unmarshal([]byte(entityPool.Extra), &extra)
+	sim, err := pool.SimFromEntity(entityPool)
 	if err != nil {
 		return nil, err
 	}
 
-	info := pool.PoolInfo{
-		Address:     strings.ToLower(entityPool.Address),
-		SwapFee:     nil,
-		Exchange:    entityPool.Exchange,
-		Type:        entityPool.Type,
-		Tokens:      tokens,
-		Reserves:    reserves,
-		BlockNumber: entityPool.BlockNumber,
-	}
-
 	p := &PoolSimulator{
-		Info:           info,
+		Sim:            sim,
 		blockTimestamp: extra.RpcBlockTimestamp,
 		feeParams:      extra.FeeParameters,
 		activeBinID:    extra.ActiveBinID,
 		bins:           extra.Bins,
 	}
-	p.swapInLimits = [2]*big.Int{p.swapInLimit(false), p.swapInLimit(true)}
+	p.swapInLimits = [2]*uint256.Int{p.swapInLimit(false), p.swapInLimit(true)}
 	return p, nil
 }
 
 // swapInLimit is what a swap takes in when it crosses every bin: a larger amount crosses them all the same way and
 // then fails with ErrNotFoundBinID. It is nil if the swap fails on the way.
-func (p *PoolSimulator) swapInLimit(swapForY bool) *big.Int {
+func (p *PoolSimulator) swapInLimit(swapForY bool) *uint256.Int {
 	active, err := p.findBinArrIndex(p.activeBinID)
 	if err != nil {
 		return nil
@@ -85,22 +65,27 @@ func (p *PoolSimulator) swapInLimit(swapForY bool) *big.Int {
 
 	fp := p.feeParams
 	fp.updateVariableFeeParameters(p.blockTimestamp, p.activeBinID)
-	limit, unbounded := new(big.Int), new(big.Int).Lsh(bignumber.One, 512)
+	limit := new(uint256.Int)
 	for i := int(active); i >= 0 && i < len(p.bins); i += step {
 		bin := &p.bins[i]
 		if bin.isEmptyForSwap(!swapForY) {
 			continue
 		}
-		amountIn, _, fee, _, err := bin.getAmounts(&fp, bin.ID, swapForY, unbounded)
+		amountIn, _, fee, _, err := bin.getAmounts(&fp, bin.ID, swapForY, big256.UMax)
 		if err != nil {
 			return nil
 		}
-		limit.Add(limit, amountIn).Add(limit, fee)
+		if _, overflow := limit.AddOverflow(limit, amountIn); overflow {
+			return nil
+		}
+		if _, overflow := limit.AddOverflow(limit, fee); overflow {
+			return nil
+		}
 	}
 	return limit
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 	err := p.validateTokens([]string{tokenAmountIn.Token, tokenOut})
@@ -110,19 +95,15 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	amountIn := tokenAmountIn.Amount
 	swapForY := tokenAmountIn.Token == p.Info.Tokens[0]
 
-	swapOutResult, err := p.getSwapOut(amountIn, swapForY)
+	swapOutResult, err := p.getSwapOut(&amountIn, swapForY)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: swapOutResult.AmountOut,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: swapOutResult.Fee,
+			Amount: *swapOutResult.AmountOut,
 		},
 		Gas: baseGas + perBinGas*int64(len(swapOutResult.BinsReserveChanges)),
 		SwapInfo: SwapInfo{
@@ -133,7 +114,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}, nil
 }
 
-func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*getSwapOutResult, error) {
+func (p *PoolSimulator) getSwapOut(amountIn *uint256.Int, swapForY bool) (*getSwapOutResult, error) {
 	limit := p.swapInLimits[0]
 	if swapForY {
 		limit = p.swapInLimits[1]
@@ -144,9 +125,10 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*getSwapOu
 
 	var (
 		id                 = p.activeBinID
-		amountInLeft       = new(big.Int).Set(amountIn)
-		amountOut          = new(big.Int)
-		swapFee            = new(big.Int)
+		amountInLeft       = new(uint256.Int).Set(amountIn)
+		amountOut          = new(uint256.Int)
+		swapFee            = new(uint256.Int)
+		taken              uint256.Int
 		binsReserveChanges []binReserveChanges
 	)
 
@@ -168,7 +150,7 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*getSwapOu
 
 			swapFee.Add(swapFee, totalFee)
 
-			amountInLeft.Sub(amountInLeft, new(big.Int).Add(amountInToBin, totalFee))
+			amountInLeft.Sub(amountInLeft, taken.Add(amountInToBin, totalFee))
 			amountOut.Add(amountOut, amountOutOfBin)
 
 			newBinReserveChanges := newBinReserveChanges(
@@ -177,7 +159,7 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*getSwapOu
 			binsReserveChanges = append(binsReserveChanges, newBinReserveChanges)
 		}
 
-		if amountInLeft.Sign() == 0 {
+		if amountInLeft.IsZero() {
 			break
 		}
 
@@ -200,8 +182,8 @@ func (p *PoolSimulator) getSwapOut(amountIn *big.Int, swapForY bool) (*getSwapOu
 	return &ret, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	p.swapInLimits = [2]*big.Int{}
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
+	p.swapInLimits = [2]*uint256.Int{}
 
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
@@ -211,12 +193,13 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 
 	// update total reserves
-	for idx, reserve := range p.Info.Reserves {
+	for idx := range p.Info.Reserves {
+		reserve := &p.Info.Reserves[idx]
 		if strings.EqualFold(p.Info.Tokens[idx], params.TokenAmountIn.Token) {
-			p.Info.Reserves[idx] = new(big.Int).Add(reserve, params.TokenAmountIn.Amount)
+			reserve.Add(reserve, &params.TokenAmountIn.Amount)
 		}
 		if strings.EqualFold(p.Info.Tokens[idx], params.TokenAmountOut.Token) {
-			p.Info.Reserves[idx] = new(big.Int).Sub(reserve, params.TokenAmountOut.Amount)
+			subFloor(reserve, reserve, &params.TokenAmountOut.Amount)
 		}
 	}
 
@@ -231,18 +214,13 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	for _, b := range swapInfo.BinsReserveChanges {
 		changes, ok := totalBinReserveChanges[b.BinID]
 		if !ok {
-			changes = binReserveChanges{
-				BinID:      b.BinID,
-				AmountXIn:  new(big.Int),
-				AmountXOut: new(big.Int),
-				AmountYIn:  new(big.Int),
-				AmountYOut: new(big.Int),
-			}
+			changes.BinID = b.BinID
 		}
-		changes.AmountXIn.Add(changes.AmountXIn, b.AmountXIn)
-		changes.AmountXOut.Add(changes.AmountXOut, b.AmountXOut)
-		changes.AmountYIn.Add(changes.AmountYIn, b.AmountYIn)
-		changes.AmountYOut.Add(changes.AmountYOut, b.AmountYOut)
+
+		changes.AmountXIn.Add(&changes.AmountXIn, &b.AmountXIn)
+		changes.AmountXOut.Add(&changes.AmountXOut, &b.AmountXOut)
+		changes.AmountYIn.Add(&changes.AmountYIn, &b.AmountYIn)
+		changes.AmountYOut.Add(&changes.AmountYOut, &b.AmountYOut)
 
 		totalBinReserveChanges[b.BinID] = changes
 	}
@@ -250,14 +228,14 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	for _, b := range p.bins {
 		newBin := Bin{
 			ID:       b.ID,
-			ReserveX: new(big.Int).Set(b.ReserveX),
-			ReserveY: new(big.Int).Set(b.ReserveY),
+			ReserveX: new(uint256.Int).Set(b.ReserveX),
+			ReserveY: new(uint256.Int).Set(b.ReserveY),
 		}
 
 		changes, ok := totalBinReserveChanges[newBin.ID]
 		if ok {
-			newBin.ReserveX.Add(new(big.Int).Sub(newBin.ReserveX, changes.AmountXOut), changes.AmountXIn)
-			newBin.ReserveY.Add(new(big.Int).Sub(newBin.ReserveY, changes.AmountYOut), changes.AmountYIn)
+			subFloor(newBin.ReserveX, newBin.ReserveX.Add(newBin.ReserveX, &changes.AmountXIn), &changes.AmountXOut)
+			subFloor(newBin.ReserveY, newBin.ReserveY.Add(newBin.ReserveY, &changes.AmountYIn), &changes.AmountYOut)
 		}
 
 		// The active bin stays, empty or not: a swap starts there and finds the next bin by its place.
@@ -271,12 +249,18 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	p.bins = newBins
 }
 
-// CloneState is a typed copy. UpdateBalance never writes a big.Int in place: it assigns new reserves and a new
-// slice of bins of new big.Ints, so the clone shares them safely and only needs its own Reserves slice.
-// feeParams and activeBinID are values, and so is swapInLimits, whose big.Ints are only read. Without CloneState,
-// the generic clone fallback cloned this simulator with go-clone's Slowly, which stores pointers without GC write
-// barriers.
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+// subFloor sets z to x - y, or 0 when y is larger: a swap applied to a state it was not quoted on.
+func subFloor(z, x, y *uint256.Int) {
+	if _, underflow := z.SubOverflow(x, y); underflow {
+		z.Clear()
+	}
+}
+
+// CloneState is a typed copy. UpdateState never writes a bin in place: it assigns a new slice of new bins, so the
+// clone shares them safely and only needs its own Reserves slice. feeParams and activeBinID are values, and so is
+// swapInLimits, whose ints are only read. Without CloneState, the generic clone fallback cloned this simulator with
+// go-clone's Slowly, which stores pointers without GC write barriers.
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.Info.Reserves = slices.Clone(p.Info.Reserves)
 	return &cloned

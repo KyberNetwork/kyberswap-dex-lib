@@ -1,10 +1,9 @@
 package bunniv2
 
 import (
-	"math/big"
+	"github.com/ethereum/go-ethereum/common"
 
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/holiman/uint256"
 )
@@ -31,13 +30,13 @@ var (
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	}
 
-	OBSERVATION_BASE_SLOT         = common.LeftPadBytes(big.NewInt(6).Bytes(), 32)
-	OBSERVATION_STATE_SLOT        = common.LeftPadBytes(big.NewInt(7).Bytes(), 32)
-	REBALANCE_ORDER_DEADLINE_SLOT = common.LeftPadBytes(big.NewInt(10).Bytes(), 32)
+	OBSERVATION_BASE_SLOT         = common.LeftPadBytes([]byte{6}, 32)
+	OBSERVATION_STATE_SLOT        = common.LeftPadBytes([]byte{7}, 32)
+	REBALANCE_ORDER_DEADLINE_SLOT = common.LeftPadBytes([]byte{10}, 32)
 
-	VAULT_SHARE_PRICES_SLOT = common.LeftPadBytes(big.NewInt(11).Bytes(), 32)
-	CURATOR_FEES_SLOT       = common.LeftPadBytes(big.NewInt(15).Bytes(), 32)
-	HOOK_FEE_SLOT           = common.LeftPadBytes(big.NewInt(16).Bytes(), 32)
+	VAULT_SHARE_PRICES_SLOT = common.LeftPadBytes([]byte{11}, 32)
+	CURATOR_FEES_SLOT       = common.LeftPadBytes([]byte{15}, 32)
+	HOOK_FEE_SLOT           = common.LeftPadBytes([]byte{16}, 32)
 
 	SWAP_FEE_BASE        = uint256.NewInt(1e6)
 	MODIFIER_BASE        = SWAP_FEE_BASE

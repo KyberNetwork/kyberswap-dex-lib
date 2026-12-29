@@ -2,7 +2,6 @@ package tickerdualpool_test
 
 import (
 	"bytes"
-	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -31,7 +30,7 @@ func TestTickerDualPoolSerializationPreservesQuotes(t *testing.T) {
 	snapshot.Reserves[0] = &ticker.AaveReserve{Cash: backing.Clone(), ScaledSupply: backing.Clone(), SupplyCap: new(uint256.Int), PendingTreasury: new(uint256.Int), Active: true}
 	raw, err := json.Marshal(snapshot)
 	require.NoError(t, err)
-	fetch := v4.FetchRPCResult{Liquidity: big.NewInt(0), TickSpacing: 10, Slot0: v4.Slot0Data{SqrtPriceX96: price.ToBig(), Tick: big.NewInt(0), LpFee: 2000}, HookExtra: raw}
+	fetch := v4.FetchRPCResult{Liquidity: uint256.NewInt(0), TickSpacing: 10, Slot0: v4.Slot0Data{SqrtPriceX96: price.Clone(), Tick: new(int32), LpFee: 2000}, HookExtra: raw}
 	extra, err := json.Marshal(fetch.ToExtra([]v4.Tick{}))
 	require.NoError(t, err)
 	static, err := json.Marshal(v4.StaticExtra{Fee: 2000, TickSpacing: 10, HooksAddress: address})

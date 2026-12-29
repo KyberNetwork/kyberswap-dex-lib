@@ -5,6 +5,7 @@ import (
 	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 )
 
 const (
@@ -52,5 +53,5 @@ func (q *quoter) QuoteExactInputSingle(ctx context.Context, params QuoteExactSin
 // PackQuoteExactInputSingle is the CLQuoter's quoteExactInputSingle calldata. It returns
 // (amountOut, gasEstimate).
 func PackQuoteExactInputSingle(params QuoteExactSingleParams) ([]byte, error) {
-	return quoterABI.Pack(quoteExactInputSingleMethod, params)
+	return ethabi.Pack(&quoterABI, quoteExactInputSingleMethod, params)
 }

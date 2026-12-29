@@ -2,9 +2,6 @@ package saddle
 
 import (
 	"errors"
-	"math/big"
-
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 const (
@@ -21,9 +18,8 @@ const (
 )
 
 var (
-	DefaultGas     = Gas{Swap: 130000, AddLiquidity: 280000, RemoveLiquidity: 150000}
-	FeeDenominator = bignumber.NewBig10("10000000000")
-	APrecision     = big.NewInt(100)
-
+	DefaultGas    = Gas{Swap: 130000, AddLiquidity: 280000, RemoveLiquidity: 150000}
 	ErrPoolPaused = errors.New("pool is paused")
+
+	errMissingState = errors.New("missing pool state: an RPC call failed")
 )

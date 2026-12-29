@@ -1,27 +1,24 @@
 package cloberob
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 
-	"github.com/KyberNetwork/int256"
+	"github.com/KyberNetwork/blockchain-toolkit/i256"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	cloberlib "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/clober-ob/libraries"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	Extra
 	StaticExtra
 	unitSize *uint256.Int
@@ -38,24 +35,21 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
+	}
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(e *entity.PoolToken, _ int) string { return e.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(e string, _ int) *big.Int { return bignumber.NewBig(e) }),
-			BlockNumber: ep.BlockNumber,
-		},
+		Sim:         sim,
 		Extra:       extra,
 		StaticExtra: staticExtra,
 		unitSize:    uint256.NewInt(staticExtra.UnitSize),
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	var (
-		amountIn = uint256.MustFromBig(params.TokenAmountIn.Amount)
+		amountIn = &params.TokenAmountIn.Amount
 		tokenIn  = params.TokenAmountIn.Token
 		tokenOut = params.TokenOut
 	)
@@ -64,19 +58,15 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInvalidToken
 	}
 
-	takenQuoteAmount, spentBaseAmount, fee, tickIdx, err := getExpectedOutput(u256.U0, amountIn, s.Depths, s.TakerPolicy, s.unitSize)
+	takenQuoteAmount, spentBaseAmount, tickIdx, err := getExpectedOutput(u256.U0, amountIn, s.Depths, s.TakerPolicy, s.unitSize)
 	if err != nil {
 		return nil, err
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  s.Info.Tokens[indexOut],
-			Amount: takenQuoteAmount.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  lo.Ternary(s.TakerPolicy.UsesQuote(), tokenOut, tokenIn),
-			Amount: fee.ToBig(),
+			Amount: *takenQuoteAmount,
 		},
 		Gas: defaultBaseGas + defaultTakeGas*(int64(tickIdx)+1),
 		SwapInfo: SwapInfo{
@@ -89,20 +79,20 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 func getExpectedOutput(
 	limitPrice, pBaseAmount *uint256.Int,
 	depths []Liquidity, takerPolicy cloberlib.FeePolicy, unitSize *uint256.Int) (
-	*uint256.Int, *uint256.Int, *uint256.Int, int, error) {
-	var takenQuoteAmount, spentBaseAmount, feeAmount uint256.Int
+	*uint256.Int, *uint256.Int, int, error) {
+	var takenQuoteAmount, spentBaseAmount uint256.Int
 
 	if len(depths) == 0 {
-		return nil, nil, nil, 0, ErrNoLiquidity
+		return nil, nil, 0, ErrNoLiquidity
 	}
 
-	tempU, tempI := new(uint256.Int), new(int256.Int)
+	tempU := new(uint256.Int)
 	tick, tickIndex := depths[0].Tick, 0
 
 	for !spentBaseAmount.Gt(pBaseAmount) && tick >= int24Min {
 		tickToPrice, err := cloberlib.ToPrice(tick)
 		if err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, 0, err
 		}
 
 		if limitPrice.Gt(tickToPrice) {
@@ -118,7 +108,7 @@ func getExpectedOutput(
 
 		tempU, err = cloberlib.BaseToQuote(tick, &maxAmount, false)
 		if err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, 0, err
 		}
 		maxAmount.Div(tempU, unitSize)
 
@@ -136,31 +126,14 @@ func getExpectedOutput(
 
 		baseAmount, err := cloberlib.QuoteToBase(tick, quoteAmount, true)
 		if err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, 0, err
 		}
 
+		// The fee is signed; two's complement Sub and Add apply it. A valid rate is within 50%, so neither wraps.
 		if takerPolicy.UsesQuote() {
-			tempI.SetFromBig(quoteAmount.ToBig())
-			fee := takerPolicy.CalculateFee(quoteAmount, false)
-			tempI.Sub(tempI, fee)
-			quoteAmount.SetFromBig(tempI.ToBig())
-
-			if fee.Sign() > 0 {
-				feeAmount.Add(&feeAmount, u256.FromBig(fee.ToBig()))
-			} else {
-				feeAmount.Add(&feeAmount, u256.FromBig(fee.Neg(fee).ToBig()))
-			}
+			quoteAmount.Sub(quoteAmount, i256.UnsafeToUInt256(takerPolicy.CalculateFee(quoteAmount, false)))
 		} else {
-			tempI.SetFromBig(baseAmount.ToBig())
-			fee := takerPolicy.CalculateFee(baseAmount, false)
-			tempI.Add(tempI, fee)
-			baseAmount.SetFromBig(tempI.ToBig())
-
-			if fee.Sign() > 0 {
-				feeAmount.Add(&feeAmount, u256.FromBig(fee.ToBig()))
-			} else {
-				feeAmount.Add(&feeAmount, u256.FromBig(fee.Neg(fee).ToBig()))
-			}
+			baseAmount.Add(baseAmount, i256.UnsafeToUInt256(takerPolicy.CalculateFee(baseAmount, false)))
 		}
 
 		if baseAmount.IsZero() {
@@ -178,10 +151,10 @@ func getExpectedOutput(
 		tick = depths[tickIndex].Tick
 	}
 
-	return &takenQuoteAmount, &spentBaseAmount, &feeAmount, tickIndex, nil
+	return &takenQuoteAmount, &spentBaseAmount, tickIndex, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		return
@@ -207,6 +180,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			if err != nil {
 				return
 			}
+			// Rounding up can take this below zero; the loop condition reads the wrapped value as negative.
 			spentBaseAmount.Sub(spentBaseAmount, spentAmount)
 		} else {
 			depth.Depth -= units.Uint64()
@@ -236,7 +210,7 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	}
 }
 
-func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.Depths = slices.Clone(s.Depths)
 

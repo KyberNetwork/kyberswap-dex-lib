@@ -2,7 +2,6 @@ package flywheelfun
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -74,8 +73,8 @@ type SwapInfo struct {
 type poolKey struct {
 	Currency0   common.Address
 	Currency1   common.Address
-	Fee         *big.Int
-	TickSpacing *big.Int
+	Fee         uint32
+	TickSpacing int32
 	Hooks       common.Address
 }
 type routeHop struct {

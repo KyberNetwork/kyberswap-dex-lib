@@ -62,8 +62,8 @@ type Extra struct {
 	Timestamp uint64 `json:"timestamp"`
 }
 
-// binUpdate records a post-swap bin reserve (normalized) for UpdateBalance to apply by index,
-// so UpdateBalance consumes CalcAmountOut's result rather than recomputing it.
+// binUpdate records a post-swap bin reserve (normalized) for UpdateState to apply by index,
+// so UpdateState consumes CalcAmtOut's result rather than recomputing it.
 type binUpdate struct {
 	index    int
 	reserveX *uint256.Int

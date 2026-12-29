@@ -24,9 +24,9 @@ func stripStateBlock(extra string) string {
 // sbOldExtra is the Extra the tracker of the release before the StateBlock wrote for sbSeedExtra and
 // the chain of the fixture (liquidity 1000), taken from that release's code. This tracker does not
 // write the swap fee.
-const sbOldExtra = `{"liquidity":1000,"globalState":{"price":79228162514264337593543950336,"tick":0,"feeZto":100,"feeOtz":100,` +
+const sbOldExtra = `{"liquidity":"1000","globalState":{"price":"79228162514264337593543950336","tick":0,"feeZto":100,"feeOtz":100,` +
 	`"timepoint_index":0,"community_fee_token0":0,"community_fee_token1":0,"unlocked":true},` +
-	`"ticks":[{"Index":-60,"LiquidityGross":1000,"LiquidityNet":1000},{"Index":60,"LiquidityGross":1000,"LiquidityNet":-1000}],"tickSpacing":60}`
+	`"ticks":[{"Index":-60,"LiquidityGross":"1000","LiquidityNet":"1000"},{"Index":60,"LiquidityGross":"1000","LiquidityNet":"-1000"}],"tickSpacing":60}`
 
 // sbOldPool is a pool as the release before the StateBlock stored it.
 func sbOldPool() entity.Pool {
@@ -89,7 +89,7 @@ func TestStateBlock_FetchPoolTicksKeepsIt(t *testing.T) {
 	got, err := f.tracker.FetchPoolTicks(t.Context(), p)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(500), tickspkg.TicksBasedStateBlockOf(got.Extra))
-	assert.Contains(t, got.Extra, `"LiquidityGross":4000`, "the ticks were read again")
+	assert.Contains(t, got.Extra, `"LiquidityGross":"4000"`, "the ticks were read again")
 }
 
 // The meta of a pool built from the stored Extra has the key sB: max(StateBlock, BlockNumber).

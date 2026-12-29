@@ -2,7 +2,7 @@ package stake
 
 import (
 	"context"
-	"math/big"
+	"errors"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -20,7 +20,7 @@ import (
 // rateProbeAmount is the fixed input passed to convertBnbToSnBnb/convertSnBnbToBnb, both of which
 // are linear in their argument (amount * totalShares / totalPooledBnb, one floor division on-chain);
 // probing with 1e18 yields a per-1e18-wei rate the simulator can reuse via a single mul-div.
-var rateProbeAmount = big.NewInt(1e18)
+var rateProbeAmount = uint256.NewInt(1e18)
 
 type PoolTracker struct {
 	config       *Config
@@ -60,11 +60,11 @@ func (t *PoolTracker) getNewPoolState(
 
 	var (
 		paused           bool
-		depositRate      *big.Int
-		withdrawRate     *big.Int
-		feeRate          *big.Int
-		amountToDelegate *big.Int
-		minBnb           *big.Int
+		depositRate      *uint256.Int
+		withdrawRate     *uint256.Int
+		feeRate          *uint256.Int
+		amountToDelegate *uint256.Int
+		minBnb           *uint256.Int
 		whitelistOff     bool
 	)
 
@@ -103,12 +103,16 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
+	if amountToDelegate == nil {
+		return p, errors.New("lista-stake: amountToDelegate call failed")
+	}
+
 	extra := Extra{
 		Paused:                  paused,
-		DepositRate:             uint256.MustFromBig(depositRate),
-		WithdrawRate:            uint256.MustFromBig(withdrawRate),
-		InstantWithdrawFeeRate:  uint256.MustFromBig(feeRate),
-		MinBnb:                  uint256.MustFromBig(minBnb),
+		DepositRate:             depositRate,
+		WithdrawRate:            withdrawRate,
+		InstantWithdrawFeeRate:  feeRate,
+		MinBnb:                  minBnb,
 		InstantWithdrawEligible: whitelistOff,
 	}
 	extraBytes, err := json.Marshal(extra)

@@ -10,12 +10,14 @@ import (
 	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -30,7 +32,7 @@ const (
 )
 
 // sqrtPriceAtTick0 is 2**96, i.e. a 1:1 price.
-var sqrtPriceAtTick0, _ = new(big.Int).SetString("79228162514264337593543950336", 10)
+var sqrtPriceAtTick0 = uint256.MustFromDecimal("79228162514264337593543950336")
 
 // newSim builds a deterministic WETH/token pool at tick 0 with liquidity concentrated between
 // ticks -2000 and 2000. tokens[0] is WETH (the counter asset), tokens[1] is the launched token.
@@ -44,16 +46,16 @@ func newSim(t *testing.T, mutate func(*Extra)) *PoolSimulator {
 func newSimWithTokens(t *testing.T, token0, token1, tradedToken string, mutate func(*Extra)) *PoolSimulator {
 	t.Helper()
 
-	liquidity := big.NewInt(1e18)
+	liquidity := uint256.NewInt(1e18)
 
 	extra := Extra{
 		SqrtPriceX96: sqrtPriceAtTick0,
-		Tick:         big.NewInt(0),
+		Tick:         new(int),
 		Liquidity:    liquidity,
 		TickSpacing:  defaultTickSpacing,
 		Ticks: []uniswapv3.Tick{
-			{Index: -2000, LiquidityGross: liquidity, LiquidityNet: big.NewInt(1e18)},
-			{Index: 2000, LiquidityGross: liquidity, LiquidityNet: big.NewInt(-1e18)},
+			{Index: -2000, LiquidityGross: liquidity, LiquidityNet: int256.NewInt(1e18)},
+			{Index: 2000, LiquidityGross: liquidity, LiquidityNet: int256.NewInt(-1e18)},
 		}}
 	if mutate != nil {
 		mutate(&extra)
@@ -165,7 +167,7 @@ func TestCalcAmountInIsTaxAware(t *testing.T) {
 			})
 
 			wantOut := big.NewInt(1e14)
-			in, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+			in, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 				TokenIn:        tc.tokenIn,
 				TokenAmountOut: pool.TokenAmount{Token: tc.tokenOut, Amount: wantOut},
 			})
@@ -318,7 +320,7 @@ func TestAntiSniperWindow(t *testing.T) {
 		sim := newSim(t, func(e *Extra) {
 			e.PoolDeploymentTime = uint64(time.Now().Unix())
 		})
-		_, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+		_, err := sim.CalcAmountIn(testutil.CalcAmountInParams{
 			TokenIn:        wethAddr,
 			TokenAmountOut: pool.TokenAmount{Token: tokenAddr, Amount: big.NewInt(1e14)},
 		})
@@ -342,8 +344,8 @@ func TestAntiSniperWindow(t *testing.T) {
 func TestRejectsImpossibleTax(t *testing.T) {
 	extra := Extra{
 		SqrtPriceX96: sqrtPriceAtTick0,
-		Tick:         big.NewInt(0),
-		Liquidity:    big.NewInt(1),
+		Tick:         new(int),
+		Liquidity:    uint256.NewInt(1),
 		TickSpacing:  defaultTickSpacing,
 		HasTax:       true, BuyTaxBps: bpsDenominator,
 	}
@@ -396,7 +398,7 @@ func TestGrossUpBpsInvertsDeductBps(t *testing.T) {
 func TestXmaSellFloorPartialFill(t *testing.T) {
 	var floorU uint256.Int
 	require.NoError(t, uniswapv3.GetSqrtRatioAtTick(500, &floorU))
-	floor := floorU.ToBig()
+	floor := &floorU
 
 	// tokens[1] is XMA, so selling XMA is oneForZero and pushes sqrtPrice up into the floor.
 	sim := newSimWithTokens(t, wethAddr, xmaAddr, xmaAddr, func(e *Extra) {
@@ -487,17 +489,16 @@ func TestMsgpackRoundTrip(t *testing.T) {
 // `cannot unmarshal "\"7143798...\"" into a *big.Int` for every pool. Embedding uniswapv3.Extra is
 // what keeps the two byte-identical.
 func TestExtraRoundTripsBothDirections(t *testing.T) {
-	sqrtPrice, ok := new(big.Int).SetString("7143798628154230053432911752797724", 10)
-	require.True(t, ok)
+	sqrtPrice := uint256.MustFromDecimal("7143798628154230053432911752797724")
 
 	machimaExtra := Extra{
-		Liquidity:    big.NewInt(123456789),
+		Liquidity:    uint256.NewInt(123456789),
 		SqrtPriceX96: sqrtPrice,
 		TickSpacing:  defaultTickSpacing,
-		Tick:         big.NewInt(-183000), // negative current tick
+		Tick:         lo.ToPtr(-183000), // negative current tick
 		Ticks: []uniswapv3.Tick{
-			{Index: -887200, LiquidityGross: big.NewInt(1000), LiquidityNet: big.NewInt(1000)},
-			{Index: 887200, LiquidityGross: big.NewInt(1000), LiquidityNet: big.NewInt(-1000)},
+			{Index: -887200, LiquidityGross: uint256.NewInt(1000), LiquidityNet: int256.NewInt(1000)},
+			{Index: 887200, LiquidityGross: uint256.NewInt(1000), LiquidityNet: int256.NewInt(-1000)},
 		},
 		HasTax: true, BuyTaxBps: 100, SellTaxBps: 100,
 		PoolDeploymentTime:    1234567890,
@@ -510,9 +511,9 @@ func TestExtraRoundTripsBothDirections(t *testing.T) {
 	var v3Extra uniswapv3.Extra
 	require.NoError(t, json.Unmarshal(raw, &v3Extra), "uniswapv3.Extra must read machima's Extra")
 	assert.Equal(t, sqrtPrice.String(), v3Extra.SqrtPriceX96.String())
-	assert.Equal(t, "-183000", v3Extra.Tick.String())
+	assert.Equal(t, -183000, *v3Extra.Tick)
 	require.Len(t, v3Extra.Ticks, 2)
-	assert.Equal(t, "-1000", v3Extra.Ticks[1].LiquidityNet.String())
+	assert.Equal(t, "-1000", v3Extra.Ticks[1].LiquidityNet.Dec())
 
 	// v3 -> machima: this is what applyMachimaState does after the v3 tracker writes Extra.
 	v3Raw, err := json.Marshal(v3Extra)
@@ -537,13 +538,12 @@ func TestExtraRoundTripsBothDirections(t *testing.T) {
 // which used to fail with `math/big: cannot unmarshal "\"...\"" into a *big.Int`. Pins that
 // unmarshalExtra produces the same big.Int values a pre-merge, unquoted payload would have.
 func TestUnmarshalExtraReadsUint256Shape(t *testing.T) {
-	sqrtPrice, ok := new(big.Int).SetString("1053589212355731537798233", 10)
-	require.True(t, ok)
+	sqrtPrice := uint256.MustFromDecimal("1053589212355731537798233")
 	tick := -183000
 
 	v3Written := uniswapv3.ExtraTickU256{
 		Liquidity:    uint256.NewInt(123456789),
-		SqrtPriceX96: uint256.MustFromBig(sqrtPrice),
+		SqrtPriceX96: sqrtPrice,
 		TickSpacing:  defaultTickSpacing,
 		Tick:         &tick,
 		Ticks: []uniswapv3.TickU256{
@@ -564,9 +564,9 @@ func TestUnmarshalExtraReadsUint256Shape(t *testing.T) {
 	assert.Equal(t, "123456789", extra.Liquidity.String())
 	assert.Equal(t, sqrtPrice.String(), extra.SqrtPriceX96.String())
 	assert.Equal(t, defaultTickSpacing, extra.TickSpacing)
-	assert.Equal(t, "-183000", extra.Tick.String())
+	assert.Equal(t, -183000, *extra.Tick)
 	require.Len(t, extra.Ticks, 2)
-	assert.Equal(t, "-1000", extra.Ticks[1].LiquidityNet.String())
+	assert.Equal(t, "-1000", extra.Ticks[1].LiquidityNet.Dec())
 }
 
 // TestProtocolStateSurvivesUniswapV3Rewrite is the regression test for pools landing in Redis with
@@ -575,13 +575,13 @@ func TestUnmarshalExtraReadsUint256Shape(t *testing.T) {
 // hasTax false and the pool quotes untaxed — so it has to be asserted explicitly.
 func TestProtocolStateSurvivesUniswapV3Rewrite(t *testing.T) {
 	full := Extra{
-		Liquidity:    big.NewInt(1),
+		Liquidity:    uint256.NewInt(1),
 		SqrtPriceX96: sqrtPriceAtTick0,
 		TickSpacing:  defaultTickSpacing,
-		Tick:         big.NewInt(0),
+		Tick:         new(int),
 		HasTax:       true, BuyTaxBps: 100, SellTaxBps: 100,
 		PoolDeploymentTime:    1784700554,
-		XmaSellSqrtPriceLimit: big.NewInt(745547668962671613),
+		XmaSellSqrtPriceLimit: uint256.NewInt(745547668962671613),
 	}
 
 	// Simulate what uniswapv3.FetchPoolTicks does: read our Extra, rewrite it as a uniswapv3.Extra.

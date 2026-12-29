@@ -1,12 +1,10 @@
 package ambient
 
 import (
-	"math/big"
+	"math/bits"
 
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/holiman/uint256"
 )
-
-var mask256 = bignum.MaxUint256
 
 func CastBitmapIndex(x int8) uint8 {
 	if x >= 0 {
@@ -43,32 +41,30 @@ func WeldLobbyMezzTerm(lobbyIdx int8, mezzBitArg, termBitArg uint8) int32 {
 // For right=false → (bitmap << shift) >> shift  (zeroes the high shift bits,
 //
 //	which in Solidity is implicit modulo-2²⁵⁶ overflow).
-func TruncateBitmap(bitmap *big.Int, shift uint, right bool) *big.Int {
-	result := new(big.Int).Set(bitmap)
+func TruncateBitmap(bitmap *uint256.Int, shift uint, right bool) *uint256.Int {
+	result := new(uint256.Int)
 	if right {
-		result.Rsh(result, shift)
-		result.Lsh(result, shift)
-		result.And(result, mask256)
-	} else {
-		result.Lsh(result, shift)
-		result.And(result, mask256) // mimic uint256 overflow wrap
-		result.Rsh(result, shift)
+		return result.Lsh(result.Rsh(bitmap, shift), shift)
 	}
-	return result
+	return result.Rsh(result.Lsh(bitmap, shift), shift)
 }
 
 // IsBitSet mirrors Bitmaps.isBitSet — position 0 is LSB.
-func IsBitSet(bitmap *big.Int, pos uint8) bool {
-	return bitmap.Bit(int(pos)) == 1
+func IsBitSet(bitmap *uint256.Int, pos uint8) bool {
+	return bitmap[pos/64]>>(pos%64)&1 == 1
 }
 
-func BitAfterTrunc(bitmap *big.Int, shift uint, right bool) (uint8, bool) {
+func BitAfterTrunc(bitmap *uint256.Int, shift uint, right bool) (uint8, bool) {
 	bm := TruncateBitmap(bitmap, shift, right)
-	if bm.Sign() == 0 {
+	if bm.IsZero() {
 		return 0, true
 	}
 	if right {
-		return uint8(bm.TrailingZeroBits()), false
+		for i, limb := range bm {
+			if limb != 0 {
+				return uint8(i*64 + bits.TrailingZeros64(limb)), false
+			}
+		}
 	}
 	return uint8(bm.BitLen() - 1), false
 }

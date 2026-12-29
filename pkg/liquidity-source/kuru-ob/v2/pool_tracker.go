@@ -2,7 +2,6 @@ package kuruobv2
 
 import (
 	"context"
-	"math/big"
 	"sync/atomic"
 	"time"
 
@@ -45,12 +44,12 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	}
 
 	var book L2Book
-	var takerFeeCap, defaultTakerFee *big.Int
+	var takerFeeCap, defaultTakerFee *uint256.Int
 	var marketState uint8
 	var protocolPaused bool
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{ABI: kuruV2ABI, Target: p.Address, Method: "getL2Book",
-			Params: []any{big.NewInt(bookDepth)}}, []any{&book}).
+			Params: []any{uint256.NewInt(bookDepth)}}, []any{&book}).
 		AddCall(&ethrpc.Call{ABI: kuruV2ABI, Target: p.Address, Method: "takerFeePps"}, []any{&takerFeeCap}).
 		AddCall(&ethrpc.Call{ABI: kuruV2ABI, Target: p.Address, Method: "marketState"}, []any{&marketState}).
 		AddCall(&ethrpc.Call{ABI: kuruV2ABI, Target: t.config.AccountCore, Method: "defaultSpotTakerFeePps"},
@@ -125,17 +124,13 @@ func (t *PoolTracker) withdrawalLimiter(ctx context.Context) (common.Address, er
 }
 
 // toLevels keeps the non-empty prefix of one L2 side (zero price pads the fixed-depth arrays).
-func toLevels(prices []uint32, sizes []*big.Int) []Level {
+func toLevels(prices []uint32, sizes []*uint256.Int) []Level {
 	levels := make([]Level, 0, len(prices))
 	for i, price := range prices {
-		if price == 0 || sizes[i].Sign() <= 0 {
+		if price == 0 || sizes[i].IsZero() || sizes[i].BitLen() > 128 { // book sizes are uint128
 			break
 		}
-		var size uint256.Int
-		if size.SetFromBig(sizes[i]) || size.BitLen() > 128 { // book sizes are uint128
-			break
-		}
-		levels = append(levels, Level{Price: uint64(price), Size: size})
+		levels = append(levels, Level{Price: uint64(price), Size: *sizes[i]})
 	}
 	return levels
 }

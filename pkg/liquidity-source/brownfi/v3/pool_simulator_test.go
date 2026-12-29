@@ -62,7 +62,7 @@ var (
 //	SELL (USDC→WETH, isSell=true):  ~2136.0 WETH/USDC (inverse)
 func TestCalcAmountOut_WETH_USDC(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountOut(t, simWETHUSDC, map[int]map[int]map[string]string{
+	testutil.TestCalcAmountOut(t, testutil.LegacySim{IPoolSim: simWETHUSDC}, map[int]map[int]map[string]string{
 		// token0 (WETH) → token1 (USDC): BUY direction, isSell=false
 		0: {
 			1: {
@@ -88,12 +88,12 @@ func TestCalcAmountOut_WETH_USDC(t *testing.T) {
 
 func TestCalcAmountIn_WETH_USDC(t *testing.T) {
 	t.Parallel()
-	testutil.TestCalcAmountIn(t, simWETHUSDC)
+	testutil.TestCalcAmountIn(t, testutil.LegacySim{IPoolSim: simWETHUSDC})
 }
 
 func TestCloneState(t *testing.T) {
 	t.Parallel()
-	testutil.TestCloneState(t, simWETHUSDC, pool.CalcAmountOutParams{
+	testutil.TestCloneState(t, testutil.LegacySim{IPoolSim: simWETHUSDC}, testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: "0x2f6f07cdcf3588944bf4c42ac74ff24bf56e7590", Amount: big.NewInt(468661346370449)},
 		TokenOut:      "0x549943e04f40284185054145c6e4e9568c1d3241",
 	}, nil)
@@ -128,7 +128,7 @@ var (
 // (CalcAmountIn(out+1) > amountIn or returns an error).
 func verifyOutputAchievable(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut string, amountIn *big.Int) {
 	t.Helper()
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+	res, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountOut(testutil.CalcAmountOutParams{
 		TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amountIn},
 		TokenOut:      tokenOut,
 	})
@@ -137,7 +137,7 @@ func verifyOutputAchievable(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut 
 	require.True(t, out.Sign() > 0, "output must be positive")
 
 	// Achievability: CalcAmountIn(out) must not exceed amountIn.
-	inRes, err := sim.CalcAmountIn(pool.CalcAmountInParams{
+	inRes, err := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: out},
 		TokenIn:        tokenIn,
 	})
@@ -148,7 +148,7 @@ func verifyOutputAchievable(t *testing.T, sim *PoolSimulator, tokenIn, tokenOut 
 
 	// Maximality: CalcAmountIn(out+1) must exceed amountIn.
 	outPlus1 := new(big.Int).Add(out, big.NewInt(1))
-	inResPlus1, errPlus1 := sim.CalcAmountIn(pool.CalcAmountInParams{
+	inResPlus1, errPlus1 := testutil.LegacySim{IPoolSim: sim}.CalcAmountIn(testutil.CalcAmountInParams{
 		TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: outPlus1},
 		TokenIn:        tokenIn,
 	})

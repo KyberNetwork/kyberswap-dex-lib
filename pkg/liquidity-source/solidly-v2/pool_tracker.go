@@ -2,8 +2,11 @@ package solidlyv2
 
 import (
 	"context"
-	"math/big"
 	"time"
+
+	uniswapv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -129,7 +132,7 @@ func (d *PoolTracker) updateShadowLegacyPool(
 	overrides map[common.Address]gethclient.OverrideAccount,
 ) (entity.Pool, error) {
 	var (
-		fee               = ZERO
+		fee               = new(uint256.Int)
 		getReservesResult MemecoreReserves
 	)
 
@@ -172,7 +175,7 @@ func (d *PoolTracker) updateStandardPool(
 ) (entity.Pool, error) {
 	var (
 		isPaused          bool
-		fee               *big.Int
+		fee               *uint256.Int
 		getReservesResult velodromev2.GetReservesResult
 	)
 
@@ -220,6 +223,10 @@ func (d *PoolTracker) updatePool(
 	reserveData velodromev2.ReserveData,
 	poolExtra velodromev2.PoolExtra,
 	blockNumber uint64) (entity.Pool, error) {
+	if reserveData.Reserve0 == nil || reserveData.Reserve1 == nil { // getReserves failed in the multicall
+		return pool, uniswapv2.ErrGetReservesUndecoded
+	}
+
 	if pool.BlockNumber > blockNumber {
 		return pool, nil
 	}

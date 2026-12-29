@@ -82,7 +82,7 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte)
 	}
 	for i, market := range markets {
 		marketParams := marketParamsLst[i]
-		fee, _ := marketParams.TakerFeeBps.Float64()
+		fee := marketParams.TakerFeeBps.Float64()
 		tokens := []*entity.PoolToken{
 			{
 				Address:   strings.ToLower(market.BaseToken.Address),
@@ -105,7 +105,7 @@ func (u *PoolListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte)
 				native = true
 			}
 		}
-		sizePrecision, _ := marketParams.SizePrecision.Float64()
+		sizePrecision := marketParams.SizePrecision.Float64()
 		staticExtraBytes, _ := json.Marshal(StaticExtra{
 			PricePrecision: int(math.Round(math.Log10(float64(marketParams.PricePrecision)))),
 			SizePrecision:  int(math.Round(math.Log10(sizePrecision))),

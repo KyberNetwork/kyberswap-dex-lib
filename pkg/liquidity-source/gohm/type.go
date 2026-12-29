@@ -40,7 +40,7 @@ type PoolMeta struct {
 	GOHM        string `json:"gohm"`
 }
 
-// SwapInfo is the per-swap data attached to CalcAmountOutResult.SwapInfo.
+// SwapInfo is the per-swap data attached to CalcAmtOutResult.SwapInfo.
 // Aggregator-encoding reads this from swap.Extra to build the executor payload
 // without re-deriving the action from (tokenIn, tokenOut).
 type SwapInfo struct {

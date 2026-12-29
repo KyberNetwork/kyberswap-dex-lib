@@ -3,7 +3,6 @@ package mento
 import (
 	"context"
 	"errors"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -17,7 +16,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 type PoolTracker struct {
@@ -35,28 +33,28 @@ func NewPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client) *PoolTracker {
 // abi/*.json after CamelCasing.
 type (
 	poolReserves struct {
-		Reserve0           *big.Int
-		Reserve1           *big.Int
-		BlockTimestampLast *big.Int
+		Reserve0           *uint256.Int
+		Reserve1           *uint256.Int
+		BlockTimestampLast *uint256.Int
 	}
 	tradingLimitConfig struct {
-		Limit0   *big.Int
-		Limit1   *big.Int
+		Limit0   *int256.Int
+		Limit1   *int256.Int
 		Decimals uint8
 	}
 	tradingLimitState struct {
 		LastUpdated0 uint32
 		LastUpdated1 uint32
-		Netflow0     *big.Int
-		Netflow1     *big.Int
+		Netflow0     *int256.Int
+		Netflow1     *int256.Int
 	}
 	tradingLimits struct {
 		Config tradingLimitConfig
 		State  tradingLimitState
 	}
 	medianRate struct {
-		Numerator   *big.Int
-		Denominator *big.Int
+		Numerator   *uint256.Int
+		Denominator *uint256.Int
 	}
 )
 
@@ -75,8 +73,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	// round 1: pool
 	var (
 		reserves      poolReserves
-		lpFee         *big.Int
-		protocolFee   *big.Int
+		lpFee         *uint256.Int
+		protocolFee   *uint256.Int
 		oracleAdapter common.Address
 		rateFeedID    common.Address
 		invert        bool
@@ -118,8 +116,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	// round 3: rate feed
 	var (
 		rate           medianRate
-		rateTimestamp  *big.Int
-		rateExpiry     *big.Int
+		rateTimestamp  *uint256.Int
+		rateExpiry     *uint256.Int
 		tradingMode    uint8
 		openOnSaturday bool
 	)
@@ -129,7 +127,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	req3.AddCall(&ethrpc.Call{ABI: sortedOraclesABI, Target: hexutil.Encode(sortedOracles[:]), Method: methodMedianTimestamp, Params: []any{feed}}, []any{&rateTimestamp})
 	req3.AddCall(&ethrpc.Call{ABI: sortedOraclesABI, Target: hexutil.Encode(sortedOracles[:]), Method: methodGetTokenReportExpirySeconds, Params: []any{feed}}, []any{&rateExpiry})
 	req3.AddCall(&ethrpc.Call{ABI: breakerBoxABI, Target: hexutil.Encode(breakerBox[:]), Method: methodGetRateFeedTradingMode, Params: []any{feed}}, []any{&tradingMode})
-	req3.AddCall(&ethrpc.Call{ABI: marketHoursBreakerABI, Target: hexutil.Encode(marketHoursBreaker[:]), Method: methodIsFXMarketOpen, Params: []any{big.NewInt(closedMarketProbeTimestamp)}}, []any{&openOnSaturday})
+	req3.AddCall(&ethrpc.Call{ABI: marketHoursBreakerABI, Target: hexutil.Encode(marketHoursBreaker[:]), Method: methodIsFXMarketOpen, Params: []any{uint256.NewInt(closedMarketProbeTimestamp)}}, []any{&openOnSaturday})
 	resp3, err := req3.TryAggregate()
 	if err != nil {
 		return p, err
@@ -156,7 +154,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 		lg.Warn("rate feed read returned nil, marking unquoteable")
 		extra.Unquoteable = true
 	default:
-		num, den := big256.FromBig(rate.Numerator), big256.FromBig(rate.Denominator)
+		num, den := rate.Numerator, rate.Denominator
 		// OracleAdapter._getOracleRate asserts the fixidity denominator and
 		// scales both terms down by 1e6.
 		if !den.Eq(sortedOraclesDenom) {
@@ -181,13 +179,13 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 
 	for i := range limits {
 		extra.Limits[i] = TradingLimit{
-			Limit0:       int256.MustFromBig(nilToZero(limits[i].Config.Limit0)),
-			Limit1:       int256.MustFromBig(nilToZero(limits[i].Config.Limit1)),
+			Limit0:       nilToZero(limits[i].Config.Limit0),
+			Limit1:       nilToZero(limits[i].Config.Limit1),
 			Decimals:     limits[i].Config.Decimals,
 			LastUpdated0: limits[i].State.LastUpdated0,
 			LastUpdated1: limits[i].State.LastUpdated1,
-			Netflow0:     int256.MustFromBig(nilToZero(limits[i].State.Netflow0)),
-			Netflow1:     int256.MustFromBig(nilToZero(limits[i].State.Netflow1)),
+			Netflow0:     nilToZero(limits[i].State.Netflow0),
+			Netflow1:     nilToZero(limits[i].State.Netflow1),
 		}
 	}
 
@@ -203,9 +201,9 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	return p, nil
 }
 
-func nilToZero(b *big.Int) *big.Int {
+func nilToZero(b *int256.Int) *int256.Int {
 	if b == nil {
-		return new(big.Int)
+		return new(int256.Int)
 	}
 	return b
 }

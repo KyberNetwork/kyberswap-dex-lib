@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -63,10 +64,11 @@ func (t *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 	})
 
 	var (
-		slot0                  Slot0
-		liquidity, tickSpacing *big.Int
+		slot0       Slot0
+		liquidity   *uint256.Int
+		tickSpacing int32
 
-		reserves            = [2]*big.Int{common.Big0, common.Big0}
+		reserves            = [2]*uint256.Int{new(uint256.Int), new(uint256.Int)}
 		underlyingTokens    = make([]common.Address, len(p.Tokens))
 		isUnderlyingScanned = IsUnderlyingScanned(ctx)
 
@@ -165,9 +167,9 @@ func (t *PoolTracker) FetchRPCData(ctx context.Context, p *entity.Pool, blockNum
 	for i, v := range vaultRPCs {
 		vaults[i].DepositPaused = v.DepositPaused
 		vaults[i].RedeemPaused = v.RedeemPaused
-		vaults[i].MinDeposit = uint256.MustFromBig(v.MinDeposit)
-		vaults[i].ExchangeRate = uint256.MustFromBig(v.ExchangeRate)
-		vaults[i].MinRedeemInterval = uint256.MustFromBig(v.MinRedeemInterval)
+		vaults[i].MinDeposit = v.MinDeposit
+		vaults[i].ExchangeRate = v.ExchangeRate
+		vaults[i].MinRedeemInterval = v.MinRedeemInterval
 		vaults[i].RedeemCoolDownExempt = v.RedeemCoolDownExempt
 	}
 
@@ -299,7 +301,7 @@ func (t *PoolTracker) bootstrapPool(
 	if rpcData.Slot0.Unlocked {
 		p.Reserves = lo.Map(p.Tokens, func(_ *entity.PoolToken, i int) string {
 			if i < 2 {
-				return rpcData.Reserves[i].String()
+				return rpcData.Reserves[i].Dec()
 			}
 			return "1"
 		})
@@ -723,7 +725,7 @@ func withState(p entity.Pool, rpcState *FetchRPCResult, staticExtra StaticExtra,
 	if rpcState.Slot0.Unlocked {
 		p.Reserves = lo.Map(p.Tokens, func(_ *entity.PoolToken, i int) string {
 			if i < 2 {
-				return rpcState.Reserves[i].String()
+				return rpcState.Reserves[i].Dec()
 			}
 			return "1"
 		})
@@ -764,8 +766,8 @@ func (t *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, para
 		}).Error("failed to fetch data from RPC")
 		return entity.Pool{}, 0, err
 	}
-	if rpcData.Liquidity == nil || rpcData.Slot0.Tick == nil || rpcData.Liquidity.Cmp(snap.liquidity) != 0 ||
-		rpcData.Slot0.Tick.Int64() != int64(snap.tick) {
+	if rpcData.Liquidity == nil || rpcData.Slot0.Tick == nil || !rpcData.Liquidity.Eq(snap.liquidity) ||
+		int(*rpcData.Slot0.Tick) != snap.tick {
 		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: RPC and lens disagree on liquidity or tick",
 			p.Address, snap.block)
 	}
@@ -843,8 +845,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 
 		switch event.Topics[0] {
 		case poolABI.Events["Mint"].ID:
-			mint, err := poolFilterer.ParseMint(event)
-			if err != nil {
+			var mint mintBurnEvent
+			if err := ethabi.UnpackLog(&poolABI, &mint, "Mint", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -857,12 +859,12 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   mint,
 			}).Debug("decode mint event")
 
-			tickSet[int(mint.TickLower.Int64())] = struct{}{}
-			tickSet[int(mint.TickUpper.Int64())] = struct{}{}
+			tickSet[int(mint.TickLower)] = struct{}{}
+			tickSet[int(mint.TickUpper)] = struct{}{}
 
 		case poolABI.Events["Burn"].ID:
-			burn, err := poolFilterer.ParseBurn(event)
-			if err != nil {
+			var burn mintBurnEvent
+			if err := ethabi.UnpackLog(&poolABI, &burn, "Burn", &event); err != nil {
 				logger.WithFields(logger.Fields{
 					"event": event,
 					"error": err,
@@ -875,8 +877,8 @@ func (t *PoolTracker) getTickIndexesFromLogs(logs []ethtypes.Log) ([]int, error)
 				"event":   burn,
 			}).Debug("decode burn event")
 
-			tickSet[int(burn.TickLower.Int64())] = struct{}{}
-			tickSet[int(burn.TickUpper.Int64())] = struct{}{}
+			tickSet[int(burn.TickLower)] = struct{}{}
+			tickSet[int(burn.TickUpper)] = struct{}{}
 
 		default:
 			metrics.IncrUnprocessedEventTopic(DexType, event.Topics[0].Hex())
@@ -934,7 +936,7 @@ func (t *PoolTracker) queryRPCTicksByChunk(
 			ABI:    poolABI,
 			Target: addr,
 			Method: poolMethodTicks,
-			Params: []any{big.NewInt(int64(tick))},
+			Params: []any{tick},
 		}, []any{&tickResponses[id]})
 	}
 

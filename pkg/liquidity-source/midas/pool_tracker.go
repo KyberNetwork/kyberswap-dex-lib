@@ -2,7 +2,6 @@ package midas
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -147,13 +146,13 @@ func (t *PoolTracker) getNewPoolState(ctx context.Context, p entity.Pool,
 	p.Extra = string(extraBytes)
 
 	p.Reserves = []string{
-		convertFromBase18(uint256.MustFromBig(vaultState.InstantDailyLimit), p.Tokens[0].Decimals).String(),
+		convertFromBase18(vaultState.InstantDailyLimit, p.Tokens[0].Decimals).String(),
 	}
 
 	var tokenLimits []string
 	for i := range paymentTokens {
 		tokenLimits = append(tokenLimits,
-			convertFromBase18(uint256.MustFromBig(vaultState.TokensConfig[i].Allowance), p.Tokens[i+1].Decimals).String())
+			convertFromBase18(vaultState.TokensConfig[i].Allowance, p.Tokens[i+1].Decimals).String())
 	}
 	p.Reserves = append(p.Reserves, tokenLimits...)
 
@@ -189,7 +188,7 @@ func (t *PoolTracker) initVaultCalls(req *ethrpc.Request, vault string, mToken s
 		ABI:    vaultAbi,
 		Target: vault,
 		Method: vDailyLimitsMethod,
-		Params: []any{big.NewInt(currentDayNumber)},
+		Params: []any{uint256.NewInt(uint64(currentDayNumber))},
 	}, []any{&result.DailyLimits}).AddCall(&ethrpc.Call{
 		ABI:    vaultAbi,
 		Target: vault,
@@ -272,7 +271,7 @@ func (t *PoolTracker) getDvState(ctx context.Context, vault, mToken string, toke
 			Target: result.MTokenDataFeed.String(),
 			Method: dataFeedGetDataInBase18Method,
 		}, []any{&result.MTokenRate})
-	result.TokenRates = make([]*big.Int, len(tokens))
+	result.TokenRates = make([]*uint256.Int, len(tokens))
 	for i := range tokens {
 		req.AddCall(&ethrpc.Call{
 			ABI:    dataFeedABI,
@@ -304,7 +303,7 @@ func (t *PoolTracker) getRvState(ctx context.Context, rvCfg RvConfig, tokens []s
 	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides)
 	req = t.initVaultCalls(req, rvCfg.Address, rvCfg.MToken, tokens, &result, true, currentDayNumber)
 
-	result.TokenBalances = make([]*big.Int, len(tokens))
+	result.TokenBalances = make([]*uint256.Int, len(tokens))
 	for i, token := range tokens {
 		req.AddCall(&ethrpc.Call{
 			ABI:    abi.Erc20ABI,
@@ -334,7 +333,7 @@ func (t *PoolTracker) getRvState(ctx context.Context, rvCfg RvConfig, tokens []s
 				Method: dataFeedGetDataInBase18Method,
 			}, []any{&result.MTokenRate})
 
-		result.TokenRates = make([]*big.Int, len(tokens))
+		result.TokenRates = make([]*uint256.Int, len(tokens))
 		for i := range tokens {
 			if eth.IsZeroAddress(result.TokensConfig[i].DataFeed) {
 				continue
@@ -425,7 +424,7 @@ func (t *PoolTracker) getRvState(ctx context.Context, rvCfg RvConfig, tokens []s
 				Method: dataFeedGetDataInBase18Method,
 			}, []any{&result.MTokenRate})
 
-		result.TokenRates = make([]*big.Int, len(tokens))
+		result.TokenRates = make([]*uint256.Int, len(tokens))
 		for i := range tokens {
 			if eth.IsZeroAddress(result.TokensConfig[i].DataFeed) {
 				continue
@@ -527,7 +526,7 @@ func (t *PoolTracker) getRvState(ctx context.Context, rvCfg RvConfig, tokens []s
 				Method: dataFeedGetDataInBase18Method,
 			}, []any{&result.MTokenRate})
 
-		result.TokenRates = make([]*big.Int, len(tokens))
+		result.TokenRates = make([]*uint256.Int, len(tokens))
 		for i := range tokens {
 			if eth.IsZeroAddress(result.TokensConfig[i].DataFeed) {
 				continue

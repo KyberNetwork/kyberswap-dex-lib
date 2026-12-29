@@ -5,6 +5,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/holiman/uint256"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
 	gethcommon "github.com/ethereum/go-ethereum/common"
@@ -101,10 +103,10 @@ func getExtra(
 
 	var (
 		paused              bool
-		totalAssetDeposit   *big.Int
-		depositLimitByAsset *big.Int
-		minAmountToDeposit  *big.Int
-		primeETHPrice       *big.Int
+		totalAssetDeposit   *uint256.Int
+		depositLimitByAsset *uint256.Int
+		minAmountToDeposit  *uint256.Int
+		primeETHPrice       *uint256.Int
 	)
 
 	calls := ethrpcClient.NewRequest().SetContext(ctx)

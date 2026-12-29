@@ -2,27 +2,28 @@ package whlp
 
 import (
 	"errors"
-	"math/big"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 var (
 	ErrInvalidToken      = errors.New("invalid token for swap")
 	ErrInvalidRate       = errors.New("invalid rate")
 	ErrMinimumMintNotMet = errors.New("minimum mint not met")
+	ErrOverflow          = errors.New("overflow")
 )
 
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 	extra       Extra
 	staticExtra StaticExtra
-	oneShare    *big.Int
+	oneShare    *uint256.Int
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -37,19 +38,18 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
+	sim, err := pool.SimFromEntity(entityPool)
+	if err != nil {
+		return nil, err
+	}
+	// keep the stored casing: the lister writes checksummed addresses
+	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address })
 
 	return &PoolSimulator{
-		Info: pool.PoolInfo{
-			Address:     entityPool.Address,
-			Exchange:    entityPool.Exchange,
-			Type:        entityPool.Type,
-			Tokens:      lo.Map(entityPool.Tokens, func(item *entity.PoolToken, index int) string { return item.Address }),
-			Reserves:    lo.Map(entityPool.Reserves, func(item string, index int) *big.Int { return bignumber.NewBig(item) }),
-			BlockNumber: entityPool.BlockNumber,
-		},
+		Sim:         sim,
 		extra:       extra,
 		staticExtra: staticExtra,
-		oneShare:    bignumber.TenPowInt(entityPool.Tokens[0].Decimals),
+		oneShare:    big256.TenPow(entityPool.Tokens[0].Decimals),
 	}, nil
 }
 
@@ -69,31 +69,35 @@ func (s *PoolSimulator) CanSwapFrom(token string) []string {
 	return nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	indexIn := s.GetTokenIndex(param.TokenAmountIn.Token)
 	if indexIn != 1 {
 		return nil, ErrInvalidToken
 	}
 
-	if s.extra.RateInQuote == nil || s.extra.RateInQuote.Sign() <= 0 {
+	if s.extra.RateInQuote == nil || s.extra.RateInQuote.IsZero() {
 		return nil, ErrInvalidRate
 	}
 
-	var shares big.Int
-	bignumber.MulDivDown(&shares, param.TokenAmountIn.Amount, s.oneShare, s.extra.RateInQuote)
+	var shares uint256.Int
+	if _, overflow := shares.MulDivOverflow(&param.TokenAmountIn.Amount, s.oneShare, s.extra.RateInQuote); overflow {
+		return nil, ErrOverflow
+	}
 
-	if shares.Sign() <= 0 {
+	if shares.IsZero() {
 		return nil, ErrMinimumMintNotMet
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: param.TokenOut, Amount: &shares},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[0], Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: param.TokenOut, Amount: shares},
 		Gas:            defaultGas,
 	}, nil
 }
 
-func (s *PoolSimulator) UpdateBalance(param pool.UpdateBalanceParams) {}
+// CloneState returns nil: cloning is unsupported.
+func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
+
+func (s *PoolSimulator) UpdateState(param pool.UpdateStateParams) {}
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return MetaInfo{

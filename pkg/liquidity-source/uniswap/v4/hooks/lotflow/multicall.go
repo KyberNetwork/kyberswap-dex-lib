@@ -445,5 +445,5 @@ func searchTree(card, lo, hi, depth int, visit func(int)) {
 }
 
 func observationReq(pool string, i int) *callReq {
-	return &callReq{to: pool, data: append(sel("observations(uint256)"), encWord(big.NewInt(int64(i)))...)}
+	return &callReq{to: pool, data: append(sel("observations(uint256)"), encInt(int64(i))...)}
 }

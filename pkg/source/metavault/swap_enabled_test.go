@@ -1,8 +1,9 @@
 package metavault
 
 import (
-	"math/big"
 	"testing"
+
+	"github.com/holiman/uint256"
 
 	"github.com/stretchr/testify/require"
 
@@ -31,8 +32,8 @@ func TestCanSwapToIsEmptyWhileSwapsAreDisabled(t *testing.T) {
 			require.Empty(t, sim.CanSwapTo(token))
 			require.Empty(t, sim.CanSwapFrom(token))
 			for _, out := range others {
-				_, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: token, Amount: big.NewInt(1e18)}, TokenOut: out})
+				_, err := sim.CalcAmtOut(pool.CalcAmtOutParams{
+					TokenAmountIn: pool.TokenAmt{Token: token, Amount: *uint256.NewInt(1e18)}, TokenOut: out})
 				require.ErrorIs(t, err, ErrVaultSwapsNotEnabled)
 			}
 		}

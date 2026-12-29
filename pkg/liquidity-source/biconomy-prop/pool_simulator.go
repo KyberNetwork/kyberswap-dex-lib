@@ -1,17 +1,14 @@
 package biconomyprop
 
 import (
-	"math/big"
 	"slices"
 	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolSimulator ports PropAMMVenue's merge: the best next level across all makers is taken first,
@@ -19,7 +16,7 @@ import (
 // Prices on offset boards decay with the anchor's age, so a quote is exact for the block the
 // tracker read and can run slightly above delivery as the read ages.
 type PoolSimulator struct {
-	pool.Pool
+	pool.Sim
 
 	staticExtra StaticExtra
 	members     []MemberExtra
@@ -28,9 +25,6 @@ type PoolSimulator struct {
 	// cursors[i][d] is maker i's filled meter for direction d, seeded from Board.Filled and
 	// advanced by UpdateState. Boards are never mutated, so clones copy only the cursors.
 	cursors [][2]uint256.Int
-
-	// reserves is the uint256 state read by GetReserves and reduced by UpdateState.
-	reserves [2]uint256.Int
 
 	// quoteAt is the indexing clock (snapshot time); 0 means the wall clock at quote time.
 	quoteAt uint64
@@ -74,27 +68,21 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 		}
 	}
 
-	var reserves [2]uint256.Int
-	for i, r := range ep.Reserves {
-		if err := reserves[i].SetFromDecimal(r); err != nil {
-			return nil, err
-		}
+	// SimFromEntity reads an empty reserve as zero; here it is malformed.
+	if slices.Contains(ep.Reserves, "") {
+		return nil, ErrInvalidReserve
+	}
+	sim, err := pool.SimFromEntity(ep)
+	if err != nil {
+		return nil, err
 	}
 
 	return &PoolSimulator{
-		Pool: pool.Pool{Info: pool.PoolInfo{
-			Address:     ep.Address,
-			Exchange:    ep.Exchange,
-			Type:        ep.Type,
-			Tokens:      lo.Map(ep.Tokens, func(t *entity.PoolToken, _ int) string { return t.Address }),
-			Reserves:    lo.Map(ep.Reserves, func(s string, _ int) *big.Int { return bignum.NewBig(s) }),
-			BlockNumber: ep.BlockNumber,
-		}},
+		Sim:         sim,
 		staticExtra: staticExtra,
 		members:     extra.Members,
 		feeBps:      extra.FeeBps,
 		cursors:     cursors,
-		reserves:    reserves,
 	}, nil
 }
 
@@ -265,7 +253,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	}
 
 	if swapInfo.GrossOut != nil {
-		reserveOut := &s.reserves[1-swapInfo.DirIndex]
+		reserveOut := &s.Info.Reserves[1-swapInfo.DirIndex]
 		if swapInfo.GrossOut.Gt(reserveOut) {
 			reserveOut.Clear()
 		} else {
@@ -277,6 +265,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 func (s *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *s
 	cloned.cursors = slices.Clone(s.cursors)
+	cloned.Info.Reserves = slices.Clone(s.Info.Reserves)
 	return &cloned
 }
 
@@ -287,16 +276,11 @@ func (s *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return pool.MetaInfo{ApprovalAddress: s.staticExtra.Venue, BlockNumber: s.Info.BlockNumber}
 }
 
-// GetReserves returns the uint256 reserves, which shadow pool.Pool's big.Int GetReserves.
-func (s *PoolSimulator) GetReserves() []uint256.Int {
-	return slices.Clone(s.reserves[:])
-}
-
-// CalcLimit maps each token to its uint256 reserve.
+// CalcLimit maps each token to its reserve.
 func (s *PoolSimulator) CalcLimit() map[string]*uint256.Int {
 	tokens := s.GetTokens()
 	return map[string]*uint256.Int{
-		tokens[0]: s.reserves[0].Clone(),
-		tokens[1]: s.reserves[1].Clone(),
+		tokens[0]: s.Info.Reserves[0].Clone(),
+		tokens[1]: s.Info.Reserves[1].Clone(),
 	}
 }

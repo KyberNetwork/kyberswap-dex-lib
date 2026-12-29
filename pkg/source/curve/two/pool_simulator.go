@@ -2,7 +2,6 @@ package two
 
 import (
 	"fmt"
-	"math/big"
 	"strings"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/curve"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // PoolInfo is the uint256 pool state of a curve-two pool.
@@ -73,17 +71,6 @@ var _ = pool.RegisterFactory0(curve.PoolTypeTwo, NewPoolSimulator)
 // nowUnix is the block timestamp used by quotes (A/gamma ramps) and swaps; tests replace it.
 var nowUnix = func() int64 { return time.Now().Unix() }
 
-// toU256 converts an amount or balance to uint256, rejecting negative and too large values.
-func toU256(b *big.Int) (z uint256.Int, err error) {
-	if b.Sign() < 0 {
-		return z, errNegativeAmount
-	}
-	if z.SetFromBig(b) {
-		return z, ErrOverflow
-	}
-	return z, nil
-}
-
 // parseU256 parses a decimal string; an empty string is treated as 0.
 func parseU256(s string) (z uint256.Int, err error) {
 	if s == "" {
@@ -124,12 +111,8 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	reserves := make([]*uint256.Int, nCoins)
 	for i := range nCoins {
 		tokens[i] = entityPool.Tokens[i].Address
-		b := bignumber.NewBig10(entityPool.Reserves[i])
-		if b == nil {
-			return nil, fmt.Errorf("invalid reserve %q", entityPool.Reserves[i])
-		}
-		r, err := toU256(b)
-		if err != nil {
+		var r uint256.Int
+		if err := r.SetFromDecimal(entityPool.Reserves[i]); err != nil {
 			return nil, fmt.Errorf("invalid reserve %q: %w", entityPool.Reserves[i], err)
 		}
 		reserves[i] = &r
@@ -254,56 +237,6 @@ func (t *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 func (t *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	_, _ = t.exchange(t.Info.GetTokenIndex(params.TokenAmountIn.Token),
 		t.Info.GetTokenIndex(params.TokenAmountOut.Token), params.TokenAmountIn.Amount, nowUnix())
-}
-
-func (t *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
-	input, output := params.TokenAmountIn, params.TokenAmountOut
-	_, _, _, _ = t.Swap(input, output.Token)
-}
-
-func (t *PoolSimulator) Swap(
-	tokenAmountIn pool.TokenAmount,
-	tokenOut string,
-) (*pool.TokenAmount, *pool.TokenAmount, int64, error) {
-	var inputIndex = t.GetTokenIndex(tokenAmountIn.Token)
-	var outputIndex = t.GetTokenIndex(tokenOut)
-	amountOut, err := t.Exchange(inputIndex, outputIndex, tokenAmountIn.Amount)
-	if err != nil {
-		return nil, nil, 0, err
-	}
-	return &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut,
-		}, &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: bignumber.ZeroBI,
-		}, t.gas.Exchange, nil
-}
-
-// GetDy returns the amount out (after fee) for swapping dx of coin i to coin j, and the fee rate (10**10 = 100%).
-func (t *PoolSimulator) GetDy(i int, j int, dx *big.Int) (*big.Int, *big.Int, error) {
-	u, err := toU256(dx)
-	if err != nil {
-		return nil, nil, err
-	}
-	dy, fee, err := t.getDy(i, j, u, nowUnix())
-	if err != nil {
-		return nil, nil, err
-	}
-	return dy.ToBig(), fee.ToBig(), nil
-}
-
-// Exchange applies a swap of dx of coin i to coin j to the pool state and returns the amount out.
-func (t *PoolSimulator) Exchange(i int, j int, dx *big.Int) (*big.Int, error) {
-	u, err := toU256(dx)
-	if err != nil {
-		return nil, err
-	}
-	dy, err := t.exchange(i, j, u, nowUnix())
-	if err != nil {
-		return nil, err
-	}
-	return dy.ToBig(), nil
 }
 
 func (t *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {

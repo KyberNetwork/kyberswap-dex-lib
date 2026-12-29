@@ -1,19 +1,20 @@
 package wombatstable
 
 import (
-	"math/big"
+	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 func newPoolData(p poolDataResp) *poolData {
 	var (
 		poolTokens      = make([]*entity.PoolToken, len(p.Data.ListedTokens))
 		poolReserves    = make([]string, len(p.Data.ListedTokens))
-		lpTokenBalances = make(map[string]*big.Int)
+		lpTokenBalances = make(map[string]*uint256.Int)
 	)
 
 	for i, token := range p.Data.ListedTokens {
@@ -23,11 +24,11 @@ func newPoolData(p poolDataResp) *poolData {
 			Swappable: true,
 		}
 		poolReserves[i] = p.Data.Reserves[i].String()
-		lpTokenBalances[t] = new(big.Int).Sub(maxUint128, p.Data.MintedLPTokens[i])
+		lpTokenBalances[t] = new(uint256.Int).Sub(big256.UMaxU128, p.Data.MintedLPTokens[i])
 	}
 
-	fee1e8 := new(big.Int).SetBytes(p.Data.PoolParams[:32])
-	amp := new(big.Int).SetBytes(p.Data.PoolParams[32:])
+	fee1e8 := new(uint256.Int).SetBytes(p.Data.PoolParams[:32])
+	amp := new(uint256.Int).SetBytes(p.Data.PoolParams[32:])
 
 	return &poolData{
 		Tokens:          poolTokens,

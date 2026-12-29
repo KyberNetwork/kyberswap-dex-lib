@@ -47,14 +47,14 @@ func CalcBuyCost(
 	tokenReserve := new(uint256.Int).Div(curveConstant, vPlusR)
 
 	// issuedSupply = initialTokenReserve - tokenReserve
-	issuedSupply := new(uint256.Int).Sub(initialTokenReserve, tokenReserve)
+	issuedSupply := new(uint256.Int).Sub(initialTokenReserve, tokenReserve) // tokenReserve <= initialTokenReserve
 
 	// Cap tokenAmount by completionThreshold
 	// completionAmount = completionThreshold (already in token units from getCurve)
 	availableAmount := new(uint256.Int).Set(tokenAmount)
 	if new(uint256.Int).Add(issuedSupply, tokenAmount).Gt(completionThreshold) {
 		if completionThreshold.Gt(issuedSupply) {
-			availableAmount.Sub(completionThreshold, issuedSupply)
+			availableAmount.Sub(completionThreshold, issuedSupply) // completionThreshold > issuedSupply, checked above
 		} else {
 			availableAmount.Clear()
 		}
@@ -70,10 +70,10 @@ func CalcBuyCost(
 	}
 
 	// curveCost = curveConstant / (tokenReserve - tokenAmount) - virtualReserve - reserve
-	newTokenReserve := new(uint256.Int).Sub(tokenReserve, tokenAmount)
+	newTokenReserve := new(uint256.Int).Sub(tokenReserve, tokenAmount) // availableAmount <= completionThreshold - issued, below tokenReserve
 	quotient := new(uint256.Int).Div(curveConstant, newTokenReserve)
-	curveCost := new(uint256.Int).Sub(quotient, virtualReserve)
-	curveCost.Sub(curveCost, reserve)
+	curveCost := new(uint256.Int).Sub(quotient, virtualReserve) // quotient >= virtualReserve + reserve as newTokenReserve <= tokenReserve
+	curveCost.Sub(curveCost, reserve)                           // as above
 
 	// Round up check: if (curveConstant / newTokenReserve) * newTokenReserve < curveConstant
 	checkProduct := new(uint256.Int).Mul(quotient, newTokenReserve)
@@ -139,11 +139,11 @@ func CalcBuyTokenAmount(
 	// tokenAmount = tokenReserve - curveConstant / (virtualReserve + reserve + curveBudget)
 	denominator := new(uint256.Int).Add(vPlusR, curveBudget)
 	quotient := new(uint256.Int).Div(curveConstant, denominator)
-	tokenAmount := new(uint256.Int).Sub(tokenReserve, quotient)
+	tokenAmount := new(uint256.Int).Sub(tokenReserve, quotient) // quotient <= tokenReserve as denominator >= vPlusR
 
 	// Round down check: if (curveConstant / (tokenReserve - tokenAmount)) * (tokenReserve - tokenAmount) < curveConstant && tokenAmount != 0
 	if !tokenAmount.IsZero() {
-		newTokenReserve := new(uint256.Int).Sub(tokenReserve, tokenAmount)
+		newTokenReserve := new(uint256.Int).Sub(tokenReserve, tokenAmount) // tokenAmount <= tokenReserve
 		q2 := new(uint256.Int).Div(curveConstant, newTokenReserve)
 		checkProduct := new(uint256.Int).Mul(q2, newTokenReserve)
 		if checkProduct.Lt(curveConstant) {
@@ -193,7 +193,7 @@ func CalcSellRefund(
 	tokenReserve := new(uint256.Int).Div(curveConstant, vPlusR)
 
 	// Cap tokenAmount by currentIssuedSupply
-	currentIssuedSupply := new(uint256.Int).Sub(initialTokenReserve, tokenReserve)
+	currentIssuedSupply := new(uint256.Int).Sub(initialTokenReserve, tokenReserve) // tokenReserve <= initialTokenReserve
 	tokenAmountIn := new(uint256.Int).Set(tokenAmount)
 	if tokenAmountIn.Gt(currentIssuedSupply) {
 		tokenAmountIn.Set(currentIssuedSupply)
@@ -211,7 +211,7 @@ func CalcSellRefund(
 	newTokenReserve := new(uint256.Int).Add(tokenReserve, tokenAmountIn)
 	quotient := new(uint256.Int).Div(curveConstant, newTokenReserve)
 	curveRefund := new(uint256.Int).Add(virtualReserve, reserve)
-	curveRefund.Sub(curveRefund, quotient)
+	curveRefund.Sub(curveRefund, quotient) // quotient <= vPlusR as newTokenReserve >= tokenReserve
 
 	// Round down check: if (curveConstant / newTokenReserve) * newTokenReserve < curveConstant && curveRefund != 0
 	checkProduct := new(uint256.Int).Mul(quotient, newTokenReserve)
@@ -230,7 +230,7 @@ func CalcSellRefund(
 	}
 
 	// refund = curveRefund - fee
-	refund := new(uint256.Int).Sub(curveRefund, fee)
+	refund := new(uint256.Int).Sub(curveRefund, fee) // fee <= curveRefund: tradingFee < 10000
 
 	return &SellRefundResult{
 		TokenAmountIn: tokenAmountIn,

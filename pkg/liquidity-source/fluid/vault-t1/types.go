@@ -1,9 +1,8 @@
 package vaultT1
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 type SwapPath struct {
@@ -13,10 +12,10 @@ type SwapPath struct {
 }
 
 type SwapData struct {
-	InAmt      *big.Int `json:"inAmt"`
-	OutAmt     *big.Int `json:"outAmt"`
-	WithAbsorb bool     `json:"withAbsorb"`
-	Ratio      *big.Int `json:"ratio"`
+	InAmt      *uint256.Int `json:"inAmt"`
+	OutAmt     *uint256.Int `json:"outAmt"`
+	WithAbsorb bool         `json:"withAbsorb"`
+	Ratio      *uint256.Int `json:"ratio"`
 }
 
 type Swap struct {
@@ -30,8 +29,8 @@ type PoolMeta struct {
 }
 
 type PoolExtra struct {
-	WithAbsorb bool     `json:"withAbsorb"`
-	Ratio      *big.Int `json:"ratio"`
+	WithAbsorb bool         `json:"withAbsorb"`
+	Ratio      *uint256.Int `json:"ratio"`
 }
 
 type Gas struct {

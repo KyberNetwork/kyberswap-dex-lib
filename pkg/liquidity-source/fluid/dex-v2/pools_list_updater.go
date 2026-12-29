@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -75,7 +76,7 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 func (d *PoolsListUpdater) poolFromKey(key DexKey, dexType uint32) (entity.Pool, error) {
 	// getDexPoolState's second argument is the same DexKey tuple used by abi.encode(dexKey).
-	encoded, err := abis.ResolverABI.Methods["getDexPoolState"].Inputs[1:].Pack(key)
+	encoded, err := ethabi.PackArgs(abis.ResolverABI.Methods["getDexPoolState"].Inputs[1:], key)
 	if err != nil {
 		return entity.Pool{}, err
 	}

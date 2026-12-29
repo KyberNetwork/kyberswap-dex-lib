@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/holiman/uint256"
 )
 
 // Anyone may reserve a listing id on a front, and no id is ever freed, so the ids are no list a reader can walk: a
@@ -37,9 +38,9 @@ const (
 var (
 	// idsSlot is the front's storage slot of its ids word: the next pair id at bits 0-31, the next listing id at 32-55,
 	// the last desk id given at 56-87, the last source id given at 88-119, and bit 255 once the front is initialized
-	idsSlot = common.BigToHash(new(big.Int).Add(frontStore.Big(), big.NewInt(frontIdsIndex)))
+	idsSlot = frontSlot(frontIdsIndex)
 	// slotMapBase is the slot map's own slot, which its words' slots are hashed with
-	slotMapBase = common.BigToHash(new(big.Int).Add(frontStore.Big(), big.NewInt(frontSlotMapIndex)))
+	slotMapBase = frontSlot(frontSlotMapIndex)
 )
 
 // slotMapSlots are the front's storage slots of desk's slot map, its 256 words in order of pair slot: the word of pair
@@ -68,8 +69,8 @@ func lastDesk(ok bool, words [][32]byte) (uint32, error) {
 	if !ok || len(words) != 1 {
 		return 0, fmt.Errorf("%w: the ids word is not answered", ErrSlotMap)
 	}
-	w := new(big.Int).SetBytes(words[0][:])
-	if w.Bit(255) == 0 {
+	w := new(uint256.Int).SetBytes32(words[0][:])
+	if bits(w, 255, 1) == 0 {
 		return 0, fmt.Errorf("%w: the ids word %#x is not an initialized front's", ErrSlotMap, words[0])
 	}
 	return uint32(bits(w, 56, 32)), nil
@@ -181,13 +182,13 @@ func (u *PoolsListUpdater) deskListings(ctx context.Context, f Front, cellHash c
 				return nil, false, fmt.Errorf("%w: the slot map of desk %d is not answered", ErrSlotMap, desk)
 			}
 			for i, w := range words[k] {
-				id := new(big.Int).SetBytes(w[:])
+				id := new(uint256.Int).SetBytes32(w[:])
 				// a listing id is 24 bits: a longer word is another layout's
 				if id.BitLen() > 24 {
 					return nil, false, fmt.Errorf("%w: pair slot %d of desk %d holds %#x, no listing id", ErrSlotMap, i,
 						desk, w)
 				}
-				if id.Sign() != 0 {
+				if !id.IsZero() {
 					ids = append(ids, uint32(id.Uint64()))
 				}
 			}

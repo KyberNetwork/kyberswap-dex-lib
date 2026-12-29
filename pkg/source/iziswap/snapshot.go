@@ -5,6 +5,7 @@ import (
 	"math/big"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
@@ -38,11 +39,11 @@ func (d *PoolTracker) getLiquiditySnapshot(ctx context.Context, pool entity.Pool
 		rightPoint = poolInfo.RightMostPt
 	}
 	batchLen := SNAPSHOT_BATCH * poolInfo.PointDelta
-	deltaLiquidities := make([]*big.Int, SNAPSHOT_BATCH)
 	liqudityPointLen := (rightPoint - leftPoint) / pointDelta
 	liquidityPointData := make([]swap.LiquidityPoint, 0, liqudityPointLen)
 	for start := leftPoint; start < rightPoint; start += batchLen {
 		end := min(start+batchLen, rightPoint)
+		deltaLiquidities := make([]*int256.Int, SNAPSHOT_BATCH)
 		rpcRequest := d.ethrpcClient.NewRequest()
 		rpcRequest.SetContext(ctx)
 		if blockNumber != nil {
@@ -52,7 +53,7 @@ func (d *PoolTracker) getLiquiditySnapshot(ctx context.Context, pool entity.Pool
 			ABI:    iZiSwapPoolABI,
 			Target: pool.Address,
 			Method: methodGetLiquiditySnapshot,
-			Params: []any{big.NewInt(int64(start)), big.NewInt(int64(end))},
+			Params: []any{start, end},
 		}, []any{&deltaLiquidities})
 		resp, err := rpcRequest.TryAggregate()
 		if err != nil {
@@ -63,7 +64,7 @@ func (d *PoolTracker) getLiquiditySnapshot(ctx context.Context, pool entity.Pool
 			continue
 		}
 		for idx, delta := range deltaLiquidities {
-			if delta.Cmp(zeroBI) == 0 {
+			if delta.IsZero() {
 				continue
 			}
 			// todo:
@@ -109,11 +110,11 @@ func (d *PoolTracker) getLimitOrderSnapshot(ctx context.Context, pool entity.Poo
 		rightPoint = poolInfo.RightMostPt
 	}
 	batchLen := SNAPSHOT_BATCH * poolInfo.PointDelta
-	limitOrderDataRaw := make([]LimitOrder, SNAPSHOT_BATCH)
 	limitOrderPointLen := (rightPoint - leftPoint) / pointDelta
 	limitOrderPointData := make([]swap.LimitOrderPoint, 0, limitOrderPointLen)
 	for start := leftPoint; start < rightPoint; start += batchLen {
 		end := min(start+batchLen, rightPoint)
+		limitOrderDataRaw := make([]LimitOrder, SNAPSHOT_BATCH)
 		rpcRequest := d.ethrpcClient.NewRequest()
 		rpcRequest.SetContext(ctx)
 		if blockNumber != nil {
@@ -123,7 +124,7 @@ func (d *PoolTracker) getLimitOrderSnapshot(ctx context.Context, pool entity.Poo
 			ABI:    iZiSwapPoolABI,
 			Target: pool.Address,
 			Method: methodGetLimitOrderSnapshot,
-			Params: []any{big.NewInt(int64(start)), big.NewInt(int64(end))},
+			Params: []any{start, end},
 		}, []any{&limitOrderDataRaw})
 		resp, err := rpcRequest.TryAggregate()
 		if err != nil {
@@ -134,7 +135,7 @@ func (d *PoolTracker) getLimitOrderSnapshot(ctx context.Context, pool entity.Poo
 			continue
 		}
 		for idx, limitOrder := range limitOrderDataRaw {
-			if limitOrder.SellingX.Cmp(zeroBI) == 0 && limitOrder.SellingY.Cmp(zeroBI) == 0 {
+			if limitOrder.SellingX.IsZero() && limitOrder.SellingY.IsZero() {
 				continue
 			}
 			limitOrderPointData = append(

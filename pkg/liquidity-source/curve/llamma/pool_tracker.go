@@ -2,10 +2,10 @@ package llamma
 
 import (
 	"context"
-	"math/big"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/KyberNetwork/int256"
 	"github.com/KyberNetwork/logger"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
@@ -81,17 +81,17 @@ func (t *PoolTracker) getNewPoolState(
 	}
 
 	var (
-		basePrice   *big.Int
-		priceOracle *big.Int
-		fee         *big.Int
-		adminFee    *big.Int
-		adminFeesX  *big.Int
-		adminFeesY  *big.Int
-		activeBand  *big.Int
-		minBand     *big.Int
-		maxBand     *big.Int
+		basePrice   *uint256.Int
+		priceOracle *uint256.Int
+		fee         *uint256.Int
+		adminFee    *uint256.Int
+		adminFeesX  *uint256.Int
+		adminFeesY  *uint256.Int
+		activeBand  *int256.Int
+		minBand     *int256.Int
+		maxBand     *int256.Int
 
-		balances = make([]*big.Int, 2)
+		balances = make([]*uint256.Int, 2)
 	)
 
 	calls := t.ethrpcClient.NewRequest().SetContext(ctx).SetFrom(shared.AddrDummy).SetOverrides(overrides).AddCall(&ethrpc.Call{
@@ -154,12 +154,12 @@ func (t *PoolTracker) getNewPoolState(
 	availableBalances := t.calcAvailableBalances(p.Tokens, bands)
 
 	extraBytes, err := json.Marshal(&Extra{
-		BasePrice:         uint256.MustFromBig(basePrice),
-		PriceOracle:       uint256.MustFromBig(priceOracle),
-		Fee:               uint256.MustFromBig(fee),
-		AdminFee:          uint256.MustFromBig(adminFee),
-		AdminFeesX:        uint256.MustFromBig(adminFeesX),
-		AdminFeesY:        uint256.MustFromBig(adminFeesY),
+		BasePrice:         basePrice,
+		PriceOracle:       priceOracle,
+		Fee:               fee,
+		AdminFee:          adminFee,
+		AdminFeesX:        adminFeesX,
+		AdminFeesY:        adminFeesY,
 		ActiveBand:        activeBand.Int64(),
 		MinBand:           minBand.Int64(),
 		MaxBand:           maxBand.Int64(),
@@ -173,12 +173,16 @@ func (t *PoolTracker) getNewPoolState(
 		return entity.Pool{}, err
 	}
 
+	var reserveX, reserveY uint256.Int
+	_, underflowX := reserveX.SubOverflow(balances[0], adminFeesX)
+	_, underflowY := reserveY.SubOverflow(balances[1], adminFeesY)
+	if underflowX || underflowY {
+		return p, ErrInvalidReserve
+	}
+
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
-	p.Reserves = entity.PoolReserves{
-		new(big.Int).Sub(balances[0], adminFeesX).String(),
-		new(big.Int).Sub(balances[1], adminFeesY).String(),
-	}
+	p.Reserves = entity.PoolReserves{reserveX.Dec(), reserveY.Dec()}
 	if resp.BlockNumber != nil {
 		p.BlockNumber = resp.BlockNumber.Uint64()
 	}
@@ -206,13 +210,13 @@ func (t *PoolTracker) getBands(
 
 	bandCount := endBand - startBand + 1
 	var (
-		bandsX = make([]*big.Int, bandCount)
-		bandsY = make([]*big.Int, bandCount)
+		bandsX = make([]*uint256.Int, bandCount)
+		bandsY = make([]*uint256.Int, bandCount)
 	)
 
 	calls := t.ethrpcClient.NewRequest().SetContext(ctx).SetFrom(shared.AddrDummy).SetOverrides(overrides)
 	for i := range bandCount {
-		bandIndex := big.NewInt(i + startBand)
+		bandIndex := int256.NewInt(i + startBand)
 		calls.AddCall(&ethrpc.Call{
 			ABI:    CurveLlammaABI,
 			Target: poolAddress,
@@ -231,14 +235,14 @@ func (t *PoolTracker) getBands(
 
 	bands := make([]Band, 0, bandCount)
 	for i := range bandCount {
-		if bandsX[i].Sign() == 0 && bandsY[i].Sign() == 0 {
+		if bandsX[i].IsZero() && bandsY[i].IsZero() {
 			continue
 		}
 
 		bands = append(bands, Band{
 			Index: i + startBand,
-			BandX: uint256.MustFromBig(bandsX[i]),
-			BandY: uint256.MustFromBig(bandsY[i]),
+			BandX: bandsX[i],
+			BandY: bandsY[i],
 		})
 	}
 

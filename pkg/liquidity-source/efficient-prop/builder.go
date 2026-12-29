@@ -14,6 +14,9 @@ import (
 	"sync"
 	"time"
 
+	ethabi "github.com/KyberNetwork/ethrpc/abi"
+	"github.com/holiman/uint256"
+
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -75,7 +78,7 @@ var create3ProxyCodehash = common.HexToHash("0x21c35dbe1b344a2488cf3321d6ce542f8
 // priceContract is the contract a builder build's front calls for source id, and that its entry names: the front's
 // CREATE3 child of salt id, the proxy at CREATE2(front, id, create3ProxyCodehash), then that proxy's first CREATE.
 func priceContract(front common.Address, id uint32) common.Address {
-	proxy := crypto.CreateAddress2(front, common.BigToHash(new(big.Int).SetUint64(uint64(id))),
+	proxy := crypto.CreateAddress2(front, uintHash(uint64(id)),
 		create3ProxyCodehash[:])
 	return crypto.CreateAddress(proxy, 1)
 }
@@ -736,7 +739,7 @@ func pick(answers []answer, l listingSlots, carryLife bool, next nextBlock, need
 // target's, which a fill reads in the target block alone (readBuilderHead).
 type headRead struct {
 	view      doorViewOut
-	balances  [2]*big.Int
+	balances  [2]*uint256.Int
 	clock     frontClock
 	tops      [2]fillableOut
 	rungs     rungRead
@@ -755,7 +758,7 @@ type headRead struct {
 	held *pricedOut
 	// sourceIds is the listing's source ids word (record word 10) as the facts batch read it at block, nil where it
 	// was not read: sourcesApproved takes it in place of a read of its own
-	sourceIds *big.Int
+	sourceIds *uint256.Int
 	// targetMs is the time of the answer's target block, ms, where the read is ahead (0: none): its beacon slot's
 	// second on Ethereum, the head's milliseconds plus one block on a chain with no beacon slot
 	targetMs uint64
@@ -767,7 +770,7 @@ type headRead struct {
 	// headSec is the head's second as the facts read it (0: not read), and entries the entries of the listing's
 	// source ids read with them (builderFacts.entries)
 	headSec uint64
-	entries map[uint32]*big.Int
+	entries map[uint32]*uint256.Int
 	// prefetch is the door's answers the head read asked ahead (nil: none asked)
 	prefetch *prefetch
 }
@@ -780,7 +783,7 @@ type headRead struct {
 // those reads': probe and sampleWindow take them where every size they ask was asked, and read as they would where
 // one was not.
 type prefetch struct {
-	sizes [2][]*big.Int
+	sizes [2][]*uint256.Int
 	plan  bool
 	block [][]byte
 	asked [][]byte
@@ -792,14 +795,20 @@ type prefetch struct {
 // near is the sizes pf asked where points, those the refresh draws, are the same but for a move of each by at most
 // 1/2048, else points: a move of the price moves the sizes at the levels' ends and at a side's own by as much, and a
 // side is asked 1/1024 under its end (underDepth).
-func (pf *prefetch) near(points [2][]*big.Int) [2][]*big.Int {
+func (pf *prefetch) near(points [2][]*uint256.Int) [2][]*uint256.Int {
 	if pf == nil {
 		return points
 	}
 	for dir := range points {
-		if !slices.EqualFunc(points[dir], pf.sizes[dir], func(a, b *big.Int) bool {
-			d := new(big.Int).Sub(a, b)
-			return d.Lsh(d.Abs(d), 11).Cmp(b) <= 0
+		if !slices.EqualFunc(points[dir], pf.sizes[dir], func(a, b *uint256.Int) bool {
+			var d uint256.Int
+			if a.Lt(b) {
+				d.Sub(b, a)
+			} else {
+				d.Sub(a, b)
+			}
+			// sizes are under 2^maxPointBits, so the shift keeps every bit
+			return !d.Lsh(&d, 11).Gt(b)
 		}) {
 			return points
 		}
@@ -809,7 +818,7 @@ func (pf *prefetch) near(points [2][]*big.Int) [2][]*big.Int {
 
 // answers are pf's answers of the pinned read's door calls at points: each size's quote, then where plan each size's
 // plan. ok is false where pf asked not every size, or no plans where they are wanted.
-func (pf *prefetch) answers(points [2][]*big.Int, plan bool) ([][]byte, bool) {
+func (pf *prefetch) answers(points [2][]*uint256.Int, plan bool) ([][]byte, bool) {
 	if pf == nil || plan && !pf.plan {
 		return nil, false
 	}
@@ -819,7 +828,7 @@ func (pf *prefetch) answers(points [2][]*big.Int, plan bool) ([][]byte, bool) {
 // sample is pf's answers of window sample o at sized, as sampleWindow asks them: its block reads (blockCalls), then
 // each size's quote, then where plan each size's plan. ok is false where pf did not ask o, the node refused it, or a
 // size or the plans were not asked.
-func (pf *prefetch) sample(multicall common.Address, o override, sized [2][]*big.Int, plan bool) ([][]byte, bool) {
+func (pf *prefetch) sample(multicall common.Address, o override, sized [2][]*uint256.Int, plan bool) ([][]byte, bool) {
 	if pf == nil || plan && !pf.plan {
 		return nil, false
 	}
@@ -846,7 +855,7 @@ func (pf *prefetch) sample(multicall common.Address, o override, sized [2][]*big
 // pickRets is, of rets, the answers of door calls at sizes (each direction's ascending and distinct: a quote at each
 // size of both directions, then where hasPlans a plan at each), those at points in the same order: each size's quote,
 // then where wantPlans each size's plan. ok is false where a size of points is not among sizes.
-func pickRets(rets [][]byte, sizes, points [2][]*big.Int, hasPlans, wantPlans bool) ([][]byte, bool) {
+func pickRets(rets [][]byte, sizes, points [2][]*uint256.Int, hasPlans, wantPlans bool) ([][]byte, bool) {
 	n := len(sizes[0]) + len(sizes[1])
 	passes, want := 1, 1
 	if hasPlans {
@@ -863,7 +872,7 @@ func pickRets(rets [][]byte, sizes, points [2][]*big.Int, hasPlans, wantPlans bo
 		off := pass * n
 		for dir := range 2 {
 			for _, size := range points[dir] {
-				i, found := slices.BinarySearchFunc(sizes[dir], size, (*big.Int).Cmp)
+				i, found := slices.BinarySearchFunc(sizes[dir], size, (*uint256.Int).Cmp)
 				if !found {
 					return nil, false
 				}
@@ -880,11 +889,12 @@ func pickRets(rets [][]byte, sizes, points [2][]*big.Int, hasPlans, wantPlans bo
 // next block is asked whether or not the word under o carries.
 func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs uint64, carried bool) []override {
 	if carryLife(v.Scopes) {
-		w := new(big.Int)
+		w := new(uint256.Int)
 		if v.Word != nil {
 			w.Set(v.Word)
 		}
-		v.Word = w.SetBit(w, 4, 1)
+		w[0] |= 1 << 4
+		v.Word = w
 	}
 	w := builderWindow(v, pinned{number: o.number}, o, clk, allowanceMs, targetMs, carried)
 	var at []override
@@ -908,8 +918,8 @@ const (
 // headCalls are a listing's head reads, in headRead's order: its pool's compliance hook and lenders are asked with everything else
 // the refresh reads of the listing, in the same block.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
-	maxIn *big.Int) []call {
-	calls := []call{{abi: &frontABI, target: front, method: "doorView", params: []any{big.NewInt(int64(listing))}}}
+	maxIn *uint256.Int) []call {
+	calls := []call{{abi: &frontABI, target: front, method: "doorView", params: []any{listing}}}
 	for _, token := range tokens {
 		calls = append(calls, call{abi: &abi.Erc20ABI, target: token, method: "balanceOf", params: []any{custody}})
 	}
@@ -955,7 +965,7 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 // head's facts and o is zero: GetNewPoolState keeps the state it finds, or empties it where the facts stop the listing.
 // A node that refuses a read fails the refresh, and so does a fetch no /state url answers.
 func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Pool, se StaticExtra,
-	tokens [2]common.Address, maxIn *big.Int, due uint64, skipHeld bool) (h headRead, o override, mapped bool,
+	tokens [2]common.Address, maxIn *uint256.Int, due uint64, skipHeld bool) (h headRead, o override, mapped bool,
 	err error) {
 	fetched := sync.OnceValues(func() ([]answer, error) { return t.stateAnswers(ctx, f, due) })
 	go func() { _, _ = fetched() }()
@@ -1201,7 +1211,7 @@ type headAsk struct {
 // mode-3 chain) millisecond precompile (blockCalls), and the slot rule's read again, all run in the plan's override;
 // and where the plan is ahead and the listing's last quoted refresh named its next sizes (next), the door's quotes
 // (and plans) at them in the same multicall and each window sample at them beside it.
-func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens [2]common.Address, maxIn *big.Int,
+func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens [2]common.Address, maxIn *uint256.Int,
 	multicall common.Address, block *big.Int, hp headPlan, next *nextAsk, rule deskRule,
 	clk builderClock) (*headAsk, error) {
 	o := hp.o
@@ -1271,11 +1281,11 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		h.balances[i] = unpackUint(&abi.Erc20ABI, "balanceOf", rets[1+i])
 	}
 	if h.result[3] {
-		_ = frontABI.UnpackIntoInterface(&h.clock, "clock", rets[3])
+		_ = ethabi.UnpackIntoInterface(&frontABI, &h.clock, "clock", rets[3])
 	}
 	for dir := range h.tops {
 		if h.result[4+dir] {
-			_ = doorABI.UnpackIntoInterface(&h.tops[dir], "quoteFillable", rets[4+dir])
+			_ = ethabi.UnpackIntoInterface(&doorABI, &h.tops[dir], "quoteFillable", rets[4+dir])
 		}
 	}
 	h.rungs = unpackRungRead(rets[6])
@@ -1413,10 +1423,10 @@ func (t *PoolTracker) readBuilderFacts(ctx context.Context, f *Front, se StaticE
 		bf.slots.setDeskWords(deskWord, headQuote, headFirm)
 	}
 	if len(ids) == common.HashLength {
-		bf.ids = new(big.Int).SetBytes(ids)
+		bf.ids = new(uint256.Int).SetBytes(ids)
 	}
 	if len(live) == common.HashLength {
-		bf.live = new(big.Int).SetBytes(live)
+		bf.live = new(uint256.Int).SetBytes(live)
 	}
 	return bf, cacheable, nil
 }
@@ -1444,7 +1454,7 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 		words = append(words, sourceSlot(id))
 	}
 	calls := []call{
-		{abi: &frontABI, target: front, method: "doorView", params: []any{big.NewInt(int64(se.Listing))}},
+		{abi: &frontABI, target: front, method: "doorView", params: []any{se.Listing}},
 		{abi: &abi.Multicall3ABI, target: multicall, method: "getCurrentBlockTimestamp"},
 		{abi: &frontABI, target: front, method: "clock"},
 		{abi: &slotsABI, target: front, method: "extSloads", params: []any{words}},
@@ -1509,10 +1519,10 @@ func (t *PoolTracker) readFactsAhead(ctx context.Context, f *Front, se StaticExt
 	if bf.slotted && guarded {
 		bf.slots.setDeskWords(deskWord, headQuote, headFirm)
 	}
-	bf.ids, bf.live = new(big.Int).SetBytes(got[0][:]), new(big.Int).SetBytes(got[1][:])
-	bf.entries = map[uint32]*big.Int{}
+	bf.ids, bf.live = new(uint256.Int).SetBytes32(got[0][:]), new(uint256.Int).SetBytes32(got[1][:])
+	bf.entries = map[uint32]*uint256.Int{}
 	for k, id := range hinted {
-		bf.entries[id] = new(big.Int).SetBytes(got[2+k][:])
+		bf.entries[id] = new(uint256.Int).SetBytes32(got[2+k][:])
 	}
 	return true, nil
 }
@@ -1532,7 +1542,7 @@ func (l *listingSlots) setDeskWords(deskWord, headQuote, headFirm hexutil.Bytes)
 
 // sourceIDs are the source ids a listing's source ids word names: the primary (bits 0-31) and the backup (32-63),
 // each where not 0.
-func sourceIDs(ids *big.Int) []uint32 {
+func sourceIDs(ids *uint256.Int) []uint32 {
 	var out []uint32
 	if ids == nil {
 		return nil
@@ -1560,7 +1570,7 @@ func unpackWords(ret []byte) ([][32]byte, bool) {
 
 // clockOf is the front's clock() answer; false where it reverted or answered otherwise.
 func clockOf(ret []byte) (c frontClock, ok bool) {
-	if ret == nil || frontABI.UnpackIntoInterface(&c, "clock", ret) != nil {
+	if ret == nil || ethabi.UnpackIntoInterface(&frontABI, &c, "clock", ret) != nil {
 		return frontClock{}, false
 	}
 	return c, true

@@ -1,9 +1,8 @@
 package angstrom
 
 import (
-	"math/big"
-
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 )
 
 const (
@@ -11,7 +10,7 @@ const (
 )
 
 var (
-	ONE_E6 = big.NewInt(1_000_000)
+	ONE_E6 = uint256.NewInt(1_000_000)
 
 	Adapter = common.HexToAddress("0xb535aeb27335b91e1b5bccbd64888ba7574efbf8")
 

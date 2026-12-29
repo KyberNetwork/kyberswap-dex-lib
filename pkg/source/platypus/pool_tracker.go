@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -70,7 +71,7 @@ func (t *PoolTracker) GetNewPoolState(
 
 	p.Type = getPoolTypeByPriceOracle(hexutil.Encode(poolState.PriceOracle[:]))
 
-	sAvaxRate := big.NewInt(0)
+	sAvaxRate := new(uint256.Int)
 	if p.Type == PoolTypePlatypusAvax {
 		sAvaxRate, err = t.getSAvaxRate(ctx, addressStakedAvax, blockNumber)
 		if err != nil {
@@ -252,14 +253,14 @@ func (t *PoolTracker) getAssetStates(
 	return states, nil
 }
 
-func (t *PoolTracker) getSAvaxRate(ctx context.Context, address string, blockNumber *big.Int) (*big.Int, error) {
-	var rate *big.Int
+func (t *PoolTracker) getSAvaxRate(ctx context.Context, address string, blockNumber *big.Int) (*uint256.Int, error) {
+	var rate *uint256.Int
 	request := t.ethClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{
 			ABI:    stakedAvaxABI,
 			Target: address,
 			Method: stakedAvaxMethodGetPooledAvaxByShares,
-			Params: []any{bOne},
+			Params: []any{WAD},
 		}, []any{&rate})
 	if blockNumber != nil {
 		request.SetBlockNumber(blockNumber)

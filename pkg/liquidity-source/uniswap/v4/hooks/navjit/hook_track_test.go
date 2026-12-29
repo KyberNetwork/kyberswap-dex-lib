@@ -70,7 +70,11 @@ func (s *oogStub) inner(t *testing.T, data []byte) (ret []byte, need uint64, ok 
 		case "navGuard", "poolManager":
 			out = []any{common.HexToAddress("0x01")}
 		case "getParams":
-			out = []any{hookParams{BandBps: 200, WidthTicks: big.NewInt(1)}}
+			// hookParams as geth packs it: int24 needs *big.Int.
+			out = []any{struct {
+				BuySpreadBps, SellSpreadBps, BandBps, SizeBufferBps uint16
+				WidthTicks                                          *big.Int
+			}{BandBps: 200, WidthTicks: big.NewInt(1)}}
 		case "venueOf":
 			var tok common.Address
 			args, err := m.Inputs.Unpack(data[4:])

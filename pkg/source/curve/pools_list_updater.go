@@ -3,8 +3,9 @@ package curve
 import (
 	"context"
 	"errors"
-	"math/big"
 	"strings"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -367,7 +368,7 @@ func (d *PoolsListUpdater) getPoolAddresses(
 	currentOffset int,
 	newPoolLimit int,
 ) ([]common.Address, int, error) {
-	var lengthBI *big.Int
+	var lengthBI *uint256.Int
 	if _, err := d.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI:    registryOrFactoryABI,
 		Target: registryOrFactoryAddress,
@@ -379,7 +380,7 @@ func (d *PoolsListUpdater) getPoolAddresses(
 		return nil, currentOffset, err
 	}
 
-	totalLength := int(lengthBI.Int64())
+	totalLength := int(lengthBI.Uint64())
 	batchSize := newPoolLimit
 	if currentOffset+batchSize > totalLength {
 		batchSize = totalLength - currentOffset
@@ -395,7 +396,7 @@ func (d *PoolsListUpdater) getPoolAddresses(
 			ABI:    registryOrFactoryABI,
 			Target: registryOrFactoryAddress,
 			Method: registryOrFactoryMethodPoolList,
-			Params: []any{big.NewInt(int64(currentOffset + i))},
+			Params: []any{uint256.NewInt(uint64(currentOffset + i))},
 		}, []any{&poolAddresses[i]})
 	}
 	if _, err := calls.Aggregate(); err != nil {

@@ -2,9 +2,10 @@ package curve
 
 import (
 	"context"
-	"math/big"
 	"strings"
 	"time"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/KyberNetwork/logger"
@@ -23,7 +24,7 @@ func (d *PoolsListUpdater) getNewPoolsTypeAave(
 	var (
 		coins           = make([][8]common.Address, len(poolAndRegistries))
 		underlyingCoins = make([][8]common.Address, len(poolAndRegistries))
-		decimals        = make([][8]*big.Int, len(poolAndRegistries))
+		decimals        = make([][8]*uint256.Int, len(poolAndRegistries))
 		lpAddresses     = make([]common.Address, len(poolAndRegistries))
 	)
 
@@ -70,7 +71,7 @@ func (d *PoolsListUpdater) getNewPoolsTypeAave(
 			if strings.EqualFold(coinAddress, addressZero) {
 				break
 			}
-			precision := new(big.Int).Exp(big.NewInt(10), new(big.Int).Sub(big.NewInt(18), decimals[i][j]), nil)
+			precision := precisionMultiplier(18, decimals[i][j])
 			staticExtra.PrecisionMultipliers = append(staticExtra.PrecisionMultipliers, precision.String())
 			reserves = append(reserves, zeroString)
 			tokens = append(tokens, &entity.PoolToken{
@@ -107,9 +108,9 @@ func (d *PoolTracker) getNewPoolStateTypeAave(
 	logger.Infof("[Curve] Start getting new state of pool %v with type %v", p.Address, p.Type)
 
 	var (
-		initialA, futureA, initialATime, futureATime, swapFee, adminFee, offpegFee *big.Int
-		lpSupply                                                                   *big.Int
-		balances                                                                   = make([]*big.Int, len(p.Tokens))
+		initialA, futureA, initialATime, futureATime, swapFee, adminFee, offpegFee *uint256.Int
+		lpSupply                                                                   *uint256.Int
+		balances                                                                   = make([]*uint256.Int, len(p.Tokens))
 	)
 
 	calls := d.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetFrom(AddrDummy).
@@ -152,7 +153,7 @@ func (d *PoolTracker) getNewPoolStateTypeAave(
 			ABI:    aaveABI,
 			Target: p.Address,
 			Method: poolMethodBalances,
-			Params: []any{big.NewInt(int64(i))},
+			Params: []any{uint256.NewInt(uint64(i))},
 		}, []any{&balances[i]})
 	}
 
@@ -172,8 +173,8 @@ func (d *PoolTracker) getNewPoolStateTypeAave(
 	var extra = PoolAaveExtra{
 		InitialA:            initialA.String(),
 		FutureA:             futureA.String(),
-		InitialATime:        initialATime.Int64(),
-		FutureATime:         futureATime.Int64(),
+		InitialATime:        int64(initialATime.Uint64()),
+		FutureATime:         int64(futureATime.Uint64()),
 		SwapFee:             swapFee.String(),
 		AdminFee:            adminFee.String(),
 		OffpegFeeMultiplier: offpegFee.String(),
@@ -192,7 +193,7 @@ func (d *PoolTracker) getNewPoolStateTypeAave(
 	for _, balance := range balances {
 		reserves = append(reserves, balance.String())
 	}
-	reserves = append(reserves, safeCastBigIntToReserve(lpSupply))
+	reserves = append(reserves, safeCastUintToReserve(lpSupply))
 
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()

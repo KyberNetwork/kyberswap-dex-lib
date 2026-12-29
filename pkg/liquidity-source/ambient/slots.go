@@ -7,7 +7,6 @@ package ambient
 
 import (
 	"encoding/binary"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"golang.org/x/crypto/sha3"
@@ -30,8 +29,8 @@ const (
 const inSafeModeByte = 23
 
 var (
-	flagsSlot     = common.BigToHash(big.NewInt(0))
-	swapProxySlot = common.BigToHash(big.NewInt(2)) // proxyPaths_[SWAP_PROXY_IDX=1]
+	flagsSlot     = common.Hash{}
+	swapProxySlot = common.Hash{31: 2} // proxyPaths_[SWAP_PROXY_IDX=1]
 )
 
 func keccak256(parts ...[]byte) common.Hash {
