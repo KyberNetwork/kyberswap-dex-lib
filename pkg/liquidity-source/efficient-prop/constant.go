@@ -52,11 +52,14 @@ const (
 
 	// On top of the limit alone (limitOver), reckoned on the high side. On a fork a first safety hook took 211,309, and
 	// three 342,433. What hooks and a stock's checks cost isn't in Gas.
-	gasLimitHook      int64 = 330_000   // a pool's first safety hook, which may read what every lender of the pool holds
-	gasLimitHookVenus int64 = 1_100_000 // the same where one of them is Venus or isn't known, or they are over hookLenders
-	hookLenders       int64 = 8         // the most that gasLimitHook is reckoned for
-	gasLimitHookMore  int64 = 110_000   // each further one
-	gasLimitStock     int64 = 160_000   // the asset module's checks, 100,000 at most in the front's code, and dearer transfers
+	gasLimitHook     int64 = 330_000 // a pool's first safety hook
+	gasLimitHookMore int64 = 110_000 // each further one
+	gasLimitStock    int64 = 160_000 // the asset module's checks, 100,000 at most in the front's code, and dearer transfers
+	// And for each lender of the pool, as a hook may read what every one holds, whatever pair is swapped. On a copy of Base
+	// a lender with a loan took 57,500 more at Morpho Blue and 140,100 at Aave V3. The others are reckoned.
+	gasLimitHookMorpho int64 = 70_000
+	gasLimitHookAave   int64 = 165_000 // Aave V3, and Lista
+	gasLimitHookOther  int64 = 530_000 // any other, and one that isn't known or can't be read
 
 	// maxAge bounds quoting a sampled ladder, beside its word's end (Extra.ValidUntil). A listing's operator re-posts
 	// its word every few seconds, so a ladder sampled longer ago prices a book that has moved. On a front read through

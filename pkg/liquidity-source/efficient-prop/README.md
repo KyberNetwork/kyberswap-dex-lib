@@ -434,7 +434,7 @@ limit nor `Gas`, but for a safety hook's part of the limit.
 |---|---:|---:|---|
 | A fee door | 50,000 | 60,000 | 50,124 to 50,396 measured |
 | Lenders a step doesn't use: all of both pairs together, less the cheapest one once a pair | | 90,000 at Morpho Blue, 380,000 at Aave V3, 850,000 at Lista or Aave V4, 1,370,000 at any other | reckoned: what its read adds to a swap from the pool's own tokens |
-| A safety hook | | 330,000, or 1,100,000 where a lender of the pool is one of the largest limit above, or isn't read, or the pool has more than eight | reckoned: a hook may read what every lender holds. 211,309 measured on a fork with one |
+| A safety hook | | 330,000, and for each lender of the pool, whatever its pair, 70,000 at Morpho Blue, 165,000 at Aave V3 or Lista, and 530,000 at any other or one that can't be read | a hook may read what every lender holds: with a loan, 57,500 more measured at Morpho Blue and 140,100 at Aave V3 on a copy of Base. The others are reckoned |
 | Each further safety hook | | 110,000 | 342,433 measured on a fork with three in all |
 | A tokenized stock's asset module | | 160,000 | reckoned: the front gives its checks 100,000 at most |
 

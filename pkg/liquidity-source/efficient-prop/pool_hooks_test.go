@@ -324,12 +324,13 @@ func TestSafetyHooksAndAStockAddTheirGasToEverySize(t *testing.T) {
 		over   int64
 	}{
 		{"none", nil, lenderVenus, 0},
-		{"one", []func(*fakeChain){hooks(1)}, lenderMorphoBlue, gasLimitHook},
-		{"four", []func(*fakeChain){hooks(4)}, lenderAaveV3, gasLimitHook + 3*gasLimitHookMore},
-		{"one beside Venus", []func(*fakeChain){hooks(1)}, lenderVenus, gasLimitHookVenus},
-		{"three beside Venus", []func(*fakeChain){hooks(3)}, lenderVenus, gasLimitHookVenus + 2*gasLimitHookMore},
+		{"one", []func(*fakeChain){hooks(1)}, lenderMorphoBlue, 330_000 + 70_000},
+		{"four", []func(*fakeChain){hooks(4)}, lenderAaveV3, 330_000 + 165_000 + 3*gasLimitHookMore},
+		{"one beside Venus", []func(*fakeChain){hooks(1)}, lenderVenus, 330_000 + 530_000},
+		{"three beside Venus", []func(*fakeChain){hooks(3)}, lenderVenus, 330_000 + 530_000 + 2*gasLimitHookMore},
 		{"a stock", []func(*fakeChain){stock}, lenderMorphoBlue, gasLimitStock},
-		{"a stock and two", []func(*fakeChain){stock, hooks(2)}, lenderMorphoBlue, gasLimitStock + gasLimitHook + gasLimitHookMore},
+		{"a stock and two", []func(*fakeChain){stock, hooks(2)}, lenderMorphoBlue,
+			gasLimitStock + 330_000 + 70_000 + gasLimitHookMore},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ladder := func(set []func(*fakeChain)) (Extra, *PoolSimulator) {
@@ -434,6 +435,7 @@ func TestAHooksLimitHoldsWhatEveryLenderCanTake(t *testing.T) {
 		return append(views, make([][]byte, 1+maxLenders-len(views))...)
 	}
 	one := func(kind uint8) [][]byte { return answers(1, fakeLender{0, 2, kind}) }
+	morpho, aave := fakeLender{0, 1, lenderMorphoBlue}, fakeLender{3, 2, lenderAaveV3}
 	fenced := one(lenderVenus)
 	fenced[1][5*32+31] = lenderOpen | lenderFenced
 	unread, short := answers(2, fakeLender{0, 1, 0}), one(0)
@@ -442,22 +444,23 @@ func TestAHooksLimitHoldsWhatEveryLenderCanTake(t *testing.T) {
 		lenders [][]byte
 		want    int64
 	}{
-		"none":                    {answers(0), 330_000},
-		"Morpho Blue":             {one(lenderMorphoBlue), 330_000},
-		"Aave V3":                 {one(15), 330_000},
-		"Lista":                   {one(lenderMoolah), 330_000},
-		"Aave V4":                 {one(lenderAaveV4), 330_000},
-		"Venus":                   {one(lenderVenus), 1_100_000},
-		"Venus, fenced":           {fenced, 1_100_000},
-		"the last of eight":       {answers(8, append(slices.Repeat([]fakeLender{{0, 1, 0}}, 7), fakeLender{0, 1, 24})...), 1_100_000},
-		"Morpho Blue with proofs": {one(lenderMorphoProof), 1_100_000},
-		"one that isn't known":    {one(40), 1_100_000},
-		"a record unread":         {unread, 1_100_000},
-		"a record a word short":   {short, 1_100_000},
-		"the count unread":        {append([][]byte{nil}, one(0)[1:]...), 1_100_000},
-		"eight at Morpho Blue":    {answers(8, slices.Repeat([]fakeLender{{0, 1, 0}}, 8)...), 330_000},
-		"nine at Morpho Blue":     {answers(9, slices.Repeat([]fakeLender{{0, 1, 0}}, 9)...), 1_100_000},
-		"nothing read":            {nil, 1_100_000},
+		"none":                     {answers(0), 330_000},
+		"Morpho Blue":              {one(lenderMorphoBlue), 330_000 + 70_000},
+		"Aave V3":                  {one(15), 330_000 + 165_000},
+		"Lista":                    {one(lenderMoolah), 330_000 + 165_000},
+		"Aave V4":                  {one(lenderAaveV4), 330_000 + 530_000},
+		"Venus":                    {one(lenderVenus), 330_000 + 530_000},
+		"Venus, fenced":            {fenced, 330_000 + 530_000},
+		"Morpho Blue with proofs":  {one(lenderMorphoProof), 330_000 + 530_000},
+		"one that isn't known":     {one(40), 330_000 + 530_000},
+		"Morpho Blue and Aave V3":  {answers(2, morpho, aave), 330_000 + 70_000 + 165_000},
+		"seven of each":            {answers(14, slices.Repeat([]fakeLender{morpho, aave}, 7)...), 330_000 + 7*(70_000+165_000)},
+		"all at Morpho Blue":       {answers(14, slices.Repeat([]fakeLender{morpho}, 14)...), 330_000 + 14*70_000},
+		"all that a pool can have": {answers(64, append(slices.Repeat([]fakeLender{morpho}, 63), aave)...), 330_000 + 63*70_000 + 165_000},
+		"one a word short":         {short, 330_000 + 530_000},
+		"one of two unread":        {unread, 330_000 + 70_000 + 530_000},
+		"the count unread":         {append([][]byte{nil}, one(0)[1:]...), 330_000 + 530_000},
+		"nothing read":             {nil, 330_000 + 530_000},
 	} {
 		assert.Equal(t, c.want, limitOver(DoorView{}, 1, c.lenders), name)
 		assert.Equal(t, c.want+2*110_000, limitOver(DoorView{}, 3, c.lenders), name)

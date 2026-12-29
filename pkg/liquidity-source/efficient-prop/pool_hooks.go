@@ -71,26 +71,33 @@ func limitOver(v DoorView, hooks int, lenders [][]byte) (gas int64) {
 	return gas
 }
 
-// hookLimit is what a pool's first safety hook may need, which may read every lender of the pool. One that isn't known
-// counts as the dearest, and so do more than hookLenders and a list not read whole.
+// hookLimit is what a pool's first safety hook may need, which may read every lender of the pool. One that isn't known or
+// can't be read counts as the dearest, and a count that can't be read as one such lender.
 func hookLimit(lenders [][]byte) int64 {
 	if len(lenders) == 0 {
-		return gasLimitHookVenus
+		return gasLimitHook + gasLimitHookOther
 	}
 	count, ok := exactly(&poolABI, "venueCount", lenders[0])
-	if !ok || count[0].(*big.Int).Cmp(big.NewInt(min(hookLenders, int64(len(lenders)-1)))) > 0 {
-		return gasLimitHookVenus
+	if !ok {
+		return gasLimitHook + gasLimitHookOther
 	}
-	for _, view := range lenders[1 : 1+count[0].(*big.Int).Int64()] {
-		lender, ok := exactly(&poolABI, "venueInfo", view)
-		if !ok {
-			return gasLimitHookVenus
-		}
-		if _, as := lenderAs(lender[4].(uint8)); as == lenderVenus {
-			return gasLimitHookVenus
-		}
+	views, gas := lenders[1:], gasLimitHook
+	if n := count[0].(*big.Int); n.Cmp(big.NewInt(int64(len(views)))) < 0 {
+		views = views[:n.Int64()]
 	}
-	return gasLimitHook
+	for _, view := range views {
+		more := gasLimitHookOther
+		if lender, ok := exactly(&poolABI, "venueInfo", view); ok {
+			switch _, as := lenderAs(lender[4].(uint8)); as {
+			case lenderMorphoBlue:
+				more = gasLimitHookMorpho
+			case lenderAaveV3, lenderMoolah:
+				more = gasLimitHookAave
+			}
+		}
+		gas += more
+	}
+	return gas
 }
 
 // exactly is ret, a call's return data, read as method's outputs, where ret is their encoding to the byte. go-ethereum
