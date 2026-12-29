@@ -3,6 +3,7 @@ package boltprop
 import (
 	"context"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -22,18 +23,19 @@ import (
 var anyRecipient common.Address
 
 type PoolTracker struct {
+	cfg          *Config
 	ethrpcClient *ethrpc.Client
 }
 
 var _ = pooltrack.RegisterFactoryCE0(DexType, NewPoolTracker)
 
-func NewPoolTracker(_ *Config, ethrpcClient *ethrpc.Client) *PoolTracker {
-	return &PoolTracker{ethrpcClient: ethrpcClient}
+func NewPoolTracker(cfg *Config, ethrpcClient *ethrpc.Client) *PoolTracker {
+	return &PoolTracker{cfg: cfg, ethrpcClient: ethrpcClient}
 }
 
-// GetNewPoolState probes simulateSwap into a quote -> base ladder. The oracle price is only
-// readable through simulateSwap and expires within seconds, so it is re-probed every cycle.
-// Step 1 reads the base reserve and a coarse decimals sweep at one block; the largest
+// GetNewPoolState probes simulateSwap into one quote -> base ladder per direction. The oracle price
+// is only readable through simulateSwap and expires within seconds, so it is re-probed every cycle.
+// Step 1 reads each pool's base reserve and a coarse decimals sweep at one block; the largest
 // successful sweep amount gives the rate, which sizes the largest sellable quote amount
 // (reserve / rate). Step 2 probes a geometric grid up to it at the same block.
 // A failed probe (PriceStale, ExposureNotFound, InsufficientBase) is dropped; no point
@@ -47,17 +49,33 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
 		return p, err
 	}
-	venue := common.HexToAddress(staticExtra.Pool)
-	quote := common.HexToAddress(p.Tokens[0].Address)
+	// An entity of the former one-pool-per-route layout: empty it until it is purged.
+	if staticExtra.Pools == [2]string{} {
+		p.Extra, p.Reserves, p.Timestamp = "{}", entity.PoolReserves{"0", "0"}, time.Now().Unix()
+		return p, nil
+	}
+	if staticExtra.Pools[0] == "" || staticExtra.Pools[1] == "" {
+		if err := t.refreshPools(ctx, &p, &staticExtra); err != nil {
+			return p, err
+		}
+	}
 
-	var reserve *big.Int
-	anchors := ladder.BuildDecimalsSweepN(p.Tokens[0].Decimals, anchorCount)
-	anchorOut := make([]swapResult, len(anchors))
-	req := t.ethrpcClient.NewRequest().SetContext(ctx).
-		AddCall(&ethrpc.Call{ABI: boltABI, Target: venue.Hex(), Method: "getBaseReserve"}, []any{&reserve})
-	for i, a := range anchors {
-		req.AddCall(&ethrpc.Call{ABI: boltABI, Target: venue.Hex(), Method: "simulateSwap",
-			Params: []any{quote, a, anyRecipient}}, []any{&anchorOut[i]})
+	var reserves [2]*big.Int
+	var anchors [2][]*big.Int
+	var anchorOut [2][]swapResult
+	req := t.ethrpcClient.NewRequest().SetContext(ctx)
+	for dir, venue := range staticExtra.Pools {
+		if venue == "" {
+			continue
+		}
+		quote := common.HexToAddress(p.Tokens[dir].Address)
+		anchors[dir] = ladder.BuildDecimalsSweepN(p.Tokens[dir].Decimals, anchorCount)
+		anchorOut[dir] = make([]swapResult, len(anchors[dir]))
+		req.AddCall(&ethrpc.Call{ABI: boltABI, Target: venue, Method: "getBaseReserve"}, []any{&reserves[dir]})
+		for i, a := range anchors[dir] {
+			req.AddCall(&ethrpc.Call{ABI: boltABI, Target: venue, Method: "simulateSwap",
+				Params: []any{quote, a, anyRecipient}}, []any{&anchorOut[dir][i]})
+		}
 	}
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
@@ -66,27 +84,39 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 	if resp.BlockNumber == nil {
 		return p, ErrNoBlockNumber
 	}
-	if reserve == nil {
-		reserve = new(big.Int)
-	}
 
-	var ladders [2][]ladder.Point
-	if maxIn := maxQuoteIn(reserve, anchors, anchorOut); maxIn != nil {
-		points := ladder.BuildSamplePointsN(maxIn, ladder.SampleSize)
-		outs := make([]swapResult, len(points))
-		req := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(resp.BlockNumber)
-		for i, pt := range points {
-			req.AddCall(&ethrpc.Call{ABI: boltABI, Target: venue.Hex(), Method: "simulateSwap",
-				Params: []any{quote, pt, anyRecipient}}, []any{&outs[i]})
+	var points [2][]*big.Int
+	var outs [2][]swapResult
+	req = t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(resp.BlockNumber)
+	for dir, venue := range staticExtra.Pools {
+		if reserves[dir] == nil {
+			reserves[dir] = new(big.Int)
 		}
+		maxIn := maxQuoteIn(reserves[dir], anchors[dir], anchorOut[dir])
+		if maxIn == nil {
+			continue
+		}
+		quote := common.HexToAddress(p.Tokens[dir].Address)
+		points[dir] = ladder.BuildSamplePointsN(maxIn, ladder.SampleSize)
+		outs[dir] = make([]swapResult, len(points[dir]))
+		for i, pt := range points[dir] {
+			req.AddCall(&ethrpc.Call{ABI: boltABI, Target: venue, Method: "simulateSwap",
+				Params: []any{quote, pt, anyRecipient}}, []any{&outs[dir][i]})
+		}
+	}
+	if len(req.Calls) > 0 {
 		if _, err := req.TryAggregate(); err != nil {
 			return p, err
 		}
-		results := make([]*big.Int, len(outs))
-		for i := range outs {
-			results[i] = outs[i].BaseOut
+	}
+
+	var ladders [2][]ladder.Point
+	for dir := range ladders {
+		results := make([]*big.Int, len(outs[dir]))
+		for i := range outs[dir] {
+			results[i] = outs[dir][i].BaseOut
 		}
-		ladders[0] = ladder.CollectLadder(points, results)
+		ladders[dir] = ladder.CollectLadder(points[dir], results)
 	}
 
 	extra, err := json.Marshal(ladder.Extra{Ladders: ladders})
@@ -94,10 +124,28 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		return p, err
 	}
 	p.Extra = string(extra)
-	p.Reserves = ladder.ZeroUnquotedReserves(entity.PoolReserves{"0", reserve.String()}, ladders)
+	// The pool of direction dir sells Tokens[1-dir], so its base reserve is that token's reserve.
+	p.Reserves = ladder.ZeroUnquotedReserves(
+		entity.PoolReserves{reserves[1].String(), reserves[0].String()}, ladders)
 	p.BlockNumber = resp.BlockNumber.Uint64()
 	p.Timestamp = time.Now().Unix()
 	return p, nil
+}
+
+// refreshPools relists a one-direction entity: the lister skips known ids, so only the tracker can
+// pick up an opposite route that Bolt adds later.
+func (t *PoolTracker) refreshPools(ctx context.Context, p *entity.Pool, staticExtra *StaticExtra) error {
+	listed, _, err := NewPoolsListUpdater(t.cfg, t.ethrpcClient).GetNewPools(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for _, l := range listed {
+		if strings.EqualFold(l.Address, p.Address) {
+			p.StaticExtra = l.StaticExtra
+			return json.Unmarshal([]byte(l.StaticExtra), staticExtra)
+		}
+	}
+	return nil
 }
 
 // maxQuoteIn returns reserve * in / out for the largest anchor that quoted, or nil when none

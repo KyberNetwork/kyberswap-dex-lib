@@ -1,0 +1,10 @@
+[
+  {"type":"function","name":"SHARE","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]},
+  {"type":"function","name":"asset","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]},
+  {"type":"function","name":"KIND","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint8"}]},
+  {"type":"function","name":"MIN_FACE","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"bytes32"}]},
+  {"type":"function","name":"referenceAssets","stateMutability":"view","inputs":[],"outputs":[{"name":"t","type":"bytes32"}]},
+  {"type":"function","name":"totalPendingFace","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"bytes32"}]},
+  {"type":"function","name":"idleCash","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"bytes32"}]},
+  {"type":"function","name":"epochRoom","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"bytes32"}]}
+]

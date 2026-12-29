@@ -1,0 +1,184 @@
+[
+  {
+    "name": "getFeeInfo",
+    "type": "function",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "lpFee",
+        "type": "uint16"
+      },
+      {
+        "name": "protocolFee",
+        "type": "uint16"
+      },
+      {
+        "name": "collector",
+        "type": "address"
+      },
+      {
+        "name": "proposed",
+        "type": "address"
+      },
+      {
+        "name": "collected",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "name": "paused",
+    "type": "function",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "name": "simSwap",
+    "type": "function",
+    "inputs": [
+      {
+        "name": "_tokenIn",
+        "type": "address"
+      },
+      {
+        "name": "_amountIn",
+        "type": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "amountOut",
+        "type": "uint256"
+      },
+      {
+        "name": "lpFeeAmount",
+        "type": "uint256"
+      },
+      {
+        "name": "protocolFeeAmount",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "name": "swap",
+    "type": "function",
+    "inputs": [
+      {
+        "name": "_tokenIn",
+        "type": "address"
+      },
+      {
+        "name": "_amountIn",
+        "type": "uint256"
+      },
+      {
+        "name": "_minOut",
+        "type": "uint256"
+      },
+      {
+        "name": "_recipient",
+        "type": "address"
+      },
+      {
+        "name": "_expires",
+        "type": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "amountOut",
+        "type": "uint256"
+      },
+      {
+        "name": "lpFeeAmount",
+        "type": "uint256"
+      },
+      {
+        "name": "protocolFeeAmount",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "name": "tbc",
+    "type": "function",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "b",
+        "type": "uint256"
+      },
+      {
+        "name": "cc",
+        "type": "uint256"
+      },
+      {
+        "name": "bigC",
+        "type": "uint256"
+      },
+      {
+        "name": "xMin",
+        "type": "uint256"
+      },
+      {
+        "name": "xMax",
+        "type": "uint256"
+      },
+      {
+        "name": "v",
+        "type": "uint256"
+      },
+      {
+        "name": "zn",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "name": "x",
+    "type": "function",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "name": "xToken",
+    "type": "function",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "name": "yToken",
+    "type": "function",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view"
+  }
+]

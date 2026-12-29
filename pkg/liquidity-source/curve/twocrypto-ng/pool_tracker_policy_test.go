@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
@@ -160,4 +161,53 @@ func TestTrackerPolicyFallback(t *testing.T) {
 			require.EqualValues(t, 2, s.Roundtrips.Load())
 		})
 	}
+}
+
+// FyndPolicy (0xeA8e17d7...) on Ethereum pool 0x30059cf6... returns get_fee() == 0 for public swaps
+// (charging the pool's native 1% fee) and get_price_scale() == 0. It must not fall back to the 10% cap
+// and must not trigger YBTwocryptoPolicy state calls in AddV3Calls.
+func TestFyndPolicyUsesNativeFee(t *testing.T) {
+	fyndPolicy := common.HexToAddress("0xeA8e17d7709143EBCb08158FE3a70C755c23c778")
+	st, err := twocryptong.FetchPolicy(context.Background(), nil, nil, fyndPolicy, nil)
+	require.NoError(t, err)
+	require.Nil(t, st)
+
+	var v3 twocryptong.V3RPC
+	calls := 0
+	twocryptong.AddV3Calls(func(_ *ethrpc.Call, _ []any) { calls++ }, "0x30059cf667721b6738938c7afdafe097511efeba", fyndPolicy.Hex(), &v3)
+	require.Equal(t, 3, calls, "FyndPolicy must not query YBTwocryptoPolicy state/immutables")
+
+	// Live snapshot of 0x30059cf6... at Ethereum block 26726231 with Policy cleared as FetchPolicy returns.
+	const extraNoPolicy = `{"InitialA":"50000","InitialGamma":"11111111111","FutureA":"50000","FutureGamma":"11111111111","FutureAGammaTime":0,"D":"113485960474823291701067","PriceScale":["1543483167349621028184"],"PriceOracle":["1559310211070541328183"],"LastPrices":["1562710326685526957431"],"PriceOracleTimestamp":1798429619,"MaTime":"865","Version":"v3.0.0","LastTimestamp":1798429619,"DonationShares":"0","DonationDuration":"604800","DonationProtectionPeriod":"600","LpXcpProfit":"1007119112610964596","ReservedProfitFraction":"5000000000","AdminFee":"5000000000","AdjustmentStepMin":"0","AdjustmentStepMax":"5000000000000000","PolicyAddress":"0xea8e17d7709143ebcb08158fe3a70c755c23c778","FeeGamma":"10000000000000000","MidFee":"100000000","OutFee":"100000000","LpSupply":"1434073212796627222172","XcpProfit":"1021357337832898442","VirtualPrice":"1007140056961076907","AllowedExtraProfit":null,"AdjustmentStep":"0","UseCustomMath":true}`
+	const usdc = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+	const weth = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+
+	sim, err := twocryptong.NewPoolSimulator(entity.Pool{
+		Address:  "0x30059cf667721b6738938c7afdafe097511efeba",
+		Exchange: "curve-twocrypto-ng",
+		Type:     twocryptong.DexType,
+		Reserves: entity.PoolReserves{"58852920174", "35404369357309950499"},
+		Tokens: []*entity.PoolToken{
+			{Address: usdc, Decimals: 6, Swappable: true},
+			{Address: weth, Decimals: 18, Swappable: true},
+		},
+		Extra:       extraNoPolicy,
+		StaticExtra: `{"IsNativeCoins":[false,false]}`,
+		BlockNumber: 26726231,
+	})
+	require.NoError(t, err)
+
+	out01, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		TokenAmountIn: poolpkg.TokenAmount{Token: usdc, Amount: bi(1000_000000)},
+		TokenOut:      weth,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "631656549501332137", out01.TokenAmountOut.Amount.String())
+
+	out10, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+		TokenAmountIn: poolpkg.TokenAmount{Token: weth, Amount: bp(1, 18)},
+		TokenOut:      usdc,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "1540033910", out10.TokenAmountOut.Amount.String())
 }

@@ -1,6 +1,7 @@
 package machima
 
 import (
+	"context"
 	"math/big"
 	"testing"
 
@@ -136,4 +137,12 @@ func TestMetadataMatchesTicksBasedCheckpoint(t *testing.T) {
 	var back Metadata
 	require.NoError(t, json.Unmarshal(out, &back))
 	assert.Equal(t, "42", back.LastCreatedAtTimestamp.String())
+}
+
+// A creation log must be filed under the new pool, not the factory, or its state is never read.
+func TestPoolFactory_DecodePoolAddressesFromFactoryLog(t *testing.T) {
+	addrs, err := NewPoolFactory(testFactoryConfig()).DecodePoolAddressesFromFactoryLog(context.Background(),
+		poolCreatedLog())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"0xd4829d181e93059ae602ce5a5b59ff4d6736a4a8"}, addrs)
 }

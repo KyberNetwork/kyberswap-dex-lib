@@ -1,6 +1,7 @@
 package integral
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -53,6 +54,19 @@ func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error
 	default:
 		return nil, errors.New("event is not supported")
 	}
+}
+
+// DecodePoolAddressesFromFactoryLog files a factory log under the pool it creates, so the same
+// message also reads the new pool's state. Without it the log is filed under the factory.
+func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, event ethtypes.Log) ([]string, error) {
+	if len(event.Topics) == 0 || !f.IsEventSupported(event.Topics[0]) {
+		return nil, nil
+	}
+	p, err := f.DecodePoolCreated(event)
+	if err != nil {
+		return nil, err
+	}
+	return []string{p.Address}, nil
 }
 
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {

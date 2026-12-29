@@ -368,22 +368,14 @@ func (p *PoolSimulator) unwrapFewU256(idx int, amount *uint256.Int) (*uint256.In
 	return new(uint256.Int).Sub(p.fewReserves[idx], amount), nil
 }
 
-// swapFee is the fee PoolManager.swap charges in the given direction: the LP fee (a dynamic-fee
-// pool's BeforeSwap override when the hook returns one, else slot0.lpFee) combined with that
-// direction's protocol fee via ProtocolFeeLibrary.calculateSwapFee.
+// swapFee is the fee PoolManager.swap charges in the given direction; only a dynamic-fee pool takes a
+// BeforeSwap override.
 func (p *PoolSimulator) swapFee(zeroForOne bool, beforeSwapResult *BeforeSwapResult) (FeeAmount, error) {
-	lpFee := p.lpFee
+	var override FeeAmount
 	if beforeSwapResult != nil && shared.IsDynamicFee(p.staticExtra.Fee) { // ignore if not dynamic fee
-		if fee, ok := lpFeeOverride(beforeSwapResult.SwapFee); fee >= FeeMax {
-			return 0, ErrInvalidFee
-		} else if ok {
-			lpFee = fee
-		}
+		override = beforeSwapResult.SwapFee
 	}
-	if protocolFee := directionalProtocolFee(p.protocolFee, zeroForOne); protocolFee != 0 {
-		return CalculateSwapFee(protocolFee, lpFee), nil
-	}
-	return lpFee, nil
+	return DirectionalFee(p.lpFee, p.protocolFee, override, zeroForOne)
 }
 
 // withSwapFee returns the v3 simulator to quote with, a shallow clone when fee differs from the

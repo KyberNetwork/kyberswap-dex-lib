@@ -48,3 +48,9 @@ func (q *quoter) QuoteExactInputSingle(ctx context.Context, params QuoteExactSin
 
 	return result, nil
 }
+
+// PackQuoteExactInputSingle is the CLQuoter's quoteExactInputSingle calldata. It returns
+// (amountOut, gasEstimate).
+func PackQuoteExactInputSingle(params QuoteExactSingleParams) ([]byte, error) {
+	return quoterABI.Pack(quoteExactInputSingleMethod, params)
+}
