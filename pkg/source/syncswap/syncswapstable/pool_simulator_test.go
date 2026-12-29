@@ -147,7 +147,7 @@ func TestGetAmountIn(t *testing.T) {
 			tokenIn: "0x3355df6d4c9c3035724fd0e3914de96a5a83aaf4",
 			expectedAmountIn: &poolPkg.TokenAmount{
 				Token:  "0x3355df6d4c9c3035724fd0e3914de96a5a83aaf4",
-				Amount: bignumber.NewBig("100077539910"),
+				Amount: bignumber.NewBig("100077539911"),
 			},
 			expectedErr: nil,
 		},
@@ -180,7 +180,7 @@ func TestGetAmountIn(t *testing.T) {
 			tokenIn: "0xfc7e56298657b002b3e656400e746b7212912757",
 			expectedAmountIn: &poolPkg.TokenAmount{
 				Token:  "0xfc7e56298657b002b3e656400e746b7212912757",
-				Amount: bignumber.NewBig("100084320367"),
+				Amount: bignumber.NewBig("100084320368"),
 			},
 			expectedErr: nil,
 		},

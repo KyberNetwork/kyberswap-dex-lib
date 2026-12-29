@@ -101,6 +101,9 @@ func _getAmountIn(amountIn, swapFee, amountOut, reserveIn, reserveOut,
 	}
 	amountIn.Div(&diff, &feeLeft)
 	amountIn.Add(amountIn, big256.U1)
+	// The contract floors here, which leaves the output short: round up instead.
+	amountIn.Add(amountIn, tokenInPrecisionMultiplier)
+	amountIn.SubUint64(amountIn, 1)
 	amountIn.Div(amountIn, tokenInPrecisionMultiplier)
 	return nil
 }
