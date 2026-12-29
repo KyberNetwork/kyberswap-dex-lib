@@ -7,7 +7,6 @@ import (
 	"github.com/KyberNetwork/logger"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -21,6 +20,8 @@ type PoolSimulator struct {
 	anchorsByConvertibleToken map[string][]string
 	tokensByLpAddress         map[string][]string
 	anchorTokenPathFinder     string
+	wrappedNative             string
+	nativeAddr                string
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -31,12 +32,12 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		return nil, err
 	}
 
+	// Rely on PoolTracker-populated entityPool.Tokens so stale pre-filter Redis snapshots
+	// (with Tokens == nil and unfiltered legacy converters) are never routed prematurely.
 	sim, err := pool.SimFromEntity(entityPool)
 	if err != nil {
 		return nil, err
 	}
-	// keep the entity's token casing
-	sim.Info.Tokens = lo.Map(entityPool.Tokens, func(item *entity.PoolToken, _ int) string { return item.Address })
 
 	return &PoolSimulator{
 		Sim:                       sim,
@@ -45,7 +46,28 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		anchorsByConvertibleToken: extra.AnchorsByConvertibleToken,
 		tokensByLpAddress:         extra.TokensByLpAddress,
 		anchorTokenPathFinder:     BancorTokenAddress,
+		wrappedNative:             strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDEthereum]),
+		nativeAddr:                strings.ToLower(valueobject.NativeAddress),
 	}, nil
+}
+
+func (s *PoolSimulator) CloneState() pool.IPoolSim {
+	cloned := *s
+	if s.innerPoolByAnchor != nil {
+		cloned.innerPoolByAnchor = make(map[string]*entity.Pool, len(s.innerPoolByAnchor))
+		for k, v := range s.innerPoolByAnchor {
+			if v == nil {
+				continue
+			}
+			pCopy := *v
+			if v.Reserves != nil {
+				pCopy.Reserves = make(entity.PoolReserves, len(v.Reserves))
+				copy(pCopy.Reserves, v.Reserves)
+			}
+			cloned.innerPoolByAnchor[k] = &pCopy
+		}
+	}
+	return &cloned
 }
 
 // crossReserveTargetAmount calculates the target amount in a cross-reserve operation.
@@ -99,6 +121,13 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 		tokenOut      = param.TokenOut
 	)
 
+	if tokenAmountIn.Amount.IsZero() {
+		return nil, ErrInvalidAmount
+	}
+	if strings.EqualFold(tokenAmountIn.Token, tokenOut) {
+		return nil, ErrInvalidToken
+	}
+
 	path := s.findPath(tokenAmountIn.Token, tokenOut)
 	if len(path) == 0 {
 		return nil, ErrInvalidPath
@@ -107,9 +136,13 @@ func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOu
 	if err != nil {
 		return nil, err
 	}
+	outAmount := amounts[len(amounts)-1]
+	if outAmount.IsZero() {
+		return nil, ErrInvalidAmount
+	}
 
 	return &pool.CalcAmtOutResult{
-		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amounts[len(amounts)-1]},
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *outAmount},
 		Gas:            s.gas.Swap,
 		SwapInfo:       SwapInfo{ConversionPath: path, amounts: amounts},
 	}, nil
@@ -122,12 +155,22 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 		return
 	}
 	path := info.ConversionPath
+
+	type hopUpdate struct {
+		pool     *entity.Pool
+		indexIn  int
+		indexOut int
+		newIn    string
+		newOut   string
+	}
+	updates := make([]hopUpdate, 0, len(path)/2)
+
 	for i := 2; i < len(path); i += 2 {
 		sourceToken := path[i-2]
 		anchor := path[i-1]
 		targetToken := path[i]
 		p, exist := s.innerPoolByAnchor[anchor]
-		if !exist {
+		if !exist || p == nil {
 			logger.WithFields(logger.Fields{
 				"poolAddress": s.Info.Address,
 			}).Errorf("path contains invalid anchor")
@@ -137,6 +180,9 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 		indexIn := -1
 		indexOut := -1
 		for j, token := range p.Tokens {
+			if token == nil {
+				continue
+			}
 			if token.Address == sourceToken {
 				indexIn = j
 			}
@@ -144,7 +190,7 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 				indexOut = j
 			}
 		}
-		if indexIn < 0 || indexOut < 0 {
+		if indexIn < 0 || indexOut < 0 || indexIn >= len(p.Reserves) || indexOut >= len(p.Reserves) {
 			logger.WithFields(logger.Fields{
 				"poolAddress": s.Info.Address,
 			}).Errorf("path contains invalid token")
@@ -159,17 +205,27 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 			}).Errorf("failed to parse reserve")
 			return
 		}
-
-		p.Reserves[indexIn] = oldReserveIn.Add(&oldReserveIn, info.amounts[i/2-1]).Dec()
-		// an overdrawn reserve floors at zero, which quotes reject like a negative one
-		if _, underflow := oldReserveOut.SubOverflow(&oldReserveOut, info.amounts[i/2]); underflow {
-			oldReserveOut.Clear()
+		if oldReserveOut.Cmp(info.amounts[i/2]) < 0 {
+			logger.WithFields(logger.Fields{
+				"poolAddress": s.Info.Address,
+			}).Errorf("insufficient reserve for swap output")
+			return
 		}
-		p.Reserves[indexOut] = oldReserveOut.Dec()
+
+		updates = append(updates, hopUpdate{
+			pool:     p,
+			indexIn:  indexIn,
+			indexOut: indexOut,
+			newIn:    oldReserveIn.Add(&oldReserveIn, info.amounts[i/2-1]).Dec(),
+			newOut:   oldReserveOut.Sub(&oldReserveOut, info.amounts[i/2]).Dec(),
+		})
+	}
+
+	for _, u := range updates {
+		u.pool.Reserves[u.indexIn] = u.newIn
+		u.pool.Reserves[u.indexOut] = u.newOut
 	}
 }
-
-func (s *PoolSimulator) CloneState() pool.IPoolSim { return nil }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 	return PoolMetaInner{
@@ -185,6 +241,43 @@ func (s *PoolSimulator) SwapReceiveNativeIn(tokenIn, tokenOut string, _ valueobj
 func (s *PoolSimulator) SwapReturnNativeOut(tokenIn, tokenOut string, _ valueobject.ChainID) bool {
 	path := s.findPath(tokenIn, tokenOut)
 	return len(path) > 0 && strings.EqualFold(path[len(path)-1], valueobject.NativeAddress)
+}
+
+func (s *PoolSimulator) totalTokenReserve(token string) *uint256.Int {
+	var total, r uint256.Int
+	for _, anc := range s.anchorsByConvertibleToken[token] {
+		p := s.innerPoolByAnchor[anc]
+		if p == nil {
+			continue
+		}
+		for i, tok := range p.Tokens {
+			if tok != nil && tok.Address == token && i < len(p.Reserves) {
+				if r.SetFromDecimal(p.Reserves[i]) == nil {
+					total.Add(&total, &r)
+				}
+			}
+		}
+	}
+	return &total
+}
+
+func (s *PoolSimulator) toBancorToken(token string) string {
+	token = strings.ToLower(token)
+	wrapped := s.wrappedNative
+	if wrapped == "" {
+		wrapped = strings.ToLower(valueobject.WrappedNativeMap[valueobject.ChainIDEthereum])
+	}
+	native := s.nativeAddr
+	if native == "" {
+		native = strings.ToLower(valueobject.NativeAddress)
+	}
+	if token == wrapped && len(s.anchorsByConvertibleToken[native]) > 0 {
+		if len(s.anchorsByConvertibleToken[wrapped]) == 0 ||
+			s.totalTokenReserve(native).Cmp(s.totalTokenReserve(wrapped)) > 0 {
+			return native
+		}
+	}
+	return token
 }
 
 // Simulates the _getExtendedArray Solidity function
@@ -221,17 +314,26 @@ func getPartialArray(array []string, length uint) []string {
 
 // findPath
 func (s *PoolSimulator) findPath(sourceToken string, targetToken string) []string {
-	sourcePath := s.getPath(sourceToken)
-	targetPath := s.getPath(targetToken)
+	src := s.toBancorToken(sourceToken)
+	dst := s.toBancorToken(targetToken)
+	if src == dst {
+		return nil
+	}
+	sourcePath := s.getPath(src, make(map[string]bool))
+	targetPath := s.getPath(dst, make(map[string]bool))
 	return getShortestPath(sourcePath, targetPath)
 }
 
 // getPath
-// ref: // ref: https://github.com/bancorprotocol/contracts-solidity/blob/c6e79a330a1c3f97df3fb3d02925886eba98259d/contracts/ConversionPathFinder.sol#L61
-func (s *PoolSimulator) getPath(reserveToken string) []string {
+// ref: https://github.com/bancorprotocol/contracts-solidity/blob/c6e79a330a1c3f97df3fb3d02925886eba98259d/contracts/ConversionPathFinder.sol#L61
+func (s *PoolSimulator) getPath(reserveToken string, visited map[string]bool) []string {
 	if reserveToken == s.anchorTokenPathFinder {
 		return getInitialArray(reserveToken)
 	}
+	if visited[reserveToken] {
+		return nil
+	}
+	visited[reserveToken] = true
 
 	anchors := s.anchorsByConvertibleToken[reserveToken]
 	for _, anchor := range anchors {
@@ -239,7 +341,7 @@ func (s *PoolSimulator) getPath(reserveToken string) []string {
 		for i := range tokens {
 			connectorToken := tokens[i]
 			if connectorToken != reserveToken {
-				path := s.getPath(connectorToken)
+				path := s.getPath(connectorToken, visited)
 				if len(path) > 0 {
 					return getExtendedArray(reserveToken, anchor, path)
 				}

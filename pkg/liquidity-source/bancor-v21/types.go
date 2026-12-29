@@ -14,7 +14,7 @@ type ExtraInner struct {
 type Extra struct {
 	InnerPoolByAnchor         map[string]*entity.Pool `json:"innerPoolByAnchor"`
 	AnchorsByConvertibleToken map[string][]string     `json:"anchorsByConvertibleToken"`
-	InnerPools                []entity.Pool           `json:"innerPools"`
+	InnerPools                []entity.Pool           `json:"innerPools,omitempty"`
 	TokensByLpAddress         map[string][]string     `json:"tokensByLpAddress"`
 }
 

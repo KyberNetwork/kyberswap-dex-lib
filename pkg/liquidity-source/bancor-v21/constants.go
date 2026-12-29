@@ -10,6 +10,9 @@ import (
 const (
 	PPM_RESOLUTION = 1000000
 
+	StandardPoolConverterType uint16 = 3
+	StandardPoolReserveWeight uint32 = 500000
+
 	getAnchorCount             = "getAnchorCount"
 	registryGetAnchors         = "getAnchors"
 	getConvertersByAnchors     = "getConvertersByAnchors"
@@ -23,6 +26,9 @@ const (
 	converterGetTokens     = "connectorTokens"
 	converterGetReserve    = "getConnectorBalance"
 	converterGetFee        = "conversionFee"
+	converterGetType       = "converterType"
+	converterIsActive      = "isActive"
+	converterReserveWeight = "reserveWeight"
 	// BancorTokenAddress bnt anchor token as anchor token for path finder
 )
 
@@ -37,4 +43,5 @@ var (
 	ErrInvalidAnchor             = errors.New("invalid anchor")
 	ErrInvalidReserve            = errors.New("invalid reserve")
 	ErrMathOverflow              = errors.New("math overflow")
+	ErrInvalidAmount             = errors.New("invalid amount")
 )

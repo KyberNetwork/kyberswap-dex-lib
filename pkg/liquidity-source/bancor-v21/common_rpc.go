@@ -107,23 +107,45 @@ func getAllPairsLength(ctx context.Context, ethrpcClient *ethrpc.Client, convert
 
 // listPairTokens receives list of pair addresses and returns their tokens
 func listPairTokens(ctx context.Context, ethrpcClient *ethrpc.Client, pairAddresses []common.Address) ([][]common.Address, error) {
-	listTokensRequest := ethrpcClient.NewRequest().SetContext(ctx)
-	tokens := make([][]common.Address, len(pairAddresses))
+	if len(pairAddresses) == 0 {
+		return nil, nil
+	}
 
+	numTokens := make([]uint16, len(pairAddresses))
+	countReq := ethrpcClient.NewRequest().SetContext(ctx)
 	for index, pairAddress := range pairAddresses {
-		var numToken uint16
-		if _, err := ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
+		countReq.AddCall(&ethrpc.Call{
 			ABI:    converterABI,
 			Target: pairAddress.Hex(),
 			Method: converterGetTokenCount,
 			Params: nil,
-		}, []any{&numToken}).Call(); err != nil {
-			return nil, err
-		}
-		nTokens := int(numToken)
-		tokens[index] = make([]common.Address, nTokens)
+		}, []any{&numTokens[index]})
+	}
+	countResp, err := countReq.TryAggregate()
+	if err != nil {
+		return nil, err
+	}
 
-		for i := range nTokens {
+	listTokensRequest := ethrpcClient.NewRequest().SetContext(ctx)
+	tokens := make([][]common.Address, len(pairAddresses))
+
+	type tokenCall struct {
+		pairIdx  int
+		tokenIdx int
+	}
+	var tokenCalls []tokenCall
+	for index, pairAddress := range pairAddresses {
+		if index >= len(countResp.Result) || !countResp.Result[index] {
+			continue
+		}
+		// StandardPoolConverter always has exactly 2 connector tokens.
+		if numTokens[index] != 2 {
+			continue
+		}
+		tokens[index] = make([]common.Address, 2)
+
+		for i := range 2 {
+			tokenCalls = append(tokenCalls, tokenCall{pairIdx: index, tokenIdx: i})
 			listTokensRequest.AddCall(&ethrpc.Call{
 				ABI:    converterABI,
 				Target: pairAddress.Hex(),
@@ -133,11 +155,21 @@ func listPairTokens(ctx context.Context, ethrpcClient *ethrpc.Client, pairAddres
 		}
 	}
 
-	if _, err := listTokensRequest.Aggregate(); err != nil {
+	if len(tokenCalls) == 0 {
+		return tokens, nil
+	}
+
+	tokensResp, err := listTokensRequest.TryAggregate()
+	if err != nil {
 		logger.
 			WithFields(logger.Fields{"dex_id": "bancor-v21"}).
 			Error("Get tokens list for pool failed")
 		return nil, err
+	}
+	for callIdx, tc := range tokenCalls {
+		if callIdx >= len(tokensResp.Result) || !tokensResp.Result[callIdx] {
+			tokens[tc.pairIdx] = nil
+		}
 	}
 
 	return tokens, nil
