@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"sync"
@@ -1665,16 +1666,81 @@ func TestOwnSwapWithoutReadableLenders(t *testing.T) {
 	assert.Equal(t, SwapInfo{Routed: false, GasLimit: gasLimitMax}, result.SwapInfo)
 }
 
+// Every charge as a literal, by chain, lender and step: a change of the limits moves none of them.
+func TestEveryChargeByItsLiteral(t *testing.T) {
+	const morpho, aave, venus, lista, aaveV4 = lenderMorphoBlue, lenderAaveV3, lenderVenus, lenderMoolah, lenderAaveV4
+	type charges struct {
+		one           [5]int64 // by the step's operation, from 1
+		flat, ownRead int64    // ownRead at Morpho Blue: the pool's own swap, as without a read
+	}
+	aaves := charges{[5]int64{745_000, 710_000, 715_000, 775_000, 695_000}, 695_000, 430_000}
+	kinds := map[uint8]charges{
+		morpho: {[5]int64{440_000, 440_000, 410_000, 480_000, 475_000}, 410_000, 230_000},
+		aave:   aaves,
+		aaveV4: aaves, // as Aave V3
+		venus:  {[5]int64{1_340_000, 1_270_000, 1_280_000, 1_720_000, 1_495_000}, 1_270_000, 800_000},
+		lista:  {[5]int64{730_000, 690_000, 675_000, 800_000, 750_000}, 695_000, 440_000},
+	}
+	two := map[[4]uint8]int64{ // the first lender and its operation, then the second. Any other pair: the dearer and 115,000
+		{venus, 2, venus, 4}: 2_435_000, {venus, 3, venus, 4}: 2_575_000, {venus, 3, venus, 5}: 2_465_000,
+		{venus, 2, venus, 5}: 2_120_000, {aave, 2, aave, 4}: 1_195_000, {aave, 3, aave, 4}: 1_340_000,
+		{morpho, 2, morpho, 4}: 795_000, {morpho, 3, morpho, 4}: 840_000,
+		{morpho, 2, aave, 4}: 1_025_000, {morpho, 3, aave, 4}: 1_115_000, {morpho, 4, aave, 4}: 1_155_000,
+		{aave, 2, morpho, 4}: 945_000, {aave, 3, morpho, 4}: 955_000, {aave, 4, morpho, 4}: 1_215_000,
+		{morpho, 2, aave, 2}: 875_000, {aave, 2, morpho, 2}: 880_000,
+	}
+	ethereum := map[[4]uint8]int64{
+		{morpho, 2, morpho, 1}: 670_000, {morpho, 2, morpho, 2}: 680_000, {morpho, 2, morpho, 3}: 635_000,
+		{morpho, 3, morpho, 3}: 615_000, {morpho, 4, morpho, 4}: 920_000, {morpho, 5, morpho, 5}: 920_000,
+		{morpho, 4, morpho, 5}: 940_000, {morpho, 5, morpho, 4}: 895_000, {morpho, 2, morpho, 4}: 790_000,
+		{morpho, 3, morpho, 4}: 805_000, {morpho, 3, morpho, 5}: 815_000, {morpho, 2, morpho, 5}: 745_000,
+	}
+	assert.Equal(t, [2]int64{110_000, 50_000}, [2]int64{gasPlain, gasFeeDoor}, "no credit mode, and a fee door's part")
+	for _, c := range []struct {
+		chain            valueobject.ChainID
+		straight, routed int64 // from the pool's own tokens
+	}{
+		{valueobject.ChainIDBSC, 125_000, 230_000}, {valueobject.ChainIDBase, 150_000, 230_000},
+		{valueobject.ChainIDArbitrumOne, 125_000, 230_000}, {valueobject.ChainIDRobinhood, 125_000, 230_000},
+		{valueobject.ChainIDEthereum, 125_000, 275_000}, // last: its own figures at Morpho Blue
+	} {
+		if c.chain == valueobject.ChainIDEthereum {
+			kinds[morpho] = charges{[5]int64{495_000, 495_000, 440_000, 560_000, 570_000}, 440_000, 275_000}
+			maps.Copy(two, ethereum)
+		}
+		g := stepGasOn(c.chain)
+		assert.Equal(t, [2]int64{c.straight, c.routed}, [2]int64{g.custody, g.ownRoute}, "chain %d", c.chain)
+		for kind, of := range kinds {
+			assert.Equal(t, [2]int64{of.flat, of.ownRead}, [2]int64{g.flatGas(kind), g.ownReadGas(kind)}, "chain %d, kind %d", c.chain, kind)
+			for a, first := range of.one {
+				op := uint8(a) + 1
+				assert.Equal(t, first, chargeOf(&g, kind, op, stepOpNone), "chain %d, kind %d, step %d", c.chain, kind, op)
+				for other, and := range kinds {
+					for b, second := range and.one {
+						steps := [4]uint8{kind, op, other, uint8(b) + 1}
+						want, ok := two[steps]
+						if !ok {
+							want = max(first, second) + 115_000
+						}
+						assert.Equal(t, want, chargeOfTwo(&g, stepDesc{op: op, kind: kind}, stepDesc{op: steps[3], kind: other}),
+							"chain %d, steps %v", c.chain, steps)
+					}
+				}
+			}
+		}
+	}
+}
+
 // A family's lenders share its figures. A lender that isn't known counts as the dearest, and a pair of steps not measured
 // as the dearer of the two alone and gasSecondStep. Each stays inside the gas limit of the lenders it uses. Only a step op
 // outside 1..5 or an invalid two-step pairing closes that size/route.
 func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	step := func(op, kind, id uint8) stepDesc { return stepDesc{op, kind, id} }
 	type figures struct{ flat, first, cross, ownRead, limit, readLimit int64 }
-	morpho := figures{410_000, 480_000, 795_000, 230_000, 1_800_000, 90_000}
-	aaveV3 := figures{695_000, 775_000, 1_195_000, 430_000, 1_850_000, 380_000}
+	morpho := figures{410_000, 480_000, 795_000, 230_000, 2_550_000, 165_000}
+	aaveV3 := figures{695_000, 775_000, 1_195_000, 430_000, 3_400_000, 600_000}
 	aaveV4 := figures{695_000, 775_000, 775_000 + 115_000, 430_000, 3_560_000, 850_000}
-	venus := figures{1_270_000, 1_720_000, 2_435_000, 800_000, 4_940_000, 1_370_000}
+	venus := figures{1_270_000, 1_720_000, 2_435_000, 800_000, 5_520_000, 1_370_000}
 	proof := morpho // Morpho Blue's cost, and the dearest limits
 	proof.limit, proof.readLimit = venus.limit, venus.readLimit
 	for kind, want := range map[uint8]figures{
@@ -1692,7 +1758,7 @@ func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 			readGasLimit(kind)}, "lender kind %d", kind)
 	}
 	assert.Equal(t, int64(550_000), gasLimitOf([]uint8{}), "no open lender")
-	assert.Equal(t, int64(4_940_000), gasLimitOf(nil), "the lenders aren't known")
+	assert.Equal(t, int64(5_520_000), gasLimitOf(nil), "the lenders aren't known")
 
 	for _, tc := range []struct {
 		name    string
@@ -2154,7 +2220,7 @@ func TestAPairsLendersAreReadWhereverTheyStand(t *testing.T) {
 			}
 			credit := extraOf(t, creditSettled(t, ch)).Credit
 			require.NotNil(t, credit)
-			assert.Equal(t, [2]int64{2_140_000, 2_140_000}, *credit.Limit)
+			assert.Equal(t, [2]int64{3_835_000, 3_835_000}, *credit.Limit)
 			require.NotNil(t, credit.StepGas)
 			seen := map[int64]bool{}
 			for k, p := range credit.Ladders[0] {

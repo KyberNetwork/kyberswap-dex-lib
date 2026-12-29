@@ -310,9 +310,10 @@ type step2Key struct {
 }
 
 // stepGasTable is what a fill costs on a chain, by what pays it. A figure is the least first fill of its class measured,
-// after refunds, rounded down to 5,000 (gas_test.go). Except for two steps over two kinds, a later fill at a lender
-// used before can cost up to about a seventh less. What a fill has to be given is more, and stands apart, in the gas
-// limit (gasLimitOf).
+// after refunds, rounded down to 5,000 (gas_test.go). Venus's are the fills measured less 62,000 to 65,105 (105,198 for
+// two steps), so they lie a little under today's cost. Except for two steps over two kinds, a later fill at a lender used
+// before can cost up to about a seventh less. What a fill has to be given is more, and stands apart, in the gas limit
+// (gasLimitOf).
 type stepGasTable struct {
 	// custody is a fill the pool pays straight from its own tokens, on a listing with a credit mode, and ownRoute one it
 	// pays from them by its own swap.
@@ -558,9 +559,9 @@ func gasLimitOf(kinds []uint8) int64 {
 func readGasLimit(kind uint8) int64 {
 	switch _, as := lenderAs(kind); as {
 	case lenderMorphoBlue:
-		return 90_000
+		return 165_000
 	case lenderAaveV3:
-		return 380_000
+		return 600_000
 	case lenderVenus:
 		return 1_370_000
 	}
