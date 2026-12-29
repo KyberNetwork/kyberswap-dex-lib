@@ -21,6 +21,7 @@ type PoolSimulator struct {
 	stable       bool
 	fee          *uint256.Int
 	feePrecision *uint256.Int
+	feeKept      uint64 // percentage of the fee that stays in the pair, see PoolExtra.FeeKept
 	reserves     []*uint256.Int
 	decimals     []*uint256.Int
 	gas          int64
@@ -69,6 +70,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		stable:       staticExtra.Stable,
 		fee:          uint256.NewInt(extra.Fee),
 		feePrecision: uint256.NewInt(staticExtra.FeePrecision),
+		feeKept:      min(uint64(extra.FeeKept), 100),
 		reserves:     reserves,
 		decimals:     decimals,
 		gas:          lo.CoalesceOrEmpty(staticExtra.Gas, defaultGas+extraGasByExchange[entityPool.Exchange]),
@@ -199,7 +201,7 @@ func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 		p.balances = nil // not a swap the pair accepts: stop trusting the balances and update as without them
 	}
 	if info, ok := params.SwapInfo.(FeeSwapInfo); ok {
-		amtIn.Sub(amtIn, &info.Fee) // cannot wrap: the fee is a fraction of the input
+		amtIn.Sub(amtIn, &info.Fee) // cannot wrap: it is a fraction of the input
 	}
 	p.reserves[indexIn] = amtIn.Add(p.reserves[indexIn], amtIn)
 	// cannot wrap for a quoted swap: the quote refuses an amountOut not below the reserve
@@ -273,7 +275,7 @@ func (p *PoolSimulator) sendFor(amount *uint256.Int, indexIn int) error {
 // unknown UpdateState needs the fee instead, so it returns a FeeSwapInfo.
 func (p *PoolSimulator) checkSwap(indexIn, indexOut int, amountIn, amountOut *uint256.Int, fee *uint256.Int) (any, error) {
 	if p.balances == nil {
-		return FeeSwapInfo{Fee: *fee}, nil
+		return FeeSwapInfo{Fee: p.leavingFee(fee)}, nil
 	}
 	post, err := p.swap(indexIn, indexOut, amountIn, amountOut)
 	if err != nil {
@@ -322,17 +324,31 @@ func (p *PoolSimulator) swap(indexIn, indexOut int, amountIn, amountOut *uint256
 	}
 
 	// _update0/_update1 move the fee of the input out of the pair (to the treasury and the fees contract)
+	var fees [2]uint256.Int
 	for i := range post {
-		var fee uint256.Int
-		fee.MulDivOverflow(&credited[i], p.fee, p.feePrecision)
-		post[i].Sub(&post[i], &fee)
+		fees[i].MulDivOverflow(&credited[i], p.fee, p.feePrecision)
+		post[i].Sub(&post[i], &fees[i])
 	}
 
 	// require(_k(balance0, balance1) >= _k(reserve0, reserve1))
 	if p._k(&post[0], &post[1]).Lt(p._k(p.reserves[0], p.reserves[1])) {
 		return post, ErrK
 	}
+	// the pairs that keep all of the fee check the curve without it, and it is in the reserves they store
+	for i := range post {
+		leaving := p.leavingFee(&fees[i])
+		post[i].Add(&post[i], fees[i].Sub(&fees[i], &leaving))
+	}
 	return post, nil
+}
+
+// leavingFee is the part of fee that leaves the pair, rounded down as the pair does.
+func (p *PoolSimulator) leavingFee(fee *uint256.Int) (leaving uint256.Int) {
+	if p.feeKept == 0 {
+		return *fee
+	}
+	leaving.MulDivOverflow(fee, uint256.NewInt(100-p.feeKept), big256.U100)
+	return leaving
 }
 
 func (p *PoolSimulator) getAmountOut(amountIn *uint256.Int, indexIn, indexOut int) (*uint256.Int, error) {

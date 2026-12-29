@@ -66,3 +66,39 @@ func TestCalcAmtIn_PairChecks(t *testing.T) {
 	fee.Div(fee.Mul(&res.TokenAmountIn.Amount, uint256.NewInt(30)), uint256.NewInt(10000))
 	assert.Equal(t, velodromev2.SwapInfo{Fee: fee}, res.SwapInfo)
 }
+
+// Two swaps of the Sonic shadow-legacy pair 0x019058fa4e92b77e75f6ddaf8fbbfc67f3ff0097 in block 84711645: it keeps
+// the whole fee, so the reserve grows by the full input. The other exchanges move the fee out.
+func TestUpdateState_ShadowLegacyKeepsFee(t *testing.T) {
+	t.Parallel()
+	in := pool.TokenAmt{Token: "b", Amount: *uint256.MustFromDecimal("144626404118577313244")}
+	for exchange, want := range map[string]string{
+		"shadow-legacy": "30285502170763763611655",
+		"solidly-v2":    "30284779038743170725089", // less 0.5% of the input
+	} {
+		p := entity.Pool{
+			Exchange:    exchange,
+			Reserves:    []string{"1833269000385255055048", "30140875766645186298411"},
+			Tokens:      []*entity.PoolToken{{Address: "a", Decimals: 18}, {Address: "b", Decimals: 18}},
+			Extra:       `{"fee":5000}`,
+			StaticExtra: `{"feePrecision":1000000,"decimal0":"1000000000000000000","decimal1":"1000000000000000000"}`,
+		}
+		sim, err := NewPoolSimulator(p)
+		require.NoError(t, err)
+		res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: "a"})
+		require.NoError(t, err)
+		assert.Equal(t, "8711089073945167760", res.TokenAmountOut.Amount.Dec()) // the swap took 1 wei less
+		sim.UpdateState(pool.UpdateStateParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo})
+		assert.Equal(t, want, sim.Info.Reserves[1].Dec(), exchange)
+
+		// exact out
+		sim, err = NewPoolSimulator(p)
+		require.NoError(t, err)
+		resIn, err := sim.CalcAmtIn(pool.CalcAmtInParams{TokenAmountOut: *res.TokenAmountOut, TokenIn: "b"})
+		require.NoError(t, err)
+		sim.UpdateState(pool.UpdateStateParams{TokenAmountIn: *resIn.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
+			SwapInfo: resIn.SwapInfo})
+		grown := new(uint256.Int).Sub(&sim.Info.Reserves[1], uint256.MustFromDecimal(p.Reserves[1]))
+		assert.Equal(t, exchange == "shadow-legacy", grown.Eq(&resIn.TokenAmountIn.Amount), exchange)
+	}
+}

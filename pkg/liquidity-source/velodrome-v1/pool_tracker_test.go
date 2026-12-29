@@ -79,6 +79,9 @@ func TestPoolTracker_GetNewPoolState(t *testing.T) {
 				require.NoError(t, err)
 				return true, ret
 			case target == common.HexToAddress(pairAddr):
+				if method, err := pairABI.MethodById(data); err != nil || method.Name != pairMethodGetReserves {
+					return err == nil && method.Name == pairMethodFees, common.LeftPadBytes([]byte{1}, 32)
+				}
 				ret, err := pairABI.Methods[pairMethodGetReserves].Outputs.Pack(reserve0, reserve1, uint32(1))
 				require.NoError(t, err)
 				return true, ret
@@ -152,9 +155,10 @@ func TestPoolTracker_GetNewPoolState(t *testing.T) {
 					assert.Nil(t, extra.Balance0)
 					assert.Nil(t, extra.Balance1)
 				}
-				// one aggregate: isPaused, getReserves and the 2 balanceOf
+				assert.Zero(t, extra.FeeKept) // the pair has a fee vault and no feeSplit
+				// one aggregate: isPaused, getReserves, the 2 balanceOf and the 3 fee getters
 				require.Len(t, stub.Targets(), 1)
-				assert.Len(t, stub.Targets()[0], 4)
+				assert.Len(t, stub.Targets()[0], 7)
 			})
 		}
 	})
@@ -193,7 +197,7 @@ func TestPoolTracker_GetNewPoolState(t *testing.T) {
 		assert.True(t, extraOf(got).Balance0.IsZero())
 		assert.Equal(t, uint256.MustFromBig(reserve1), extraOf(got).Balance1)
 		require.Len(t, stub.Targets(), 1)
-		assert.Len(t, stub.Targets()[0], 3) // isPaused and the 2 balanceOf, the reserves come from the log
+		assert.Len(t, stub.Targets()[0], 6) // the same without getReserves, the reserves come from the log
 
 		// the aggregate is pinned to the log's block: a stub chain at another block rejects it
 		d.logDecoder = fakeLogDecoder{

@@ -13,6 +13,7 @@ import (
 	velodromev2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/velodrome-v2"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 var (
@@ -38,6 +39,7 @@ type (
 
 		isPaused bool
 		fee      *uint256.Int
+		keepsFee bool // the fee stays in the pair's reserves
 
 		gas Gas
 	}
@@ -76,6 +78,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 
 		feePrecision: uint256.NewInt(staticExtra.FeePrecision),
 		fee:          uint256.NewInt(extra.Fee),
+		keepsFee:     entityPool.Exchange == valueobject.ExchangeShadowLegacy,
 
 		gas: defaultGas,
 	}, nil
@@ -129,9 +132,8 @@ func (s *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInR
 
 	return &pool.CalcAmtInResult{
 		TokenAmountIn: &pool.TokenAmt{Token: params.TokenIn, Amount: *amountIn},
-		// the pair moves the fee of the input out, so UpdateState does too
-		SwapInfo: velodromev2.SwapInfo{Fee: fee},
-		Gas:      s.gas.Swap,
+		SwapInfo:      velodromev2.SwapInfo{Fee: fee},
+		Gas:           s.gas.Swap,
 	}, nil
 }
 
@@ -144,7 +146,9 @@ func (s *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	si, _ := params.SwapInfo.(velodromev2.SwapInfo)
 	s.Info.Reserves[indexIn].Add(&s.Info.Reserves[indexIn], &params.TokenAmountIn.Amount)
 	// cannot wrap for a quoted swap: the fee is a fraction of the input, and the output is at most the reserve
-	s.Info.Reserves[indexIn].Sub(&s.Info.Reserves[indexIn], &si.Fee)
+	if !s.keepsFee {
+		s.Info.Reserves[indexIn].Sub(&s.Info.Reserves[indexIn], &si.Fee)
+	}
 	s.Info.Reserves[indexOut].Sub(&s.Info.Reserves[indexOut], &params.TokenAmountOut.Amount)
 }
 

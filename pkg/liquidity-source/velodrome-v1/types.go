@@ -16,6 +16,8 @@ type PoolStaticExtra struct {
 type PoolExtra struct {
 	IsPaused bool   `json:"isPaused,omitempty"`
 	Fee      uint64 `json:"fee"`
+	// FeeKept is the percentage of the fee that stays in the pair's reserves, see PoolTracker.feeKept.
+	FeeKept uint8 `json:"fK,omitempty"`
 
 	// Balance0 and Balance1 are balanceOf(pair) of the pool tokens, read at the block of the reserves. They differ
 	// from the reserves when the pair was donated to (above) or lost tokens (below). Both nil (an extra saved before
@@ -32,8 +34,8 @@ type PoolMeta struct {
 	BlockNumber     uint64 `json:"blockNumber"`
 }
 
-// FeeSwapInfo is what CalcAmtOut/CalcAmtIn hand to UpdateState when the balances are unknown: the fee stays
-// out of the reserves.
+// FeeSwapInfo is what CalcAmtOut/CalcAmtIn hand to UpdateState when the balances are unknown: the part of the fee
+// that leaves the pair.
 type FeeSwapInfo struct {
 	Fee uint256.Int `json:"-"`
 }
@@ -57,6 +59,12 @@ type PairMetadata struct {
 	T0   common.Address
 	T1   common.Address
 	Fee  uint64
+}
+
+// gaugeFlag is the storage slot of a pair's hasActiveGauge flag, and its byte counted from the lowest.
+type gaugeFlag struct {
+	slot    int64
+	byteIdx int
 }
 
 type ReserveData = uniswapv2.ReserveData
