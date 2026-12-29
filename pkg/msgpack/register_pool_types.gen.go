@@ -69,6 +69,7 @@ import (
 	pkg_liquiditysource_dodo_dpp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/dpp"
 	pkg_liquiditysource_dodo_dsp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/dsp"
 	pkg_liquiditysource_dodo_dvm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/dvm"
+	pkg_liquiditysource_dollarstore "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dollarstore"
 	pkg_liquiditysource_doppleramm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/doppler-amm"
 	pkg_liquiditysource_efficientprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/efficient-prop"
 	pkg_liquiditysource_efraprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/efra-prop"
@@ -401,6 +402,7 @@ var registeredTypes = []any{
 	&pkg_liquiditysource_dodo_dpp.PoolSimulator{},
 	&pkg_liquiditysource_dodo_dsp.PoolSimulator{},
 	&pkg_liquiditysource_dodo_dvm.PoolSimulator{},
+	&pkg_liquiditysource_dollarstore.PoolSimulator{},
 	&pkg_liquiditysource_doppleramm.PoolSimulator{},
 	&pkg_liquiditysource_efficientprop.PoolSimulator{},
 	&pkg_liquiditysource_efraprop.PoolSimulator{},
