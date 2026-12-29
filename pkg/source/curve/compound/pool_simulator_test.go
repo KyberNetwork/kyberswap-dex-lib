@@ -208,3 +208,24 @@ func TestCloneState(t *testing.T) {
 		TokenOut:      "Au",
 	})
 }
+
+// The reserves are cTokens (8 decimals) and the amounts underlying tokens: the bounds check and the state update must
+// convert, else every USDC to DAI swap is rejected.
+func TestReservesAreCTokens(t *testing.T) {
+	t.Parallel()
+	const dai, usdc = "0x6b175474e89094c44da98b954eedeac495271d0f", "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+	var p entity.Pool
+	require.NoError(t, json.Unmarshal([]byte("{\"address\":\"0xa2b47e3d5c44877cca798226b7b8118f9bfb7a56\",\"reserveUsd\":1028727.8013863643,\"amplifiedTvl\":1028727.8013863643,\"exchange\":\"curve\",\"type\":\"curve-compound\",\"timestamp\":1715238785,\"reserves\":[\"2227675983821834\",\"2139162891206994\"],\"tokens\":[{\"address\":\"0x5d3a536e4d6dbd6114cc1ead35777bab948e3643\",\"name\":\"\",\"symbol\":\"\",\"decimals\":0,\"weight\":1,\"swappable\":true},{\"address\":\"0x39aa39c021dfbae8fac545936693ac917d5e7563\",\"name\":\"\",\"symbol\":\"\",\"decimals\":0,\"weight\":1,\"swappable\":true}],\"extra\":\"{\\\"a\\\":\\\"4500\\\",\\\"swapFee\\\":\\\"4000000\\\",\\\"adminFee\\\":\\\"5000000000\\\",\\\"rates\\\":[\\\"232745748058708534419750515\\\",\\\"238684392278386\\\"]}\",\"staticExtra\":\"{\\\"lpToken\\\":\\\"0x845838df265dcd2c412a1dc9e959c7d08537f8a2\\\",\\\"underlyingTokens\\\":[\\\"0x6b175474e89094c44da98b954eedeac495271d0f\\\",\\\"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48\\\"],\\\"precisionMultipliers\\\":[\\\"1\\\",\\\"1000000000000\\\"]}\"}"), &p))
+	sim, err := NewPoolSimulator(p)
+	require.NoError(t, err)
+
+	in := pool.TokenAmt{Token: usdc, Amount: *uint256.NewInt(1000397180)}
+	res, err := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: in, TokenOut: dai})
+	require.NoError(t, err)
+	assert.InDelta(t, 1000e18, res.TokenAmountOut.Amount.Float64(), 1e14)
+
+	sim.UpdateState(pool.UpdateStateParams{TokenAmountIn: in, TokenAmountOut: *res.TokenAmountOut})
+	// 1000.2 DAI / 0.0232745748 and 1000.39718 USDC / 0.0238684392 per cToken
+	assert.InDelta(t, 2227675983821834-4297394000000, float64(sim.Info.Reserves[0].Uint64()), 1e8)
+	assert.InDelta(t, 2139162891206994+4191297000000, float64(sim.Info.Reserves[1].Uint64()), 1e8)
+}
