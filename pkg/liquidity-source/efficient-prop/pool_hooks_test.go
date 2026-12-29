@@ -324,13 +324,13 @@ func TestSafetyHooksAndAStockAddTheirGasToEverySize(t *testing.T) {
 		over   int64
 	}{
 		{"none", nil, lenderVenus, 0},
-		{"one", []func(*fakeChain){hooks(1)}, lenderMorphoBlue, 330_000 + 70_000},
-		{"four", []func(*fakeChain){hooks(4)}, lenderAaveV3, 330_000 + 165_000 + 3*gasLimitHookMore},
-		{"one beside Venus", []func(*fakeChain){hooks(1)}, lenderVenus, 330_000 + 530_000},
-		{"three beside Venus", []func(*fakeChain){hooks(3)}, lenderVenus, 330_000 + 530_000 + 2*gasLimitHookMore},
+		{"one", []func(*fakeChain){hooks(1)}, lenderMorphoBlue, 2_500_000 + 70_000},
+		{"four", []func(*fakeChain){hooks(4)}, lenderAaveV3, 2_500_000 + 165_000 + 3*gasLimitHookMore},
+		{"one beside Venus", []func(*fakeChain){hooks(1)}, lenderVenus, 2_500_000 + 1_370_000},
+		{"three beside Venus", []func(*fakeChain){hooks(3)}, lenderVenus, 2_500_000 + 1_370_000 + 2*gasLimitHookMore},
 		{"a stock", []func(*fakeChain){stock}, lenderMorphoBlue, gasLimitStock},
 		{"a stock and two", []func(*fakeChain){stock, hooks(2)}, lenderMorphoBlue,
-			gasLimitStock + 330_000 + 70_000 + gasLimitHookMore},
+			gasLimitStock + 2_500_000 + 70_000 + gasLimitHookMore},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ladder := func(set []func(*fakeChain)) (Extra, *PoolSimulator) {
@@ -444,23 +444,23 @@ func TestAHooksLimitHoldsWhatEveryLenderCanTake(t *testing.T) {
 		lenders [][]byte
 		want    int64
 	}{
-		"none":                     {answers(0), 330_000},
-		"Morpho Blue":              {one(lenderMorphoBlue), 330_000 + 70_000},
-		"Aave V3":                  {one(15), 330_000 + 165_000},
-		"Lista":                    {one(lenderMoolah), 330_000 + 165_000},
-		"Aave V4":                  {one(lenderAaveV4), 330_000 + 530_000},
-		"Venus":                    {one(lenderVenus), 330_000 + 530_000},
-		"Venus, fenced":            {fenced, 330_000 + 530_000},
-		"Morpho Blue with proofs":  {one(lenderMorphoProof), 330_000 + 530_000},
-		"one that isn't known":     {one(40), 330_000 + 530_000},
-		"Morpho Blue and Aave V3":  {answers(2, morpho, aave), 330_000 + 70_000 + 165_000},
-		"seven of each":            {answers(14, slices.Repeat([]fakeLender{morpho, aave}, 7)...), 330_000 + 7*(70_000+165_000)},
-		"all at Morpho Blue":       {answers(14, slices.Repeat([]fakeLender{morpho}, 14)...), 330_000 + 14*70_000},
-		"all that a pool can have": {answers(64, append(slices.Repeat([]fakeLender{morpho}, 63), aave)...), 330_000 + 63*70_000 + 165_000},
-		"one a word short":         {short, 330_000 + 530_000},
-		"one of two unread":        {unread, 330_000 + 70_000 + 530_000},
-		"the count unread":         {append([][]byte{nil}, one(0)[1:]...), 330_000 + 530_000},
-		"nothing read":             {nil, 330_000 + 530_000},
+		"none":                     {answers(0), 2_500_000},
+		"Morpho Blue":              {one(lenderMorphoBlue), 2_500_000 + 70_000},
+		"Aave V3":                  {one(15), 2_500_000 + 165_000},
+		"Lista":                    {one(lenderMoolah), 2_500_000 + 850_000},
+		"Aave V4":                  {one(lenderAaveV4), 2_500_000 + 850_000},
+		"Venus":                    {one(lenderVenus), 2_500_000 + 1_370_000},
+		"Venus, fenced":            {fenced, 2_500_000 + 1_370_000},
+		"Morpho Blue with proofs":  {one(lenderMorphoProof), 2_500_000 + 1_370_000},
+		"one that isn't known":     {one(40), 2_500_000 + 1_370_000},
+		"Morpho Blue and Aave V3":  {answers(2, morpho, aave), 2_500_000 + 70_000 + 165_000},
+		"seven of each":            {answers(14, slices.Repeat([]fakeLender{morpho, aave}, 7)...), 2_500_000 + 7*(70_000+165_000)},
+		"all at Morpho Blue":       {answers(14, slices.Repeat([]fakeLender{morpho}, 14)...), 2_500_000 + 14*70_000},
+		"all that a pool can have": {answers(64, append(slices.Repeat([]fakeLender{morpho}, 63), aave)...), 2_500_000 + 63*70_000 + 165_000},
+		"one a word short":         {short, 2_500_000 + 1_370_000},
+		"one of two unread":        {unread, 2_500_000 + 70_000 + 1_370_000},
+		"the count unread":         {append([][]byte{nil}, one(0)[1:]...), 2_500_000 + 1_370_000},
+		"nothing read":             {nil, 2_500_000 + 1_370_000},
 	} {
 		assert.Equal(t, c.want, limitOver(DoorView{}, 1, c.lenders), name)
 		assert.Equal(t, c.want+2*110_000, limitOver(DoorView{}, 3, c.lenders), name)
@@ -532,20 +532,28 @@ func TestAPoolWithSafetyHooksIsChargedAsOneThatReadsItsLender(t *testing.T) {
 	}
 }
 
-// A plain listing whose pool names safety hooks holds them in its limit, with no setting that names a hook or its gas.
+// A plain listing whose pool names safety hooks holds them in its limit, with no setting that names a hook or its gas, and
+// what they may read of other pairs' lenders.
 func TestAPlainListingHoldsItsPoolsSafetyHooks(t *testing.T) {
 	for kind, rig := range hookRigs {
 		r := rig(t)
 		r.chain.poolAnswer(testPoolA, "safetyHooks",
 			packOut(fakePoolABI, "safetyHooks", []common.Address{testHook, testOther, testThird}))
-		for id, limit := range map[uint32]int64{1: gasLimitOwn + gasLimitHook + 2*gasLimitHookMore, 4: gasLimitOwn} {
-			p := r.refresh(id)
-			assert.Equal(t, [2]int64{gasPlain, gasPlain}, chargedOf(t, p), "%s, %d", kind, id)
-			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
-			require.NoError(t, err)
-			res, err := calc(sim, simWETH, simUSDC, extraOf(t, p).Ladders[0][0][0].ToBig(), nil)
-			require.NoError(t, err)
-			assert.Equal(t, SwapInfo{GasLimit: limit}, res.SwapInfo, "%s, %d", kind, id)
+		limits := func(name string, a int64) {
+			for id, limit := range map[uint32]int64{1: a, 4: 550_000} {
+				p := r.refresh(id)
+				assert.Equal(t, [2]int64{gasPlain, gasPlain}, chargedOf(t, p), "%s, %s, %d", name, kind, id)
+				sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+				require.NoError(t, err)
+				res, err := calc(sim, simWETH, simUSDC, extraOf(t, p).Ladders[0][0][0].ToBig(), nil)
+				require.NoError(t, err)
+				assert.Equal(t, SwapInfo{GasLimit: limit}, res.SwapInfo, "%s, %s, %d", name, kind, id)
+			}
 		}
+		limits("no lender", 550_000+2_500_000+2*110_000)
+		r.chain.lenders = map[common.Address][]fakeLender{testPoolA: {{2, 3, lenderVenus}}}
+		limits("Venus, for another pair", 550_000+2_500_000+1_370_000+2*110_000)
+		r.chain.lenders[testPoolA] = slices.Repeat([]fakeLender{{2, 3, 40}}, 64)
+		limits("64 that aren't known", 550_000+2_500_000+64*1_370_000+2*110_000)
 	}
 }

@@ -71,31 +71,33 @@ func limitOver(v DoorView, hooks int, lenders [][]byte) (gas int64) {
 	return gas
 }
 
-// hookLimit is what a pool's first safety hook may need, which may read every lender of the pool. One that isn't known or
-// can't be read counts as the dearest, and a count that can't be read as one such lender.
+// hookLimit is what a pool's first safety hook may need, which may read every lender of the pool, whether the fill uses
+// it or not. One that isn't known or can't be read counts as the dearest, and a count that can't be read as one of those.
 func hookLimit(lenders [][]byte) int64 {
 	if len(lenders) == 0 {
-		return gasLimitHook + gasLimitHookOther
+		return gasLimitHook + readGasLimit(lenderVenus)
 	}
 	count, ok := exactly(&poolABI, "venueCount", lenders[0])
 	if !ok {
-		return gasLimitHook + gasLimitHookOther
+		return gasLimitHook + readGasLimit(lenderVenus)
 	}
 	views, gas := lenders[1:], gasLimitHook
 	if n := count[0].(*big.Int); n.Cmp(big.NewInt(int64(len(views)))) < 0 {
 		views = views[:n.Int64()]
 	}
 	for _, view := range views {
-		more := gasLimitHookOther
+		kind := uint8(lenderVenus)
 		if lender, ok := exactly(&poolABI, "venueInfo", view); ok {
-			switch _, as := lenderAs(lender[4].(uint8)); as {
-			case lenderMorphoBlue:
-				more = gasLimitHookMorpho
-			case lenderAaveV3, lenderMoolah:
-				more = gasLimitHookAave
-			}
+			kind = lender[4].(uint8)
 		}
-		gas += more
+		switch _, as := lenderAs(kind); as {
+		case lenderMorphoBlue:
+			gas += gasLimitHookMorpho
+		case lenderAaveV3:
+			gas += gasLimitHookAave
+		default:
+			gas += readGasLimit(kind)
+		}
 	}
 	return gas
 }

@@ -226,7 +226,7 @@ func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 	ep := loadFixturePool(t)
 	var ex Extra
 	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
-	ex.Credit.Limit = &[2]int64{1_200_000, 0}
+	ex.Credit.Limit = &[2]int64{1_800_000, 0}
 	epFrontBytes, err := json.Marshal(ex)
 	require.NoError(t, err)
 	epFront := ep

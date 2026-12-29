@@ -22,6 +22,10 @@ import (
 // from Base's receipts, and the transaction's own 23,500 (21,000 and about 2,500 of calldata) isn't a fill's.
 const poolToFill int64 = 38_087 - 23_500
 
+// What a loan needs on top where the pool searches for the largest one it may take. At Morpho Blue on Ethereum a first loan
+// used 796,122 with that search and 535,868 without. As a second step there, and at Aave V3, it is reckoned.
+const morphoSearch, aaveSearch int64 = 306_181, 75_000
+
 // chargeOf is what a swap of these steps at a lender of kind is charged; second is stepOpNone for one step.
 func chargeOf(g *stepGasTable, kind, first, second uint8) int64 {
 	p := swapStepPlan{status: stepStatusFillable, poolPath: stepPathLender, stepCount: 1,
@@ -38,8 +42,8 @@ func chargeOfTwo(g *stepGasTable, first, second stepDesc) int64 {
 		step2: second}, []uint8{first.kind, second.kind}, 0)
 }
 
-// Fills the pool pays straight from its own tokens, on forks and, for Base and Arbitrum One, as they landed. Arbitrum
-// One's holds the charge for its data.
+// Fills the pool pays straight from its own tokens, on forks or Base's own state and, for Arbitrum One and the buy on
+// Base, as they landed. Arbitrum One's holds the charge for its data.
 func TestAFillFromThePoolsOwnTokensIsChargedNoMoreThanItCosts(t *testing.T) {
 	for _, c := range []struct {
 		name         string
@@ -48,7 +52,9 @@ func TestAFillFromThePoolsOwnTokensIsChargedNoMoreThanItCosts(t *testing.T) {
 		{"no credit mode, Ethereum", gasPlain, 111_500},
 		{"Ethereum", stepGasOn(valueobject.ChainIDEthereum).custody, 138_167},
 		{"BNB Chain", stepGasOn(valueobject.ChainIDBSC).custody, 131_450},
-		{"Base", stepGasOn(valueobject.ChainIDBase).custody, 203_469},
+		{"Base, WETH/cbBTC", stepGasOn(valueobject.ChainIDBase).custody, 157_099},
+		{"Base, WETH/cbBTC, all the pool holds of the output", stepGasOn(valueobject.ChainIDBase).custody, 152_299},
+		{"Base, a buy at WETH/USDC whose receiver held none", stepGasOn(valueobject.ChainIDBase).custody, 203_469},
 		{"Arbitrum One", stepGasOn(valueobject.ChainIDArbitrumOne).custody, 168_115},
 	} {
 		assert.LessOrEqual(t, c.charge, c.cost, c.name)
@@ -109,6 +115,7 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 		{"Ethereum, whole back, further loan", eth, lenderMorphoBlue, wholeBack, further, 746_968, 884_423, measured},
 		{"Base, whole back, first loan", others, lenderMorphoBlue, wholeBack, first, 795_631, 860_000 + poolToFill, measured},
 		{"Base, pledge freed, first loan, less room for it than the pledge", others, lenderMorphoBlue, pledge, first, 840_251, 980_000 + poolToFill, measured},
+		{"Base, the same, with a search for the largest loan", others, lenderMorphoBlue, pledge, first, 840_251, 980_000 + poolToFill + morphoSearch, reckoned},
 
 		{"Aave V3, part back", others, lenderAaveV3, partBack, 0, 748_033, 880_000 + poolToFill, measured},
 		{"Aave V3, whole back, nearly all it frees paid out", others, lenderAaveV3, wholeBack, 0, 712_921, 1_040_000 + poolToFill, measured},
@@ -118,6 +125,7 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 		{"Aave V3, further loan, the same", others, lenderAaveV3, further, 0, 698_560, 1_160_000 + poolToFill, reckoned},
 		{"Aave V3, whole back, first loan", others, lenderAaveV3, wholeBack, first, 1_199_092, 1_500_000, measured},
 		{"Aave V3, pledge freed, first loan, less room for it than the pledge", others, lenderAaveV3, pledge, first, 1_341_941, 1_580_000 + poolToFill, measured},
+		{"Aave V3, the same, with a search for the largest loan", others, lenderAaveV3, pledge, first, 1_341_941, 1_580_000 + poolToFill + aaveSearch, reckoned},
 
 		{"Lista, part back", others, lenderMoolah, partBack, 0, 731_383, lista(944_598), reckoned},
 		{"Lista, whole back", others, lenderMoolah, wholeBack, 0, 693_472, lista(853_141) + listaRead, reckoned},
@@ -168,6 +176,13 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 		assert.LessOrEqual(t, m.need*2, charge*5, "%s: needs more than two and a half times its charge", m.name)
 	}
 
+	// Two lenders at Morpho Blue on one side, a loan at each and a search at each: reckoned. With many lenders and a debt cap
+	// on the pair about 1,831,000, which it holds without the tenth.
+	twoMorpho := gasLimitOf([]uint8{lenderMorphoBlue}) + readGasLimit(lenderMorphoBlue)
+	assert.GreaterOrEqual(t, twoMorpho*10, (1_084_886+2*morphoSearch)*11)
+	assert.GreaterOrEqual(t, twoMorpho, int64(1_831_000))
+	// a safety hook that reads the pool's worth reads each of its tokens, 64 at most: about 32,000 a token past the second
+	assert.GreaterOrEqual(t, gasLimitHook*10, int64(211_309+62*32_000)*11)
 	// Lista's two steps aren't measured, nor any of Aave V4's (kind 16): twice the dearest one, a quarter over Aave V3's
 	assert.GreaterOrEqual(t, gasLimitOf([]uint8{lenderMoolah})*10, 2*(lista(983_227)+listaRead)*11)
 	assert.GreaterOrEqual(t, gasLimitOf([]uint8{16})*10, 2*(1_280_000*5/4+poolToFill)*11)
@@ -285,7 +300,8 @@ func TestTwoStepsOverTwoKindsAreChargedByTheirOrder(t *testing.T) {
 
 // A pair with lenders of several kinds has the highest of their limits, and the reads of the lenders that a step leaves on
 // top. At Morpho Blue and Aave V3 it holds the need of the dearest fill measured on a copy of Base: where both lend one
-// token and one of them the other as well, that of both ways at both. With Lista it is reckoned: twice its dearest step.
+// token and Aave V3 the other as well, that of both ways at both. On top come the searches for the largest loan, one a loan,
+// which are reckoned. With Lista the whole need is reckoned: twice its dearest step.
 func TestLendersOfTwoKindsHaveTheHigherLimit(t *testing.T) {
 	const (
 		eachWay, oneSide, bothSides int64 = 1_324_462 + poolToFill, 1_463_476 + poolToFill, 1_636_766 + poolToFill
@@ -300,17 +316,19 @@ func TestLendersOfTwoKindsHaveTheHigherLimit(t *testing.T) {
 		lenders     []fakeLender
 		limit, need int64
 	}{
-		{"Morpho Blue one way, Aave V3 the other", []fakeLender{usdc(morpho), weth(aave)}, 2_050_000, eachWay},
-		{"both on one side", []fakeLender{usdc(morpho), usdc(aave)}, 2_140_000, oneSide},
-		{"both on one side, Morpho Blue the other way", []fakeLender{usdc(morpho), usdc(aave), weth(morpho)}, 2_140_000,
-			bothSides},
-		{"both on one side, Aave V3 the other way", []fakeLender{usdc(morpho), usdc(aave), weth(aave)}, 2_430_000,
-			bothSides},
-		{"both on both sides", []fakeLender{usdc(morpho), usdc(aave), weth(morpho), weth(aave)}, 2_520_000, bothSides},
-		{"Lista one way, Morpho Blue the other", []fakeLender{usdc(lista), weth(morpho)}, 4_160_000, withLista},
-		{"Lista one way, Aave V3 the other", []fakeLender{usdc(lista), weth(aave)}, 3_870_000, withLista},
-		{"Lista beside Morpho Blue", []fakeLender{usdc(lista), usdc(morpho)}, 4_250_000, withLista},
-		{"Lista beside Aave V3", []fakeLender{usdc(lista), usdc(aave)}, 4_250_000, withLista},
+		{"Morpho Blue one way, Aave V3 the other", []fakeLender{usdc(morpho), weth(aave)}, 2_140_000,
+			eachWay + morphoSearch},
+		{"both on one side", []fakeLender{usdc(morpho), usdc(aave)}, 2_230_000, oneSide + morphoSearch + aaveSearch},
+		{"both on one side, Morpho Blue the other way", []fakeLender{usdc(morpho), usdc(aave), weth(morpho)}, 2_230_000,
+			oneSide + readGasLimit(morpho) + morphoSearch + aaveSearch}, // reckoned from the two measured
+		{"both on one side, Aave V3 the other way", []fakeLender{usdc(morpho), usdc(aave), weth(aave)}, 2_520_000,
+			bothSides + morphoSearch + aaveSearch},
+		{"both on both sides", []fakeLender{usdc(morpho), usdc(aave), weth(morpho), weth(aave)}, 2_610_000,
+			bothSides + morphoSearch + aaveSearch},
+		{"Lista one way, Morpho Blue the other", []fakeLender{usdc(lista), weth(morpho)}, 4_160_000, withLista + morphoSearch},
+		{"Lista one way, Aave V3 the other", []fakeLender{usdc(lista), weth(aave)}, 3_870_000, withLista + aaveSearch},
+		{"Lista beside Morpho Blue", []fakeLender{usdc(lista), usdc(morpho)}, 4_250_000, withLista + morphoSearch},
+		{"Lista beside Aave V3", []fakeLender{usdc(lista), usdc(aave)}, 4_250_000, withLista + aaveSearch},
 	} {
 		for range 2 {
 			slices.Reverse(c.lenders) // in whatever order the pool names them

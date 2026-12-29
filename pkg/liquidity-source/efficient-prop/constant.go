@@ -39,9 +39,9 @@ const (
 	// What a fill has to be given: the least gas its dearest one went through with, plus a tenth, for the dearest way that
 	// a pool can fill, by the lender it has: with several, the highest of theirs (gasLimitOf). gas_test.go holds what was
 	// measured and what is reckoned.
-	gasLimitOwn    int64 = 550_000 // no lender
-	gasLimitMorpho int64 = 1_200_000
-	gasLimitAave   int64 = 1_760_000
+	gasLimitOwn    int64 = 550_000   // no lender
+	gasLimitMorpho int64 = 1_800_000 // these two with a search for the largest loan
+	gasLimitAave   int64 = 1_850_000
 	gasLimitLista  int64 = 3_400_000
 	gasLimitOther  int64 = 3_560_000 // Aave V4: twice its dearest single step, reckoned
 	gasLimitMax    int64 = 4_940_000 // Venus, or a lender or a list that isn't known
@@ -52,14 +52,13 @@ const (
 
 	// On top of the limit alone (limitOver), reckoned on the high side. On a fork a first safety hook took 211,309, and
 	// three 342,433. What hooks and a stock's checks cost isn't in Gas.
-	gasLimitHook     int64 = 330_000 // a pool's first safety hook
-	gasLimitHookMore int64 = 110_000 // each further one
-	gasLimitStock    int64 = 160_000 // the asset module's checks, 100,000 at most in the front's code, and dearer transfers
+	gasLimitHook     int64 = 2_500_000 // a pool's first safety hook, which may read each of the 64 tokens a pool can have
+	gasLimitHookMore int64 = 110_000   // each further one
+	gasLimitStock    int64 = 160_000   // the asset module's checks, 100,000 at most in the front's code, and dearer transfers
 	// And for each lender of the pool, as a hook may read what every one holds, whatever pair is swapped. On a copy of Base
-	// a lender with a loan took 57,500 more at Morpho Blue and 140,100 at Aave V3. The others are reckoned.
+	// a lender with a loan took 57,500 more at Morpho Blue and 140,100 at Aave V3. Any other adds its readGasLimit.
 	gasLimitHookMorpho int64 = 70_000
-	gasLimitHookAave   int64 = 165_000 // Aave V3, and Lista
-	gasLimitHookOther  int64 = 530_000 // any other, and one that isn't known or can't be read
+	gasLimitHookAave   int64 = 165_000
 
 	// maxAge bounds quoting a sampled ladder, beside its word's end (Extra.ValidUntil). A listing's operator re-posts
 	// its word every few seconds, so a ladder sampled longer ago prices a book that has moved. On a front read through

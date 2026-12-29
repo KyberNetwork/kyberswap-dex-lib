@@ -311,8 +311,8 @@ type step2Key struct {
 
 // stepGasTable is what a fill costs on a chain, by what pays it. A figure is the least first fill of its class measured,
 // after refunds, rounded down to 5,000 (gas_test.go). Except for two steps over two kinds, a later fill at a lender
-// used before can cost up to about a tenth less. What a fill has to be given is more, and stands apart, in the gas limit
-// (gasLimitOf).
+// used before can cost up to about a seventh less. What a fill has to be given is more, and stands apart, in the gas
+// limit (gasLimitOf).
 type stepGasTable struct {
 	// custody is a fill the pool pays straight from its own tokens, on a listing with a credit mode, and ownRoute one it
 	// pays from them by its own swap.
@@ -445,7 +445,7 @@ func stepGasOn(chain valueobject.ChainID) stepGasTable {
 	g := defaultStepGasTable
 	switch chain {
 	case valueobject.ChainIDBase:
-		g.custody = 180_000
+		g.custody = 150_000
 	case valueobject.ChainIDEthereum:
 		g.ownRoute = 275_000
 		g.step1Gas, g.step2Gas = maps.Clone(g.step1Gas), maps.Clone(g.step2Gas)

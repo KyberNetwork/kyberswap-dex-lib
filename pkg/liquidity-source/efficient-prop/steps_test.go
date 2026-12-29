@@ -1671,8 +1671,8 @@ func TestOwnSwapWithoutReadableLenders(t *testing.T) {
 func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	step := func(op, kind, id uint8) stepDesc { return stepDesc{op, kind, id} }
 	type figures struct{ flat, first, cross, ownRead, limit, readLimit int64 }
-	morpho := figures{410_000, 480_000, 795_000, 230_000, 1_200_000, 90_000}
-	aaveV3 := figures{695_000, 775_000, 1_195_000, 430_000, 1_760_000, 380_000}
+	morpho := figures{410_000, 480_000, 795_000, 230_000, 1_800_000, 90_000}
+	aaveV3 := figures{695_000, 775_000, 1_195_000, 430_000, 1_850_000, 380_000}
 	aaveV4 := figures{695_000, 775_000, 775_000 + 115_000, 430_000, 3_560_000, 850_000}
 	venus := figures{1_270_000, 1_720_000, 2_435_000, 800_000, 4_940_000, 1_370_000}
 	proof := morpho // Morpho Blue's cost, and the dearest limits
@@ -2154,7 +2154,7 @@ func TestAPairsLendersAreReadWhereverTheyStand(t *testing.T) {
 			}
 			credit := extraOf(t, creditSettled(t, ch)).Credit
 			require.NotNil(t, credit)
-			assert.Equal(t, [2]int64{2_050_000, 2_050_000}, *credit.Limit)
+			assert.Equal(t, [2]int64{2_140_000, 2_140_000}, *credit.Limit)
 			require.NotNil(t, credit.StepGas)
 			seen := map[int64]bool{}
 			for k, p := range credit.Ladders[0] {

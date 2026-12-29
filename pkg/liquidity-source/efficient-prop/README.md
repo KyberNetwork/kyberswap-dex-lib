@@ -300,8 +300,8 @@ Quotes come from the door's `quote`, which answers the gross output the front's 
 
 **`Gas` is what the swap costs**, for ranking routes: the least a first fill of its kind was measured to use, after
 refunds, rounded down to 5,000. Except for two steps over two kinds of lender, that is at the lender's first use or on
-the live pools: a later fill at a lender used before can cost up to about a tenth less. It is the gas of the adapter's
-call: the transaction's own gas and your router's work come on top.
+the live pools: a later fill at a lender used before can cost up to about a seventh less. It is the gas of the
+adapter's call: the transaction's own gas and your router's work come on top.
 
 **`SwapInfo.GasLimit` is the gas to give the swap.** Read it with `GasLimit(swapInfo)`, which answers 0 for another
 source's swap, and for the map a `SwapInfo` is once it went through JSON: read its `gasLimit` field there. A fill needs
@@ -343,7 +343,7 @@ there.
 | How the pool pays | `Gas` |
 |---|---:|
 | straight, on a listing without a credit mode | 110,000 (measured on Ethereum) |
-| straight, on one with | 125,000 (Base 180,000) |
+| straight, on one with | 125,000 (Base 150,000, from WETH/cbBTC) |
 | by its own swap: a size its balance covers, on a side the front routes whole, as where its cheap fill is off | 230,000 (Ethereum 275,000) |
 | the same, reading its lenders first | the same at Morpho Blue, 430,000 at Aave V3 or V4, 440,000 at Lista, 800,000 at Venus or a lender that isn't known |
 
@@ -413,20 +413,22 @@ fill lands, and where another fill takes those tokens first, this one comes to b
 | Open lenders | `SwapInfo.GasLimit` | Set by |
 |---|---:|---|
 | none, with the list read whole, or no credit mode | 550,000 | the pool's own swap, 380,041, and room for the chains not measured |
-| Morpho Blue | 1,200,000 | a first loan, then more on another: 1,084,886 |
-| Aave V3 | 1,760,000 | a pledge freed, then a first loan: 1,594,587 |
+| Morpho Blue | 1,800,000 | with a second lender's read, below: a first loan, then more on another, 1,084,886, and 306,181 at each for a search for the largest loan, reckoned from 260,254 measured on Ethereum |
+| Aave V3 | 1,850,000 | a pledge freed, then a first loan: 1,594,587, and 75,000 for that search, reckoned |
 | Lista | 3,400,000 | reckoned: twice its dearest step, 1,542,323 |
 | Aave V4 | 3,560,000 | reckoned: twice its dearest step, a quarter over Aave V3's |
 | Venus, a lender that isn't known, Morpho Blue with price proofs, or a list that can't be read | 4,940,000 | Venus, a pledge freed, then a first loan: 4,485,141 |
 
-Each is that need and a tenth. It holds two steps whether or not the pool takes them today, so a pool that lends one way
-has the same limit as one that lends both ways, and one that begins to asks for no change here.
+The pool searches where it may not take the whole loan. At the other lenders what that takes comes out of the tenth.
+Each limit holds the need named and a tenth, and two steps whether or not the pool takes them today, so a pool that
+lends one way has the same limit as one that lends both ways, and one that begins to asks for no change here.
 
 A listing with lenders of several kinds has the highest of their limits, and the reads below on top: with Morpho Blue
-and Aave V3 2,050,000 to 2,520,000, by which of them lend which token. On a copy of Base, fills there needed 1,339,049
-with one lender each way, 1,478,063 with both on one side and 1,651,353 with both on both sides. With Lista the need is
-reckoned, at 3,084,646. Only the listing's own two tokens count. What the pool's other pairs use changes neither the
-limit nor `Gas`, but for a safety hook's part of the limit.
+and Aave V3 2,140,000 to 2,610,000, by which of them lend which token. On a copy of Base, fills there needed 1,339,049
+with one lender each way, 1,478,063 with both on one side and 1,651,353 with both on both sides, without that search,
+which is reckoned at up to 381,181 more. With Lista the need is reckoned, at 3,084,646. Only the listing's own two
+tokens count. What the pool's other pairs use changes neither the limit nor `Gas`, but for a safety hook's part of the
+limit.
 
 **On top come:**
 
@@ -434,7 +436,7 @@ limit nor `Gas`, but for a safety hook's part of the limit.
 |---|---:|---:|---|
 | A fee door | 50,000 | 60,000 | 50,124 to 50,396 measured |
 | Lenders a step doesn't use: all of both pairs together, less the cheapest one once a pair | | 90,000 at Morpho Blue, 380,000 at Aave V3, 850,000 at Lista or Aave V4, 1,370,000 at any other | reckoned: what its read adds to a swap from the pool's own tokens |
-| A safety hook | | 330,000, and for each lender of the pool, whatever its pair, 70,000 at Morpho Blue, 165,000 at Aave V3 or Lista, and 530,000 at any other or one that can't be read | a hook may read what every lender holds: with a loan, 57,500 more measured at Morpho Blue and 140,100 at Aave V3 on a copy of Base. The others are reckoned |
+| A safety hook | | 2,500,000, which covers the most tokens a pool can have, 64, and for each lender of the pool, whatever its pair, 70,000 at Morpho Blue, 165,000 at Aave V3, 850,000 at Lista or Aave V4, and 1,370,000 at any other or one that can't be read. The whole limit passes 16,777,216, the most one transaction may have on Ethereum, Base and BNB Chain, from about 7 lenders at Venus or not known where the listing's own pair is at one, from about 10 where it has none or is at Morpho Blue or Aave V3, and sooner where several are the pair's own | a hook may read each token of the pool and what every lender holds. A first one took 211,309 on a fork, and about 32,000 more is reckoned for each token past the second. A lender with a loan took 57,500 more at Morpho Blue and 140,100 at Aave V3 on a copy of Base. The others are reckoned, as a lender that a step doesn't use |
 | Each further safety hook | | 110,000 | 342,433 measured on a fork with three in all |
 | A tokenized stock's asset module | | 160,000 | reckoned: the front gives its checks 100,000 at most |
 
