@@ -7,9 +7,16 @@ import (
 )
 
 var (
-	converterRegistryABI abi.ABI
-	converterABI         abi.ABI
+	converterRegistryABI     abi.ABI
+	converterABI             abi.ABI
+	standardPoolConverterABI abi.ABI
 )
+
+var standardPoolConverterJSON = []byte(`[
+	{"inputs":[],"name":"converterType","outputs":[{"type":"uint16"}],"stateMutability":"view","type":"function"},
+	{"inputs":[],"name":"isActive","outputs":[{"type":"bool"}],"stateMutability":"view","type":"function"},
+	{"inputs":[{"type":"address"}],"name":"reserveWeight","outputs":[{"type":"uint32"}],"stateMutability":"view","type":"function"}
+]`)
 
 func init() {
 	builder := []struct {
@@ -18,6 +25,7 @@ func init() {
 	}{
 		{&converterRegistryABI, converterRegistryJson},
 		{&converterABI, converterJson},
+		{&standardPoolConverterABI, standardPoolConverterJSON},
 	}
 
 	for _, b := range builder {
