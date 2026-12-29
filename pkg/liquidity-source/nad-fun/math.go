@@ -40,13 +40,14 @@ func getAmountIn(amountOut, reserveIn, reserveOut, k *uint256.Int) (*uint256.Int
 	return amountIn, nil
 }
 
+// getFeeAmount rounds up, as the curve's calculateFeeAmount does.
 func getFeeAmount(amount *uint256.Int, protocolFee *uint256.Int) *uint256.Int {
 	if protocolFee.IsZero() {
 		return uint256.NewInt(0)
 	}
 
 	var fee uint256.Int
-	fee.MulDivOverflow(amount, protocolFee, FeeDenom)
+	big256.MulDivUp(&fee, amount, protocolFee, FeeDenom)
 
 	return &fee
 }

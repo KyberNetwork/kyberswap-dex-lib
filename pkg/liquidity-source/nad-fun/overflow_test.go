@@ -74,3 +74,30 @@ func TestPoolSimulator_TargetIsOnVirtualReserve(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "720734862372291529875246224", out.TokenAmountOut.Amount.Dec())
 }
+
+// The curve rounds its fee up. Amounts from the router's getAmountOutWithFee on Monad for token
+// 0x7c28ed825be64c2fca01690faf5cb3293bc47777: rounding down over-quotes a buy by 10346 wei.
+func TestPoolSimulator_FeeRoundsUp(t *testing.T) {
+	t.Parallel()
+	newSim := func() *PoolSimulator {
+		return &PoolSimulator{
+			Sim:                pool.Sim{Info: pool.SimInfo{Tokens: []string{"mon", "token"}}},
+			virtualNative:      big256.New("96611880984842309591322"),
+			virtualToken:       big256.New("999566680677204931850310392"),
+			realNativeReserves: big256.New("6611880984842309591322"),
+			realTokenReserves:  big256.New("926566489677204931850310392"),
+			targetToken:        big256.New("279900191000000000000000000"),
+			k:                  big256.New("96570017190000000000000000000000000000000000000000"),
+			protocolFee:        uint256.NewInt(10000),
+		}
+	}
+	for _, tc := range []struct{ in, out, amountIn, amountOut string }{
+		{"mon", "token", "1000000000000007", "10242746478410627047"},
+		{"token", "mon", "123456789012345678901234", "11811778708442291931"},
+	} {
+		res, err := newSim().CalcAmtOut(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: tc.in, Amount: *big256.New(tc.amountIn)}, TokenOut: tc.out})
+		require.NoError(t, err)
+		assert.Equal(t, tc.amountOut, res.TokenAmountOut.Amount.Dec())
+	}
+}
