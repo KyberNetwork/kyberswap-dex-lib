@@ -95,6 +95,12 @@ func lenderAs(kind uint8) (cost, limit uint8) {
 	return lenderVenus, lenderVenus
 }
 
+// lenderKnown is whether kind is of a family that is known, Venus's (2, 24 to 31) included.
+func lenderKnown(kind uint8) bool {
+	cost, _ := lenderAs(kind)
+	return cost != lenderVenus || kind == lenderVenus || kind >= 24 && kind <= 31
+}
+
 // stepMaxCount is the maximum number of lender steps a swap may execute.
 const stepMaxCount uint8 = 2
 
@@ -304,8 +310,9 @@ type step2Key struct {
 }
 
 // stepGasTable is what a fill costs on a chain, by what pays it. A figure is the least first fill of its class measured,
-// after refunds, rounded down to 5,000 (gas_test.go), so no fill is ranked as dearer than it is. What a fill has to be
-// given is more, and stands apart, in the gas limit (gasLimitOf).
+// after refunds, rounded down to 5,000 (gas_test.go). Except for two steps over two kinds, a later fill at a lender
+// used before can cost up to about a tenth less. What a fill has to be given is more, and stands apart, in the gas limit
+// (gasLimitOf).
 type stepGasTable struct {
 	// custody is a fill the pool pays straight from its own tokens, on a listing with a credit mode, and ownRoute one it
 	// pays from them by its own swap.
@@ -399,6 +406,15 @@ var defaultStepGasTable = stepGasTable{
 
 		{stepOpRepayFullAndFree, lenderMorphoBlue, stepOpBorrowFirst, lenderMorphoBlue}:   gasMorpho2StepCross,
 		{stepOpFreeZeroDebtPledge, lenderMorphoBlue, stepOpBorrowFirst, lenderMorphoBlue}: 840_000,
+
+		{stepOpRepayFullAndFree, lenderMorphoBlue, stepOpBorrowFirst, lenderAaveV3}:      1_025_000,
+		{stepOpRepayFullAndFree, lenderAaveV3, stepOpBorrowFirst, lenderMorphoBlue}:      945_000,
+		{stepOpFreeZeroDebtPledge, lenderMorphoBlue, stepOpBorrowFirst, lenderAaveV3}:    1_115_000,
+		{stepOpFreeZeroDebtPledge, lenderAaveV3, stepOpBorrowFirst, lenderMorphoBlue}:    955_000,
+		{stepOpBorrowFirst, lenderMorphoBlue, stepOpBorrowFirst, lenderAaveV3}:           1_155_000,
+		{stepOpBorrowFirst, lenderAaveV3, stepOpBorrowFirst, lenderMorphoBlue}:           1_215_000,
+		{stepOpRepayFullAndFree, lenderMorphoBlue, stepOpRepayFullAndFree, lenderAaveV3}: 875_000,
+		{stepOpRepayFullAndFree, lenderAaveV3, stepOpRepayFullAndFree, lenderMorphoBlue}: 880_000,
 	},
 }
 
@@ -512,27 +528,30 @@ func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8, ownRead int64) 
 	return 0
 }
 
-// gasLimitOf is a gas limit that holds any fill of a pair whose open lenders are of kinds, nil where they aren't known.
+// gasLimitOf is a gas limit that holds any fill of a pair whose open lenders are of kinds, the highest of theirs. nil
+// where they aren't known.
 // Every size of the side carries it: the front picks how it fills as the fill lands, and a loan, a payback or a second
 // step can come in between.
 func gasLimitOf(kinds []uint8) int64 {
-	if kinds == nil || len(kinds) > 1 {
+	if kinds == nil {
 		return gasLimitMax
 	}
-	if len(kinds) == 0 {
-		return gasLimitOwn
+	limit := gasLimitOwn
+	for _, kind := range kinds {
+		of := gasLimitMax
+		switch _, as := lenderAs(kind); as {
+		case lenderMorphoBlue:
+			of = gasLimitMorpho
+		case lenderAaveV3:
+			of = gasLimitAave
+		case lenderMoolah:
+			of = gasLimitLista
+		case lenderAaveV4:
+			of = gasLimitOther
+		}
+		limit = max(limit, of)
 	}
-	switch _, as := lenderAs(kinds[0]); as {
-	case lenderMorphoBlue:
-		return gasLimitMorpho
-	case lenderAaveV3:
-		return gasLimitAave
-	case lenderMoolah:
-		return gasLimitLista
-	case lenderAaveV4:
-		return gasLimitOther
-	}
-	return gasLimitMax
+	return limit
 }
 
 // readGasLimit is the most that reading a lender of kind which a fill doesn't use takes.
@@ -556,7 +575,7 @@ type stepRead struct {
 	incomplete [2]bool
 	twoLend    [2]bool // two lenders of one pair lend
 	// ownRead is what a swap from the pool's own tokens costs where it reads a lender first. It doesn't say which: the
-	// dearest counts, and one that can't be read as the dearest there is.
+	// least of theirs counts, and the dearest there is where one can't be read or isn't known.
 	ownRead [2]int64
 	// hooks is whether the pool has safety hooks. It is then charged as one that reads its lender: hookReads is whether its
 	// own swap in that direction is, though its plan names no read.

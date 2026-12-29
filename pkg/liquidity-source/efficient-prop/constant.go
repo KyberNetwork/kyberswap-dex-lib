@@ -37,13 +37,14 @@ const (
 	gasVenus    int64 = 1_270_000 // Venus, and a lender that isn't known (lenderAs)
 
 	// What a fill has to be given: the least gas its dearest one went through with, plus a tenth, for the dearest way that
-	// a pool can fill, by the lender it has. gas_test.go holds what was measured and what is reckoned.
+	// a pool can fill, by the lender it has: with several, the highest of theirs (gasLimitOf). gas_test.go holds what was
+	// measured and what is reckoned.
 	gasLimitOwn    int64 = 550_000 // no lender
 	gasLimitMorpho int64 = 1_200_000
 	gasLimitAave   int64 = 1_760_000
 	gasLimitLista  int64 = 3_400_000
 	gasLimitOther  int64 = 3_560_000 // Aave V4: twice its dearest single step, reckoned
-	gasLimitMax    int64 = 4_940_000 // Venus, lenders of two kinds, or a lender or a list that isn't known
+	gasLimitMax    int64 = 4_940_000 // Venus, or a lender or a list that isn't known
 
 	// A fee door, in a fill's cost and in its limit.
 	gasFeeDoor      int64 = 50_000
@@ -52,7 +53,8 @@ const (
 	// On top of the limit alone (limitOver), reckoned on the high side. On a fork a first safety hook took 211,309, and
 	// three 342,433. What hooks and a stock's checks cost isn't in Gas.
 	gasLimitHook      int64 = 330_000   // a pool's first safety hook, which may read what every lender of the pool holds
-	gasLimitHookVenus int64 = 1_100_000 // the same where one of them is Venus or isn't known
+	gasLimitHookVenus int64 = 1_100_000 // the same where one of them is Venus or isn't known, or they are over hookLenders
+	hookLenders       int64 = 8         // the most that gasLimitHook is reckoned for
 	gasLimitHookMore  int64 = 110_000   // each further one
 	gasLimitStock     int64 = 160_000   // the asset module's checks, 100,000 at most in the front's code, and dearer transfers
 

@@ -242,9 +242,9 @@ func collectStepRun(sizes, outputs []*big.Int, ok, routed, flipped []bool, tiers
 	return run, from, stepGas, runTiers, stepGaps
 }
 
-// maxLenders is how many of its pool's lenders a head read asks: a pool of more is read as one whose lenders are not
-// known.
-const maxLenders = 8
+// maxLenders is how many lenders a pool can have, by its contract. A head read asks for each of them, and one past the
+// pool's own count reverts at once.
+const maxLenders = 64
 
 // lenderShut are the bits of a lender's flags that say whether a route may draw on it at all: live (bit 0), fenced (bit
 // 1), in bad debt (bit 6). It may where they are lenderOpen, live alone. lenderLends is set where it gives new loans
@@ -330,6 +330,7 @@ func (g *stepGasTable) routableLenders(views [][]byte, in, out uint8, steps *ste
 	kinds = []uint8{}
 	var pairs [256]bool
 	var ownRead, cheapest int64
+	unknown := false
 	for id, venue := range venues {
 		if !venue.open {
 			continue
@@ -346,10 +347,10 @@ func (g *stepGasTable) routableLenders(views [][]byte, in, out uint8, steps *ste
 		pairs[pair[id]] = true
 		read := readGasLimit(venue.kind)
 		if more == 0 {
-			cheapest = read
+			cheapest, ownRead = read, g.ownReadGas(venue.kind)
 		}
 		more, cheapest = more+read, min(cheapest, read)
-		ownRead = max(ownRead, g.ownReadGas(venue.kind))
+		ownRead, unknown = min(ownRead, g.ownReadGas(venue.kind)), unknown || !lenderKnown(venue.kind)
 		gas = max(gas, g.flatGas(venue.kind))
 	}
 	for _, open := range pairs {
@@ -359,7 +360,10 @@ func (g *stepGasTable) routableLenders(views [][]byte, in, out uint8, steps *ste
 	}
 	if steps != nil {
 		if steps.incomplete[dir] = incomplete; !incomplete {
-			steps.ownRead[dir], steps.hookReads[dir] = max(ownRead, g.ownRoute), steps.hooks && opposite
+			steps.hookReads[dir] = steps.hooks && opposite
+			if !unknown {
+				steps.ownRead[dir] = max(ownRead, g.ownRoute)
+			}
 		}
 	}
 	if incomplete && (steps == nil || gas == 0) {

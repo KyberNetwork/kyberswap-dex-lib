@@ -72,13 +72,13 @@ func limitOver(v DoorView, hooks int, lenders [][]byte) (gas int64) {
 }
 
 // hookLimit is what a pool's first safety hook may need, which may read every lender of the pool. One that isn't known
-// counts as the dearest, and so does a list not read whole.
+// counts as the dearest, and so do more than hookLenders and a list not read whole.
 func hookLimit(lenders [][]byte) int64 {
 	if len(lenders) == 0 {
 		return gasLimitHookVenus
 	}
 	count, ok := exactly(&poolABI, "venueCount", lenders[0])
-	if !ok || count[0].(*big.Int).Cmp(big.NewInt(int64(len(lenders)-1))) > 0 {
+	if !ok || count[0].(*big.Int).Cmp(big.NewInt(min(hookLenders, int64(len(lenders)-1)))) > 0 {
 		return gasLimitHookVenus
 	}
 	for _, view := range lenders[1 : 1+count[0].(*big.Int).Int64()] {

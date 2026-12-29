@@ -258,16 +258,17 @@ that block:
   On BNB Chain the window also samples the second after the target block's, and the millisecond precompile is one more
   call in each read. At the head a refresh makes 3 to 16 reads by the listing's kind, and on a guarded source one
   more for each block of its lane's hold, at most 2 s of them.
-- **What a node must allow.** The sizes of both directions go in `eth_call`s of at most 48 of their calls each, which
-  name no gas limit, all in one JSON-RPC batch, pinned to one block and under the same overrides. Each opens with the
-  block's own reads, and where one is refused or ran in another block the whole read fails, so no side is shown with
-  sizes missing. A credit listing asks up to three calls a size: 45 sizes and 135 calls on the tests' listing of one
-  level a side, some 75 and 225 with the most levels a side can have (17). That is 3 to 5 `eth_call`s for each block
-  sampled, of about 40 to 70 kB of calldata together. A batch holds at most 50 requests, and a larger one goes in
-  several at once. On a copy of BNB Chain with new loans open at Venus on both sides, the dearest `eth_call` of 48 took
-  13.7 million gas. A node grants 50 million by default (geth's `--rpc.gascap`). Where one runs out all the same, that
-  refresh fails and the tracker's next ones ask half as many calls in one, down to 12, for every listing and until the
-  tracker starts again.
+- **What a node must allow.** A listing's head read holds 77 calls of its own in one `eth_call`, 64 of them for the
+  lenders a pool can have. One past the pool's own count reverts at once. The sizes of both directions go in `eth_call`s
+  of at most 48 of their calls each, which name no gas limit, all in one JSON-RPC batch, pinned to one block and under
+  the same overrides. Each opens with the block's own reads, and where one is refused or ran in another block the whole
+  read fails, so no side is shown with sizes missing. A credit listing asks up to three calls a size: 45 sizes and 135
+  calls on the tests' listing of one level a side, some 75 and 225 with the most levels a side can have (17). That is 3
+  to 5 `eth_call`s for each block sampled, of about 40 to 70 kB of calldata together. A batch holds at most 50 requests,
+  and a larger one goes in several at once. On a copy of BNB Chain with new loans open at Venus on both sides, the
+  dearest `eth_call` of 48 took 13.7 million gas. A node grants 50 million by default (geth's `--rpc.gascap`). Where one
+  runs out all the same, that refresh fails and the tracker's next ones ask half as many calls in one, down to 12, for
+  every listing and until the tracker starts again.
 
 ## Execution and gas
 
@@ -298,8 +299,9 @@ Two execution routes are supported, selected per listing at refresh time:
 Quotes come from the door's `quote`, which answers the gross output the front's fill pays.
 
 **`Gas` is what the swap costs**, for ranking routes: the least a first fill of its kind was measured to use, after
-refunds, rounded down to 5,000. It is the gas of the adapter's call: the transaction's own gas and your router's work
-come on top.
+refunds, rounded down to 5,000. Except for two steps over two kinds of lender, that is at the lender's first use or on
+the live pools: a later fill at a lender used before can cost up to about a tenth less. It is the gas of the adapter's
+call: the transaction's own gas and your router's work come on top.
 
 **`SwapInfo.GasLimit` is the gas to give the swap.** Read it with `GasLimit(swapInfo)`, which answers 0 for another
 source's swap, and for the map a `SwapInfo` is once it went through JSON: read its `gasLimit` field there. A fill needs
@@ -347,9 +349,9 @@ there.
 
 The pool reads its lenders first where the output at the upper edge of its price band would pass its own tokens.
 `swapSteps` says so for each size (path 2), so the tracker holds no width of the band. It doesn't say which lender, so
-the dearest one counts, and one that can't be read counts as Venus. Where the pool can use no lender on that side
-(`maxPoolSteps` 0) it reads none. At Morpho Blue the read isn't charged: such a swap cost 291,621 on Base. A pool with
-safety hooks is charged as one that reads its lender.
+the least of their figures is charged, and Venus's where one of them can't be read or isn't known. Where the pool can
+use no lender on that side (`maxPoolSteps` 0) it reads none. At Morpho Blue the read isn't charged: such a swap cost
+291,621 on Base. A pool with safety hooks is charged as one that reads its lender.
 
 **What one lender step costs**, by its operation and its lender:
 
@@ -393,7 +395,16 @@ Elsewhere:
 | Release collateral | Add to a loan | | | 2,465,000 |
 | Repay in full | Add to a loan | | | 2,120,000 |
 
-Any other two are charged the dearer one alone and 115,000. That is a least figure: every pair measured costs more.
+On a pair with both Morpho Blue and Aave V3, on every chain:
+
+| First step | Second step | Morpho Blue, then Aave V3 | Aave V3, then Morpho Blue |
+|---|---|---:|---:|
+| Repay in full | First loan | 1,025,000 | 945,000 |
+| Release collateral | First loan | 1,115,000 | 955,000 |
+| First loan | First loan | 1,155,000 | 1,215,000 |
+| Repay in full | Repay in full | 875,000 | 880,000 |
+
+Any other two are charged the dearer one alone and 115,000.
 
 **The limit is one a direction**, by the open lenders that lend one of the listing's two tokens against the other,
 either way. Every size carries it, those paid from the pool's own tokens included: the front picks how it fills as the
@@ -406,10 +417,16 @@ fill lands, and where another fill takes those tokens first, this one comes to b
 | Aave V3 | 1,760,000 | a pledge freed, then a first loan: 1,594,587 |
 | Lista | 3,400,000 | reckoned: twice its dearest step, 1,542,323 |
 | Aave V4 | 3,560,000 | reckoned: twice its dearest step, a quarter over Aave V3's |
-| Venus, two kinds, a lender that isn't known, Morpho Blue with price proofs, or a list that can't be read | 4,940,000 | Venus, a pledge freed, then a first loan: 4,485,141 |
+| Venus, a lender that isn't known, Morpho Blue with price proofs, or a list that can't be read | 4,940,000 | Venus, a pledge freed, then a first loan: 4,485,141 |
 
 Each is that need and a tenth. It holds two steps whether or not the pool takes them today, so a pool that lends one way
 has the same limit as one that lends both ways, and one that begins to asks for no change here.
+
+A listing with lenders of several kinds has the highest of their limits, and the reads below on top: with Morpho Blue
+and Aave V3 2,050,000 to 2,520,000, by which of them lend which token. On a copy of Base, fills there needed 1,339,049
+with one lender each way, 1,478,063 with both on one side and 1,651,353 with both on both sides. With Lista the need is
+reckoned, at 3,084,646. Only the listing's own two tokens count. What the pool's other pairs use changes neither the
+limit nor `Gas`, but for a safety hook's part of the limit.
 
 **On top come:**
 
@@ -417,14 +434,15 @@ has the same limit as one that lends both ways, and one that begins to asks for 
 |---|---:|---:|---|
 | A fee door | 50,000 | 60,000 | 50,124 to 50,396 measured |
 | Lenders a step doesn't use: all of both pairs together, less the cheapest one once a pair | | 90,000 at Morpho Blue, 380,000 at Aave V3, 850,000 at Lista or Aave V4, 1,370,000 at any other | reckoned: what its read adds to a swap from the pool's own tokens |
-| A safety hook | | 330,000, or 1,100,000 where a lender of the pool is one of the largest limit above, or isn't read | reckoned: a hook may read what every lender holds. 211,309 measured on a fork with one |
+| A safety hook | | 330,000, or 1,100,000 where a lender of the pool is one of the largest limit above, or isn't read, or the pool has more than eight | reckoned: a hook may read what every lender holds. 211,309 measured on a fork with one |
 | Each further safety hook | | 110,000 | 342,433 measured on a fork with three in all |
 | A tokenized stock's asset module | | 160,000 | reckoned: the front gives its checks 100,000 at most |
 
 A step's own limit holds one lender a pair, of the step's kind. So a pool with one lender each way, both of one kind,
-adds nothing. The hooks' and the stock's figures (`Extra.limitOver`) stand on the high side. What they and the further
-lenders' reads cost isn't in `Gas`. **A pool with a hook, a stock or a Lista lender isn't for a router whose comparison
-doesn't read the limit yet.**
+adds nothing. A lender that a step reads beside its own is in the limit and not in the charge, so a swap on a pair with
+several lenders can cost more than it is charged. The hooks' and the stock's figures (`Extra.limitOver`) stand on the
+high side, and what they cost isn't in `Gas`. **A pool with a hook, a stock or a Lista lender isn't for a router whose
+comparison doesn't read the limit yet.**
 
 The tracker reads the pool's `safetyHooks()` and lenders and the pair's asset-module bit at each refresh, so a new pool,
 pair, price source, chain, lender, hook or stock asks for no setting and no change here.
@@ -445,9 +463,9 @@ is tokens it does not spend, and it borrows.
 
 What can need more than its limit:
 
-- **What is only reckoned**, as marked above and in `gas_test.go`: any two steps at Lista, Aave V4, a lender that isn't
-  known, safety hooks and tokenized stocks among them. Venus beside Lista on one pair wasn't measured, and has the limit
-  of Venus alone and what the further one's read can take.
+- **What is only reckoned**, as marked above and in `gas_test.go`: any two steps at Lista, or at lenders of two
+  kinds but for Morpho Blue and Aave V3, Aave V4, a lender that isn't known, safety hooks and tokenized stocks among
+  them.
 - **A fenced lender beside an open one of its pair.** Where the pair has a debt cap, a loan reads the fenced one's debt
   too, which the limit doesn't hold.
 - **Chains.** The fills were measured on Ethereum, on copies of BNB Chain and on Base's state. On Arbitrum One two fills
@@ -518,17 +536,16 @@ A listing with a credit mode fills inside its pool's custody where that fills it
 pool's credit route, which may borrow the token it pays out. The door's `quote` answers what either fill pays and the
 adapter fills both; the gas differs several times over, so each size is charged by how it fills (Execution and gas).
 
-- The tracker reads `venueCount()` and up to eight `venueInfo` entries. It matches the pair in either
-  direction. Loans and repayments count only live, unfenced lenders without bad debt. Only their
-  kinds set the gas limit.
-- A loan size needs a readable count of at most eight and an eligible lender at each original venue ID named by the
-  plan. An unreadable slot rules out sizes that name it. Lista (Moolah, kind 3) gives no loan under a least size, about
-  15 dollars: a pool that answers `swapSteps` refuses such a size in its own quote, so it is left out and the larger
-  ones stand, and on a pool that does not answer it a Lista lender rules out every routed size. So do two lenders
-  offering new loans on the same pair ID there, and an entry that can't be read. A pool that answers it names each
-  size's lender, so both are quoted, and a loan split between them where bit 254 is set in that direction. Sizes that
-  only the second one gives can stay unquoted, where no size a refresh asks falls among them. Direct custody remains
-  available.
+- The tracker reads `venueCount()` and the `venueInfo` of all 64 lenders a pool can have. It matches the pair in either
+  direction. Loans and repayments count only live, unfenced lenders without bad debt. Only their kinds set the gas
+  limit.
+- A loan size needs a readable count and an eligible lender at each original venue ID named by the plan. An unreadable
+  slot rules out sizes that name it. Lista (Moolah, kind 3) gives no loan under a least size, about 15 dollars: a pool
+  that answers `swapSteps` refuses such a size in its own quote, so it is left out and the larger ones stand, and on a
+  pool that does not answer it a Lista lender rules out every routed size. So do two lenders offering new loans on the
+  same pair ID there, and an entry that can't be read. A pool that answers it names each size's lender, so both are
+  quoted, and a loan split between them where bit 254 is set in that direction. Sizes that only the second one gives can
+  stay unquoted, where no size a refresh asks falls among them. Direct custody remains available.
 - The tracker skips a size whose number of lender steps or charge changes across the quote window, and quotes nothing
   between the sizes beside it.
 - **Credit mode 3** also routes what the custody holds, at a fraction of a route's gas, and is not quoted.

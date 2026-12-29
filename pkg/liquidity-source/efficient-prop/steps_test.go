@@ -1529,7 +1529,7 @@ func TestMultiLenderSingleDirectionUnlockStrict(t *testing.T) {
 	g, kinds = routableLenders([][]byte{count, morphoA, moolahB}, 0, 1, multi, 0)
 	assert.Equal(t, gasOther, g, "the dearest of the two")
 	assert.Equal(t, []uint8{0, lenderMoolah}, kinds)
-	assert.Equal(t, gasListaOwnRead, multi.ownRead[0], "the dearest of the two")
+	assert.Equal(t, gasOwnRoute, multi.ownRead[0], "the least of the two")
 	assert.False(t, multi.incomplete[0])
 	assert.Zero(t, routable([][]byte{count, morphoA, moolahB}, 0, 1), "a pool that answers no swapSteps")
 
@@ -2111,6 +2111,70 @@ func TestTwoStepCrossingEndToEnd(t *testing.T) {
 	})
 }
 
+// A pool can have 64 lenders. A listing is quoted by those of its own two tokens, wherever they stand among them: each
+// step is charged by its own lender's kind, and the limit is the higher of theirs and the dearer read.
+func TestAPairsLendersAreReadWhereverTheyStand(t *testing.T) {
+	const morpho, aave = lenderMorphoBlue, lenderAaveV3
+	for _, c := range []struct {
+		name                  string
+		lenders               int
+		back, loan            uint8 // the places of the one that is paid back and of the one that lends
+		backKind, loanKind    uint8
+		wholeBack, first, two int64
+	}{
+		{"14, the pair's past the eighth", 14, 9, 12, morpho, aave, 495_000, 775_000, 1_025_000},
+		{"the same, the other way round", 14, 12, 9, aave, morpho, 710_000, 560_000, 945_000},
+		{"14, the pair's first", 14, 0, 1, morpho, aave, 495_000, 775_000, 1_025_000},
+		{"64, one of the pair's last", 64, 63, 2, aave, morpho, 710_000, 560_000, 945_000},
+		{"no other", 2, 0, 1, morpho, aave, 495_000, 775_000, 1_025_000},
+		{"no other, the other way round", 2, 0, 1, aave, morpho, 710_000, 560_000, 945_000},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			lenders := make([]fakeLender, c.lenders)
+			for i := range lenders {
+				lenders[i] = []fakeLender{{0, 2, morpho}, {2, 1, aave}, {2, 3, morpho}, {3, 2, aave}}[i%4]
+			}
+			lenders[c.back], lenders[c.loan] = fakeLender{1, 0, c.backKind}, fakeLender{0, 1, c.loanKind}
+			ch := creditChain()
+			lentBy(ch, lenders...)
+			ch.swapStepsAt = func(_ common.Address, in, _ common.Address, x *big.Int, _, _ uint64) (bool, *big.Int) {
+				back := stepDesc{stepOpRepayFullAndFree, c.backKind, c.back}
+				loan := stepDesc{stepOpBorrowFirst, c.loanKind, c.loan}
+				switch {
+				case x.Sign() == 0:
+					return true, capOnlyWord(false, true, 2)
+				case in != testWETH || x.Cmp(big.NewInt(2e18)) <= 0:
+					return true, ownCoinsWord(false, true, 2, stepPathCustody)
+				case x.Cmp(big.NewInt(3e18)) <= 0:
+					return true, oneStepWord(false, true, 2, back)
+				case x.Cmp(big.NewInt(4e18)) <= 0:
+					return true, twoStepWord(false, true, 2, back, loan, big.NewInt(3e18))
+				}
+				return true, oneStepWord(false, true, 2, loan)
+			}
+			credit := extraOf(t, creditSettled(t, ch)).Credit
+			require.NotNil(t, credit)
+			assert.Equal(t, [2]int64{2_050_000, 2_050_000}, *credit.Limit)
+			require.NotNil(t, credit.StepGas)
+			seen := map[int64]bool{}
+			for k, p := range credit.Ladders[0] {
+				want := c.first
+				switch x := p[0].Uint64(); {
+				case x <= 2e18:
+					want = gasCustody
+				case x <= 3e18:
+					want = c.wholeBack
+				case x <= 4e18:
+					want = c.two
+				}
+				assert.Equal(t, want, credit.StepGas[0][k], "size %s", p[0])
+				seen[want] = true
+			}
+			assert.Len(t, seen, 4, "sizes of each kind")
+		})
+	}
+}
+
 // 2-lender single-direction borrow split (Lender A -> Lender B on same pairId) with mixed kinds (Morpho + Venus)
 // verifies CAP_MULTI_LENDER_PAIR unlock, per-rung gas, and the largest GasLimit.
 func TestTwoLenderTwoStepSplitEndToEnd(t *testing.T) {
@@ -2418,6 +2482,40 @@ func TestTwoStepCheapFillOffOwnSwapAndPath2ToTwoStep(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, gasOwnRoute, inPath2.Gas)
 	assert.False(t, inPath2.SwapInfo.(SwapInfo).Routed)
+}
+
+// A swap from the pool's own tokens behind a lender's read doesn't say which lender was read: the least of their figures
+// is charged, and Venus's where one of them isn't known or can't be read.
+func TestTheLeastOfSeveralLendersReadsIsCharged(t *testing.T) {
+	const morpho, aave, unread = lenderMorphoBlue, lenderAaveV3, 255
+	for name, c := range map[string]struct {
+		kinds []uint8
+		want  int64
+	}{
+		"Morpho Blue and Aave V3":     {[]uint8{morpho, aave}, gasOwnRoute},
+		"Aave V3 and Venus":           {[]uint8{aave, lenderVenus}, gasAaveOwnRead},
+		"Aave V3 and Venus's 24":      {[]uint8{aave, 24}, gasAaveOwnRead},
+		"Aave V3's 7 and Lista":       {[]uint8{7, lenderMoolah}, gasAaveOwnRead},
+		"Lista and Venus's 31":        {[]uint8{lenderMoolah, 31}, gasListaOwnRead},
+		"Morpho Blue and one unknown": {[]uint8{morpho, 40}, gasVenusOwnRead},
+		"Aave V3 and Euler":           {[]uint8{aave, 32}, gasVenusOwnRead},
+		"Aave V3 and one not read":    {[]uint8{aave, unread}, gasVenusOwnRead},
+	} {
+		for other := range uint8(2) { // both for one token, or one for each
+			views := [][]byte{packOut(fakePoolABI, "venueCount", big.NewInt(int64(len(c.kinds)))), nil, nil}
+			for i, kind := range c.kinds {
+				if kind != unread {
+					views[1+i] = fakeLender{uint8(i) * other, 1 - uint8(i)*other, kind}.info()
+				}
+			}
+			for range 2 {
+				views[1], views[2] = views[2], views[1] // in either order
+				steps := &stepRead{}
+				routableLenders(views, 0, 1, steps, 0)
+				assert.Equal(t, c.want, steps.ownRead[0], name)
+			}
+		}
+	}
 }
 
 // Near the end of its own tokens a pool reads its lenders before it pays from them (path 2), and is charged for it.

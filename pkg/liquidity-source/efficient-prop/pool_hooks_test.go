@@ -442,21 +442,22 @@ func TestAHooksLimitHoldsWhatEveryLenderCanTake(t *testing.T) {
 		lenders [][]byte
 		want    int64
 	}{
-		"none":                                 {answers(0), 330_000},
-		"Morpho Blue":                          {one(lenderMorphoBlue), 330_000},
-		"Aave V3":                              {one(15), 330_000},
-		"Lista":                                {one(lenderMoolah), 330_000},
-		"Aave V4":                              {one(lenderAaveV4), 330_000},
-		"Venus":                                {one(lenderVenus), 1_100_000},
-		"Venus, fenced":                        {fenced, 1_100_000},
-		"the last of eight":                    {answers(8, append(slices.Repeat([]fakeLender{{0, 1, 0}}, 7), fakeLender{0, 1, 24})...), 1_100_000},
-		"Morpho Blue with proofs":              {one(lenderMorphoProof), 1_100_000},
-		"one that isn't known":                 {one(40), 1_100_000},
-		"a record unread":                      {unread, 1_100_000},
-		"a record a word short":                {short, 1_100_000},
-		"the count unread":                     {append([][]byte{nil}, one(0)[1:]...), 1_100_000},
-		"nine, the first eight at Morpho Blue": {answers(9, slices.Repeat([]fakeLender{{0, 1, 0}}, 8)...), 1_100_000},
-		"nothing read":                         {nil, 1_100_000},
+		"none":                    {answers(0), 330_000},
+		"Morpho Blue":             {one(lenderMorphoBlue), 330_000},
+		"Aave V3":                 {one(15), 330_000},
+		"Lista":                   {one(lenderMoolah), 330_000},
+		"Aave V4":                 {one(lenderAaveV4), 330_000},
+		"Venus":                   {one(lenderVenus), 1_100_000},
+		"Venus, fenced":           {fenced, 1_100_000},
+		"the last of eight":       {answers(8, append(slices.Repeat([]fakeLender{{0, 1, 0}}, 7), fakeLender{0, 1, 24})...), 1_100_000},
+		"Morpho Blue with proofs": {one(lenderMorphoProof), 1_100_000},
+		"one that isn't known":    {one(40), 1_100_000},
+		"a record unread":         {unread, 1_100_000},
+		"a record a word short":   {short, 1_100_000},
+		"the count unread":        {append([][]byte{nil}, one(0)[1:]...), 1_100_000},
+		"eight at Morpho Blue":    {answers(8, slices.Repeat([]fakeLender{{0, 1, 0}}, 8)...), 330_000},
+		"nine at Morpho Blue":     {answers(9, slices.Repeat([]fakeLender{{0, 1, 0}}, 9)...), 1_100_000},
+		"nothing read":            {nil, 1_100_000},
 	} {
 		assert.Equal(t, c.want, limitOver(DoorView{}, 1, c.lenders), name)
 		assert.Equal(t, c.want+2*110_000, limitOver(DoorView{}, 3, c.lenders), name)
