@@ -5,8 +5,8 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
-// The executor runs a V4 swap with forceSettleBefore: it pays the input into the PoolManager first,
-// swaps what settle credited, and has take pay the output out. A token's transfer tax therefore
+// For a taxed input (PoolMetaInfo.InputTaxed) the executor runs a V4 swap with forceSettleBefore: it
+// pays the input into the PoolManager first, swaps what settle credited, and has take pay the output. A token's transfer tax therefore
 // cuts the input before the swap (sell tax) and the output after it (buy tax), around the whole of
 // the pool's own math, hooks included: tokentax's pricing around calcAmtOut and calcAmtIn.
 // Consecutive V4 hops run in one batch, where a token between two of them never moves as an ERC-20:

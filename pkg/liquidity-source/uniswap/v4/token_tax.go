@@ -13,7 +13,7 @@ import (
 )
 
 // noTokenTaxHooks are the uniswap-v4 hooks whose swaps the executor does not run through its V4
-// batch, which settles the input before swapping: their own functions transfer the tokens another
+// batch, which settles a taxed input before swapping: their own functions transfer the tokens another
 // way (HyFi's swapExactInDirect, Angstrom's adapter), which the tax pricing does not model.
 var noTokenTaxHooks = []string{valueobject.ExchangeUniswapV4HyFiProp, valueobject.ExchangeUniswapV4Angstrom}
 
