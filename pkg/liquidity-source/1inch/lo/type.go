@@ -228,7 +228,7 @@ func (o *Order) SetRemainingMakerAmount(rpcValue *uint256.Int) {
 }
 
 func (o *Order) SetMakerBalance(rpcValue *uint256.Int) {
-	o.MakerBalance = lo.CoalesceOrEmpty(rpcValue)
+	o.MakerBalance = lo.CoalesceOrEmpty(rpcValue, new(uint256.Int)) // unknown counts as empty, see IsValid
 }
 
 func (o *Order) IsValid() bool {
