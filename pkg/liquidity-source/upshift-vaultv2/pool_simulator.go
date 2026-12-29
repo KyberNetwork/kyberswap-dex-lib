@@ -163,13 +163,28 @@ func gasOf(vault string) int64 {
 		return gasHLPe
 	case sentUSDVault:
 		return gasSentUSD
+	case upXRPVault:
+		return gasUpXRP
+	case upUSDVault:
+		return gasUpUSD
+	case sentDUSDCVault:
+		return gasSentDUSDC
+	case sentCoreVault:
+		return gasSentCore
 	}
 	return defaultGas
 }
 
 func redeemGasOf(vault string) int64 {
-	if vault == sentUSDVault {
-		return gasRedeemSentUSD
+	switch vault {
+	case upXRPVault:
+		return gasRedeemUpXRP
+	case upUSDVault:
+		return gasRedeemUpUSD
+	case sentDUSDCVault:
+		return gasRedeemSentDUSDC
+	case sentCoreVault:
+		return gasRedeemSentCore
 	}
 	return defaultRedeemGas
 }

@@ -11,15 +11,27 @@ const (
 	gasHLPe     int64 = 106578
 	defaultGas  int64 = 119767
 
-	// sentUSD (ethereum), same method, 10 deposits and 10 instantRedeem() to a fresh receiver. Redemption
-	// is measured on this vault only, so it is also the default.
-	gasSentUSD       int64 = 174680
-	gasRedeemSentUSD int64 = 164252
-	defaultRedeemGas       = gasRedeemSentUSD
+	// Same method, 10 deposits and 10 instantRedeem() to a fresh receiver per vault. sentUSD is the
+	// highest redemption, so it is the default.
+	gasSentUSD         int64 = 174680
+	gasRedeemSentUSD   int64 = 164252
+	gasUpXRP           int64 = 135872
+	gasRedeemUpXRP     int64 = 126981
+	gasUpUSD           int64 = 139633
+	gasRedeemUpUSD     int64 = 131549
+	gasSentDUSDC       int64 = 147822
+	gasRedeemSentDUSDC int64 = 141188
+	gasSentCore        int64 = 147305
+	gasRedeemSentCore  int64 = 137087
+	defaultRedeemGas         = gasRedeemSentUSD
 
-	earnAUSDVault = "0x36edbf0c834591bfdfcac0ef9605528c75c406aa"
-	hlpeVault     = "0x8ffdcd8a96d293f45aa044d10b899f9d71897e8a"
-	sentUSDVault  = "0x74ad2f789ed583dbd141bbdafc673fe1f033718b"
+	earnAUSDVault  = "0x36edbf0c834591bfdfcac0ef9605528c75c406aa"
+	hlpeVault      = "0x8ffdcd8a96d293f45aa044d10b899f9d71897e8a"
+	sentUSDVault   = "0x74ad2f789ed583dbd141bbdafc673fe1f033718b"
+	upXRPVault     = "0xbce5d7414cf39ad41385991cf2434d61252cf512"
+	upUSDVault     = "0xe7ea85080426e69388ac444b72b6c4c5409d29fc"
+	sentDUSDCVault = "0x27a06bbea7a8af7bcd355299e9d9e753307e9456"
+	sentCoreVault  = "0xd397afacf39353d8b27e396f5fb5e223dd3ab3e9" // plasma
 
 	vaultMethodAsset          = "asset"
 	vaultMethodLP             = "lpTokenAddress"
