@@ -70,6 +70,8 @@ type Extra struct {
 type StaticExtra struct {
 	PriceFeedIds    [2]common.Hash `json:"pf,omitempty"`
 	PriceOracle     string         `json:"po,omitempty"`
+	PythContract    string         `json:"py,omitempty"` // Pyth-compatible contract the oracle gateway reads
+	UnderlyingPyth  string         `json:"up,omitempty"` // real Pyth behind PythContract; same address if there is no adapter
 	PairConfig      string         `json:"pc,omitempty"`
 	QuoteTokenIndex uint8          `json:"qi,omitempty"`
 	LastUpdated     int64          `json:"lu,omitempty"`

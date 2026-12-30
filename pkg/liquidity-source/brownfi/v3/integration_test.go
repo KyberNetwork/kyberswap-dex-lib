@@ -4,9 +4,11 @@ import (
 	"context"
 	"math/big"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -146,4 +148,76 @@ func TestIntegration_CalcAmountOut(t *testing.T) {
 	// AMM formula is scale-invariant: same priceOut/priceIn ratio → same amountOut.
 	// Divergence here = USDC Pyth price differs between our fetch and on-chain cache.
 	t.Logf("priceOut relative delta: %.6f%%", float64(diffOut.Int64())/float64(onChainPriceOut.ToBig().Int64())*100)
+}
+
+// TestIntegration_AdapterPrices compares quoted prices with getSwapPrices for pools whose feeds BrownFi serves from
+// RedStone or Hypercore. One eth_call pushes the update data then reads the price, as a swap does.
+func TestIntegration_AdapterPrices(t *testing.T) {
+	if os.Getenv("CI") != "" {
+		t.Skip("skipping integration test in CI")
+	}
+	pythABI, err := abi.JSON(strings.NewReader(`[{"name":"updatePriceFeeds","type":"function","stateMutability":"payable",
+		"inputs":[{"name":"d","type":"bytes[]"}],"outputs":[{"type":"uint256"}]}]`))
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, rpc, factory, wrapper, pool, token0, token1 string
+		dec0, dec1                                        uint8
+		chainID                                           valueobject.ChainID
+	}{
+		{"berachain WBERA/HONEY", "https://rpc.berachain.com", factoryAddr, "0xCCa5E9b5CC10fF21C880B6eBE96F537ae371F58C",
+			"0x3e0fd2ce4d5b7e5f6c34e26c48a2dbd9f8d7d88c", "0x6969696969696969696969696969696969696969",
+			"0xfcbd14dc51f0a4d49d5e53c2e0950e0bc26d0dce", 18, 18, valueobject.ChainIDBerachain},
+		{"hyperevm WHYPE/USDT0", "https://rpc.hyperliquid.xyz/evm", "0x6A4Bd89709b67eC846F02cF9E95A0dd2Fb515720",
+			"0x939105caDd47A995f683C40a0e3abB612Ce5fE81", "0x91ab7159210b8a79dadb486a0ad1e03ff786e151",
+			"0x5555555555555555555555555555555555555555", "0xb8ce59fc3717ada4c02eadf9682a9e934f625ebb", 18, 6,
+			valueobject.ChainIDHyperEVM},
+		{"robinhood WETH/USDG", "https://rpc.mainnet.chain.robinhood.com", "0x831880Bd3b331249DF63bacC6e21495e5e8f1eAA",
+			"0x8678b0C38EdaF88e8613B49Fee67B3d81175e7F6", "0x9fae770e44e64f22b4fd5c2974a78f067640c90b",
+			"0x0bd7d308f8e1639fab988df18a8011f41eacad73", "0x5fc5360d0400a0fd4f2af552add042d716f1d168", 18, 6,
+			valueobject.ChainIDRobinhood},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rpcClient := ethrpc.New(tc.rpc)
+			rpcClient.SetMulticallContract(common.HexToAddress(mc3Addr))
+			cfg := &Config{DexID: DexType, ChainID: tc.chainID, FactoryAddress: tc.factory, Multicall3: mc3Addr}
+			cfg.Pyth.Urls = []string{"https://api.brownfi.io/pyth/v2/updates/price/latest"}
+			tracker, err := NewPoolTracker(cfg, rpcClient)
+			require.NoError(t, err)
+			updated, err := tracker.GetNewPoolState(context.Background(), entity.Pool{
+				Address: tc.pool, Exchange: DexType, Type: DexType,
+				Tokens: []*entity.PoolToken{{Address: tc.token0, Decimals: tc.dec0, Swappable: true},
+					{Address: tc.token1, Decimals: tc.dec1, Swappable: true}},
+				Reserves: []string{"0", "0"}, Extra: "{}",
+			}, pool.GetNewPoolStateParams{})
+			require.NoError(t, err)
+			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: updated, ChainID: tc.chainID})
+			require.NoError(t, err)
+
+			for indexOut := range 2 {
+				var unused *big.Int // ethrpc needs an output; the call returns nothing, so it is reported as failed
+				var onChain struct{ SPrice0, SPrice1, PythPrice0, PythPrice1, AmmPrice, AdjPrice *big.Int }
+				out := [2]*big.Int{big.NewInt(int64(1 - indexOut)), big.NewInt(int64(indexOut))}
+				_, err := rpcClient.NewRequest().SetContext(context.Background()).
+					AddCall(&ethrpc.Call{ABI: pythABI, Target: tc.wrapper, Method: "updatePriceFeeds",
+						Params: []any{sim.PriceUpdateData}}, []any{&unused}).
+					AddCall(&ethrpc.Call{ABI: brownFiV3FactoryABI, Target: tc.factory, Method: factoryMethodGetSwapPrices,
+						Params: []any{common.HexToAddress(tc.pool), sim.reserves[0].ToBig(), sim.reserves[1].ToBig(),
+							tc.dec0, tc.dec1, out[0], out[1]}}, []any{&onChain}).
+					TryBlockAndAggregate()
+				require.NoError(t, err)
+				priceIn, priceOut, _, _, _, simErr := sim.swapContext(indexOut)
+				if onChain.SPrice0 == nil { // on-chain spread is over disThreshold, so the quote must fail too
+					require.Error(t, simErr)
+					continue
+				}
+				require.NoError(t, simErr)
+				f := func(x *big.Int) float64 { v, _ := x.Float64(); return v }
+				chain := [2]float64{f(onChain.SPrice0), f(onChain.SPrice1)}
+				bps := (priceOut.Float64()/priceIn.Float64()/(chain[indexOut]/chain[1-indexOut]) - 1) * 1e4
+				t.Logf("indexOut %d: price delta %.4f bps", indexOut, bps)
+				require.InDelta(t, 0, bps, 2) // prices move between the two reads
+			}
+		})
+	}
 }
