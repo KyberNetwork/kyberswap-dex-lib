@@ -36,7 +36,44 @@ func (e *Extra) depositShares(res, amount *uint256.Int) error {
 	return nil
 }
 
-// Reserves reports the deposit headroom in the asset (min of maxDeposit and the cap) and its LP value.
+// redeemAssets ports instantRedeem(): assets = shares*getTotalAssets()/supply (OZ mulDiv, floor),
+// minus the bps fee, floored. The transfer then needs that much idle reference asset in the vault.
+func (e *Extra) redeemAssets(assets, out, shares *uint256.Int) error {
+	r := e.Redeem
+	switch {
+	case r.Paused:
+		return ErrWithdrawalsPaused
+	case e.SenderGated:
+		return ErrSenderGated
+	case shares.IsZero():
+		return ErrZeroAmount
+	case e.Supply.IsZero():
+		return ErrNoSupply
+	case shares.Gt(e.Supply):
+		return ErrInsufficientShr
+	}
+	big256.MulDivDown(assets, shares, e.TotalAssets, e.Supply)
+	if assets.Gt(r.MaxAmount) {
+		return ErrMaxWithdrawal
+	}
+	var fee uint256.Int
+	if _, overflow := fee.MulOverflow(r.FeeBps, assets); overflow {
+		return ErrOverflow
+	}
+	if _, underflow := out.SubOverflow(assets, fee.Div(&fee, big256.UBasisPoint)); underflow {
+		return ErrOverflow
+	}
+	if out.IsZero() {
+		return ErrAmountTooLow
+	}
+	if out.Gt(r.Idle) {
+		return ErrIdleBalance
+	}
+	return nil
+}
+
+// Reserves reports what the vault can pay out: LP value of the deposit headroom (min of maxDeposit
+// and the cap), and for the asset the idle balance if redemption is quoted, else the headroom.
 func (e *Extra) Reserves() (asset, lp uint256.Int) {
 	if e.DepositCap.Gt(e.TotalAssets) {
 		asset.Sub(e.DepositCap, e.TotalAssets)
@@ -46,6 +83,13 @@ func (e *Extra) Reserves() (asset, lp uint256.Int) {
 	}
 	if !e.Valuation.IsZero() {
 		big256.MulDivDown(&lp, &asset, e.Supply, e.Valuation)
+	}
+	if r := e.Redeem; r != nil {
+		if r.Paused {
+			asset.Clear()
+		} else {
+			asset.Set(r.Idle)
+		}
 	}
 	return
 }
