@@ -65,8 +65,8 @@ var (
 	_ = pool.RegisterUseSwapLimit(DexType)
 )
 
-// SwapInfo is a fill's class when it was quoted, whether it is a route charged its lender's figure (one the pool's own
-// swap pays from its balance is not, though the front routes it), and the gas a swap has to be given (GasLimit).
+// SwapInfo is a fill's class when it was quoted, whether it is a size past those that the listing's direct lane or, on a
+// side the front routes whole, the pool's own swap pays (Credit.From), and the gas a swap has to be given (GasLimit).
 type SwapInfo struct {
 	Routed   bool  `json:"routed,omitempty"`
 	GasLimit int64 `json:"gasLimit,omitempty"`

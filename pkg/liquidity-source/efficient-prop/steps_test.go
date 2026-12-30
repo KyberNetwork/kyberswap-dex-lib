@@ -2440,15 +2440,15 @@ func TestGapSizes(t *testing.T) {
 		assert.Equal(t, len(asked) == 4 && high-low > 1, inside, gap)
 	}
 
-	// many gaps add no more than maxGapSizes in one refresh, and none in part
+	// many gaps add no more than 16 sizes in one refresh, and none in part
 	var many []Point
 	var gaps []int
 	for k := range 12 {
 		many = append(many, Point{uint256.NewInt(1000 << k), uint256.NewInt(1000 << k)})
 		gaps = append(gaps, k)
 	}
-	assert.Len(t, gapSizes(many, 0, gaps, nil), maxGapSizes)
-	assert.Len(t, gapSizes(run, 2, []int{3, 3, 3}, nil), maxGapSizes-2)
+	assert.Len(t, gapSizes(many, 0, gaps, nil), 16)
+	assert.Len(t, gapSizes(run, 2, []int{3, 3, 3}, nil), 14)
 }
 
 // On a pool whose cheap fill is off (front routes every size into pool.swap()), gas is selected strictly by
@@ -3483,4 +3483,198 @@ func TestIndependentLenderSlots(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A fill moves the size at which the first of two lender steps ends. The refresh behind it asks the pool where that now
+// is, so it quotes both sides of it, about 1/128 of the size apart. Where the fill took more than half of the second
+// step's part, the pool names no such end at the size asked, and the gap narrows over the next refreshes.
+func TestTheGapBetweenTwoStepsIsNarrowBehindAFill(t *testing.T) {
+	const own int64 = 2e18
+	for _, storage := range []bool{false, true} {
+		t.Run(fmt.Sprintf("in the desk's storage %t", storage), func(t *testing.T) {
+			var bound atomic.Int64
+			bound.Store(4e18)
+			ch := creditChain()
+			if storage {
+				ch = trackedChain()
+			}
+			lentBy(ch, fakeLender{0, 1, lenderMorphoBlue}, fakeLender{1, 0, lenderMorphoBlue})
+			ch.swapStepsAt = func(_ common.Address, in, _ common.Address, x *big.Int, _, _ uint64) (bool, *big.Int) {
+				b := big.NewInt(bound.Load())
+				back := stepDesc{stepOpRepayFullAndFree, lenderMorphoBlue, 1}
+				switch {
+				case x.Sign() == 0:
+					return true, capOnlyWord(false, true, 2)
+				case in != testWETH || x.Cmp(big.NewInt(own)) <= 0:
+					return true, ownCoinsWord(false, true, 2, stepPathCustody)
+				case x.Cmp(b) <= 0:
+					return true, oneStepWord(false, true, 2, back)
+				}
+				return true, twoStepWord(false, true, 2, back, stepDesc{stepOpBorrowFirst, lenderMorphoBlue, 0}, b)
+			}
+			var p entity.Pool
+			var refresh func()
+			if storage {
+				n := ch.node(t, 900)
+				tr, err := NewPoolTracker(testConfig(), n.client())
+				require.NoError(t, err)
+				p = listed(t, n)
+				refresh = func() {
+					p, err = tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+					require.NoError(t, err)
+				}
+			} else {
+				n := builderNode(t, ch, 1234)
+				st := newStateServer(t)
+				st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+				cfg := ethConfig(st.URL)
+				p = ethListed(t, n, cfg)
+				refresh = func() { p = ethTrack(t, n, cfg, p) }
+			}
+			// width is the span without a price about b, in parts of a thousand of b
+			width := func(b int64) int64 {
+				c := extraOf(t, p).Credit
+				require.NotNil(t, c)
+				require.True(t, c.TwoSteps)
+				require.NotNil(t, c.StepGaps)
+				for _, k := range c.StepGaps[0] {
+					lo, hi := c.Ladders[0][k-1][0].ToBig().Int64(), c.Ladders[0][k][0].ToBig().Int64()
+					if lo <= b && b < hi {
+						return (hi - lo) / (b / 1000)
+					}
+				}
+				require.Fail(t, "no gap at the end of the first step")
+				return 0
+			}
+			for range settled {
+				refresh()
+			}
+			assert.LessOrEqual(t, width(4e18), int64(10))
+			for _, b := range []int64{36e17, 41e17, 33e17} {
+				bound.Store(b)
+				refresh()
+				assert.LessOrEqual(t, width(b), int64(10), "one refresh behind a fill that moved it to %d", b)
+			}
+			bound.Store(47e17) // over the size asked, half way from 3.3 to 5
+			refresh()
+			assert.Greater(t, width(47e17), int64(10))
+			for range settled {
+				refresh()
+			}
+			assert.LessOrEqual(t, width(47e17), int64(10))
+		})
+	}
+}
+
+// Own tokens behind a lender's read are charged that lender's read where the next larger size that takes a step names it:
+// it first pays back a loan or frees a pledge there. Before a first loan, and past the last step, nothing names it, and
+// the least of the pool's lenders counts.
+func TestOwnTokensBehindAReadAreChargedByTheLenderThatWasRead(t *testing.T) {
+	const morpho, aave = lenderMorphoBlue, lenderAaveV3 // 0 and 1, and so are their places in the pool
+	read := ownCoinsWord(false, true, 2, stepPathOwnSwapRead)
+	step := func(op, kind uint8) *big.Int { return oneStepWord(false, true, 2, stepDesc{op, kind, kind}) }
+	crossing := twoStepWord(false, true, 2, stepDesc{stepOpRepayFullAndFree, aave, 1},
+		stepDesc{stepOpBorrowFirst, morpho, 0}, big.NewInt(1))
+	for _, c := range []struct {
+		name  string
+		words []*big.Int // nil: the pool refuses the size
+		want  int64      // of the first size
+	}{
+		{"a payback at Aave V3", []*big.Int{read, step(stepOpRepayPartial, aave)}, gasAaveOwnRead},
+		{"a payback at Morpho Blue", []*big.Int{read, step(stepOpRepayFullAndFree, morpho)}, gasOwnRoute},
+		{"a pledge freed at Aave V3", []*big.Int{read, step(stepOpFreeZeroDebtPledge, aave)}, gasAaveOwnRead},
+		{"a payback at Aave V3, then a loan", []*big.Int{read, crossing}, gasAaveOwnRead},
+		{"a first loan at Aave V3", []*big.Int{read, step(stepOpBorrowFirst, aave)}, gasOwnRoute},
+		{"more on a loan at Aave V3", []*big.Int{read, step(stepOpBorrowOwing, aave)}, gasOwnRoute},
+		{"the nearest step counts", []*big.Int{read, step(stepOpBorrowFirst, aave), step(stepOpRepayPartial, aave)}, gasOwnRoute},
+		{"and the nearest that answered", []*big.Int{read, nil, step(stepOpRepayPartial, aave)}, gasAaveOwnRead},
+		{"another size of the same", []*big.Int{read, read, step(stepOpRepayPartial, aave)}, gasAaveOwnRead},
+		{"no larger size", []*big.Int{read}, gasOwnRoute},
+	} {
+		views := lendersOf("M", "A")
+		sr := &stepRead{pool: testPoolA, caps: stepCaps{valid: [2]bool{true, true}, maxPoolSteps: [2]uint8{2, 2},
+			twoWayCross: [2]bool{true, true}}}
+		_, kinds, _ := defaultStepGasTable.routableLenders(views, 0, 1, sr, 0)
+		var points [2][]*big.Int
+		var rets [][]byte
+		for i, w := range c.words {
+			points[0] = append(points[0], big.NewInt(int64(i+1)))
+			var ret []byte
+			if w != nil {
+				ret = common.LeftPadBytes(w.Bytes(), 32)
+			}
+			rets = append(rets, ret)
+		}
+		plans, ok := sr.readStepPlans(&defaultStepGasTable, rets, points)
+		require.True(t, ok[0][0], c.name)
+		assert.Equal(t, c.want, defaultStepGasTable.gasForPlan(plans[0][0], kinds), c.name)
+	}
+}
+
+// What was priced under a head and an answer stands for the next refresh that finds both, unless the node left out one of
+// the pool's or the front's answers and nothing could be quoted: that refresh asks again, and the listing isn't dark until the next head.
+func TestARefreshIsNotHeldWhereAnAnswerWasMissing(t *testing.T) {
+	for _, name := range []string{"poolCodeVersion", "complianceConfig", "safetyHooks", "the front's words"} {
+		ch := creditChain()
+		n := builderNode(t, ch, 1234)
+		st := newStateServer(t)
+		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		cfg := ethConfig(st.URL)
+		p, tr := ethListed(t, n, cfg), ethTracker(t, n, cfg, time.Now())
+		refresh := func() (trips int) {
+			before := n.callTrips()
+			var err error
+			p, err = tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+			require.NoError(t, err)
+			return n.callTrips() - before
+		}
+		quoted := func() bool {
+			e := extraOf(t, p)
+			return len(e.ladders()[0]) > 0
+		}
+		ch.poolAnswer(testPoolA, name, nil)
+		ch.noSloads = name == "the front's words"
+		refresh()
+		assert.False(t, quoted(), name)
+		delete(ch.poolAnswers[testPoolA], name)
+		ch.noSloads = false
+		assert.Positive(t, refresh(), name)
+		assert.True(t, quoted(), "%s: quoted once it answers, at the same head", name)
+		assert.Zero(t, refresh(), "%s: held once all have answered", name)
+	}
+}
+
+// The head read asks the pool's steps in each direction where the last state quotes more than one size past its last gap,
+// and only at a pool whose swaps take two. An answer names the end of the first step only where the size takes both.
+func TestWhereTheHeadReadAsksForTheFirstStepsEnd(t *testing.T) {
+	run := func(sizes ...uint64) (ps []Point) {
+		for _, x := range sizes {
+			ps = append(ps, Point{uint256.NewInt(x), uint256.NewInt(x)})
+		}
+		return ps
+	}
+	state := func(c *Credit) entity.Pool {
+		b, err := json.Marshal(Extra{Credit: c})
+		require.NoError(t, err)
+		return entity.Pool{Extra: string(b)}
+	}
+	ladders := [2][]Point{run(1, 2, 10, 20, 100, 201), run(1, 2, 3)}
+	at := func(c *Credit) [2]*big.Int { return stepsAt(state(c)) }
+	assert.Equal(t, [2]*big.Int{big.NewInt(150), nil},
+		at(&Credit{Ladders: ladders, From: [2]int{2, 3}, StepGaps: &[2][]int{{4}, nil}, TwoSteps: true}))
+	assert.Equal(t, [2]*big.Int{big.NewInt(105), big.NewInt(2)},
+		at(&Credit{Ladders: ladders, From: [2]int{2, 0}, TwoSteps: true}), "no gap between steps yet")
+	assert.Equal(t, [2]*big.Int{}, at(&Credit{Ladders: ladders, From: [2]int{2, 3}, StepGaps: &[2][]int{{4}, nil}}))
+	assert.Equal(t, [2]*big.Int{}, at(nil))
+	assert.Equal(t, [2]*big.Int{}, stepsAt(entity.Pool{}))
+
+	back := stepDesc{stepOpRepayFullAndFree, lenderMorphoBlue, 0}
+	two := twoStepWord(false, true, 2, back, stepDesc{stepOpBorrowFirst, lenderMorphoBlue, 1}, big.NewInt(150))
+	one := new(big.Int).Or(oneStepWord(false, true, 2, back), new(big.Int).Lsh(big.NewInt(150), stepShiftBoundIn))
+	word := func(w *big.Int) []byte { return common.LeftPadBytes(w.Bytes(), 32) }
+	both := [2]*big.Int{big.NewInt(160), big.NewInt(140)}
+	assert.Equal(t, [2]*big.Int{big.NewInt(150), nil}, stepBounds([][]byte{word(two), word(one)}, both))
+	assert.Equal(t, [2]*big.Int{nil, big.NewInt(150)}, stepBounds([][]byte{nil, word(two)}, both), "one that didn't answer")
+	assert.Equal(t, [2]*big.Int{nil, big.NewInt(150)}, stepBounds([][]byte{word(two)}, [2]*big.Int{nil, both[1]}))
+	assert.Equal(t, [2]*big.Int{}, stepBounds(nil, both))
 }
