@@ -245,6 +245,7 @@ func TestFewSizesGiveTheStateOfAllSizes(t *testing.T) {
 				few, setFew = c.rig(t)
 				all, setAll = c.rig(t)
 			})
+			t.Parallel() // behind the rigs, whose building must not cross a second
 			all.ch.poolAnswer(testPoolA, "safetyHooks", packOut(fakePoolABI, "safetyHooks", []common.Address{testHook}))
 			alike := true
 			for k := range c.States {
