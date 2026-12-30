@@ -28,11 +28,12 @@ type Hook struct {
 	// Factory is the strategy token's factory when that factory can restrict routers, the zero address when it
 	// can't, and nil until it is read. Which of these it is never changes.
 	Factory *common.Address `json:"fa,omitempty"`
-	// RouterRestrict is the factory's routerRestrict(), which its owner can switch at any time.
+	// RouterRestrict is whether the factory restricts routers and hasn't listed Config.Executor. Its owner can
+	// change either at any time.
 	RouterRestrict bool `json:"rR,omitempty"`
 }
 
-var ErrRouterRestricted = errors.New("nftstrat: token transfers are restricted to listed routers")
+var ErrRouterRestricted = errors.New("nftstrat: token transfers are restricted to listed routers and the executor is not one")
 
 var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv4.Hook {
 	hook := &Hook{Hook: &uniswapv4.BaseHook{Exchange: valueobject.ExchangeUniswapV4NftStrategy}}
@@ -80,35 +81,45 @@ func (h *Hook) trackFee(ctx context.Context, param *uniswapv4.HookParam) {
 	}
 }
 
-// trackRouterRestrict reads the token factory's routerRestrict() on every refresh. Tokens whose factory has no such
-// switch are asked once.
+// trackRouterRestrict reads on every refresh whether the token factory restricts routers and lists the executor.
+// Tokens whose factory has no such switch are asked once.
 func (h *Hook) trackRouterRestrict(ctx context.Context, param *uniswapv4.HookParam) error {
-	read := func(target, method string, out any) (bool, error) {
-		resp, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).
-			SetOverrides(param.Overrides).AddCall(&ethrpc.Call{
-			ABI:    strategyABI,
-			Target: target,
-			Method: method,
-		}, []any{out}).TryAggregate()
-		if err != nil {
-			return false, err
-		}
-		return resp.Result[0], nil
+	newRequest := func() *ethrpc.Request {
+		return param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).
+			SetOverrides(param.Overrides)
 	}
 
 	var factory common.Address
 	if h.Factory != nil {
 		factory = *h.Factory
-	} else if _, err := read(param.Pool.Tokens[1].Address, "factory", &factory); err != nil {
+	} else if _, err := newRequest().AddCall(&ethrpc.Call{
+		ABI:    strategyABI,
+		Target: param.Pool.Tokens[1].Address,
+		Method: "factory",
+	}, []any{&factory}).TryAggregate(); err != nil {
 		return err
 	}
 
 	if factory != (common.Address{}) {
-		var restrict bool
-		if ok, err := read(hexutil.Encode(factory[:]), "routerRestrict", &restrict); err != nil {
+		var restrict, listed bool
+		target := hexutil.Encode(factory[:])
+		req := newRequest().AddCall(&ethrpc.Call{
+			ABI:    strategyABI,
+			Target: target,
+			Method: "routerRestrict",
+		}, []any{&restrict})
+		if common.IsHexAddress(param.Cfg.Executor) {
+			req.AddCall(&ethrpc.Call{
+				ABI:    strategyABI,
+				Target: target,
+				Method: "listOfRouters",
+				Params: []any{common.HexToAddress(param.Cfg.Executor)},
+			}, []any{&listed})
+		}
+		if resp, err := req.TryAggregate(); err != nil {
 			return err
-		} else if ok {
-			h.RouterRestrict = restrict
+		} else if resp.Result[0] {
+			h.RouterRestrict = restrict && !listed
 		} else if h.Factory == nil {
 			factory = common.Address{}
 		}
@@ -117,10 +128,9 @@ func (h *Hook) trackRouterRestrict(ctx context.Context, param *uniswapv4.HookPar
 	return nil
 }
 
-// AfterSwap also refuses both directions while the factory restricts routers: the token then reverts with
-// NotValidRouter on any transfer between two addresses the factory hasn't listed, except out of the PoolManager. A
-// contract that swaps for a user can neither pull the token from them nor send it to them. A swapping contract that
-// the factory did list is refused too, as the simulator doesn't know which contract will swap.
+// AfterSwap also refuses both directions while the factory restricts routers and hasn't listed the executor: the
+// token then reverts with NotValidRouter on any transfer between two addresses the factory hasn't listed, except out
+// of the PoolManager, so the executor can neither receive the token from the user nor send it to them.
 func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
 	if h.RouterRestrict {
 		return nil, ErrRouterRestricted

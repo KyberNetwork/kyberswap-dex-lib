@@ -22,5 +22,22 @@
         "type": "bool"
       }
     ]
+  },
+  {
+    "name": "listOfRouters",
+    "type": "function",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "internalType": "address",
+        "type": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "internalType": "bool",
+        "type": "bool"
+      }
+    ]
   }
 ]

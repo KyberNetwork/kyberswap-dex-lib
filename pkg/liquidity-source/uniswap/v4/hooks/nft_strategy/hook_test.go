@@ -29,6 +29,7 @@ var (
 	strategy = common.HexToAddress("0x9ebf91b8d6ff68aa05545301a3d0984eaee54a03")
 	factory  = common.HexToAddress("0xa1a196b5be89be04a2c1dc71643689ce013c22e5")
 	hookAddr = common.HexToAddress("0xe3C63A9813Ac03BE0e8618B627cb8170cfA468c4")
+	executor = common.HexToAddress("0x00000000000000000000000000000000000000ee")
 )
 
 func apestrSim(t *testing.T, hookExtra string) *uniswapv4.PoolSimulator {
@@ -78,11 +79,13 @@ func TestRouterRestrictRefusesBothDirections(t *testing.T) {
 	}
 }
 
-// chain answers the calls Track makes. A nil factory or restrict is a call that reverts.
+// chain answers the calls Track makes. A nil factory, restrict or listed is a call that reverts.
 type chain struct {
 	t        *testing.T
 	factory  *common.Address
 	restrict *bool
+	listed   *bool  // whether the factory lists executor
+	executor string // Config.Executor
 	down     bool
 	calls    []string
 }
@@ -145,6 +148,14 @@ func (c *chain) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				out, err := m.Outputs.Pack(*c.restrict)
 				require.NoError(c.t, err)
 				res.Success, res.ReturnData = true, out
+			case m.Name == "listOfRouters" && c.listed != nil:
+				require.Equal(c.t, *c.factory, cl.Target)
+				in, err := m.Inputs.Unpack(cl.CallData[4:])
+				require.NoError(c.t, err)
+				require.Equal(c.t, executor, in[0])
+				out, err := m.Outputs.Pack(*c.listed)
+				require.NoError(c.t, err)
+				res.Success, res.ReturnData = true, out
 			}
 		}
 		results = append(results, res)
@@ -165,7 +176,8 @@ func (c *chain) track(stored json.RawMessage) (json.RawMessage, error) {
 	defer srv.Close()
 	var p entity.Pool
 	require.NoError(c.t, json.Unmarshal([]byte(apestrPool), &p))
-	param := &uniswapv4.HookParam{RpcClient: ethrpc.New(srv.URL), Pool: &p, HookExtra: uniswapv4.HookExtra(stored)}
+	param := &uniswapv4.HookParam{Cfg: &uniswapv4.Config{Executor: c.executor}, RpcClient: ethrpc.New(srv.URL),
+		Pool: &p, HookExtra: uniswapv4.HookExtra(stored)}
 	hook, ok := uniswapv4.GetHook(hookAddr, param)
 	require.True(c.t, ok)
 	c.calls = nil
@@ -217,6 +229,34 @@ func TestTrackFollowsRouterRestrict(t *testing.T) {
 	h, _ = c.mustTrack(nil)
 	assert.True(t, h.RouterRestrict)
 	assert.NotZero(t, h.DeploymentTime)
+}
+
+func TestTrackFollowsExecutorListing(t *testing.T) {
+	t.Parallel()
+	on, off := true, false
+	c := &chain{t: t, factory: &factory, restrict: &on, listed: &off, executor: executor.Hex()}
+
+	h, raw := c.mustTrack(json.RawMessage(`{}`))
+	assert.True(t, h.RouterRestrict)
+	assert.Equal(t, []string{"factory", "routerRestrict", "listOfRouters"}, c.calls)
+
+	// the factory owner lists the executor, then removes it
+	c.listed = &on
+	h, raw = c.mustTrack(raw)
+	assert.False(t, h.RouterRestrict)
+	c.listed = &off
+	h, raw = c.mustTrack(raw)
+	assert.True(t, h.RouterRestrict)
+
+	// an executor the factory can't be asked about counts as not listed
+	c.listed = nil
+	h, raw = c.mustTrack(raw)
+	assert.True(t, h.RouterRestrict)
+
+	// without the restriction the list doesn't matter
+	c.restrict, c.listed = &off, &off
+	h, _ = c.mustTrack(raw)
+	assert.False(t, h.RouterRestrict)
 }
 
 func TestTrackAsksUnrestrictableTokensOnce(t *testing.T) {

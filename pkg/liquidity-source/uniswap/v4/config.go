@@ -44,6 +44,10 @@ type Config struct {
 	// never taxed; a dex with an executor function of its own (euler) should not enable it. Off by
 	// default: no probe; a refresh drops the stored tax, and the simulator applies none.
 	TokenTax tokentax.Config `json:"tokenTax" mapstructure:"tokenTax"`
+
+	// Executor is the contract that swaps, for hooks whose tokens only move through listed contracts
+	// (nftstrat). Empty means it is listed nowhere.
+	Executor string `json:"executor"`
 }
 
 func (c *Config) poolManager() *common.Address {
