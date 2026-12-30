@@ -576,7 +576,7 @@ func gasLimitOf(kinds []uint8, two bool) int64 {
 func stepGasLimits(kind uint8) [2]int64 {
 	switch _, as := lenderAs(kind); as {
 	case lenderMorphoBlue:
-		return [2]int64{1_650_000, 2_500_000}
+		return [2]int64{1_615_492, 2_500_000} // one step: the reckoned need 1,346,243 x 1.2, rounded up
 	case lenderAaveV3:
 		return [2]int64{2_500_000, 2_900_000}
 	case lenderMoolah, lenderAaveV4:

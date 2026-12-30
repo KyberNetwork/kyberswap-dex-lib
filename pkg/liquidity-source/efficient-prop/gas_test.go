@@ -247,8 +247,8 @@ func TestTheLimitHoldsWhatThePairsLendersNeed(t *testing.T) {
 		need, limit        int64
 	}{
 		{"none", true, "", "", 380_041, 550_000},
-		{"Morpho Blue", false, "", "M", 1_346_243, 1_650_000},
-		{"Morpho Blue each way", false, "M", "M", 1_346_243, 1_650_000},
+		{"Morpho Blue", false, "", "M", 1_346_243, 1_615_492},
+		{"Morpho Blue each way", false, "M", "M", 1_346_243, 1_615_492},
 		{"Aave V3", false, "", "A", 1_773_094, 2_500_000},
 		{"Aave V3 each way", false, "A", "A", 2_021_795, 2_500_000},
 		{"Morpho Blue one way, Aave V3 the other", false, "M", "A", 2_205_350, 2_500_000},
@@ -270,12 +270,12 @@ func TestTheLimitHoldsWhatThePairsLendersNeed(t *testing.T) {
 		{"both on both sides", true, "MA", "MA", 3_396_698, 4_700_000},
 		{"two at Aave V3 beside Morpho Blue", true, "M", "AA", 3_704_701, 4_100_000},
 		{"two at Venus", true, "V", "VV", 6_247_884, 7_620_000},
-		{"Morpho Blue, one fenced", false, "M", "Mm", 1_634_542, 2_415_000},
+		{"Morpho Blue, one fenced", false, "M", "Mm", 1_634_542, 2_380_492},
 		{"Aave V3, one fenced", false, "A", "Aa", 2_715_194, 3_700_000},
 		{"Lista, one fenced", false, "L", "Ll", 2_474_223, 3_950_000},
 		{"Aave V4, one fenced", false, "F", "Ff", 2_628_988, 3_950_000},
 		{"Venus, one fenced", false, "V", "Vv", 4_742_831, 6_170_000},
-		{"Venus fenced beside Morpho Blue", false, "M", "Mv", 2_729_542, 3_620_000},
+		{"Venus fenced beside Morpho Blue", false, "M", "Mv", 2_729_542, 3_585_492},
 		{"two steps, Aave V3 fenced beside it", true, "A", "Aa", 3_135_387, 4_100_000},
 		{"two steps, Venus fenced beside it", true, "V", "Vv", 6_247_884, 7_620_000},
 		{"ten at Morpho Blue", true, "", strings.Repeat("M", 10), 3_646_796, 4_585_000},
@@ -317,7 +317,7 @@ func TestALimitCountsWhatIsNotKnownAsTheDearest(t *testing.T) {
 	unread[2] = nil
 	silent := one()
 	silent.caps.valid[1] = false
-	assert.Equal(t, int64(1_650_000), limit(morpho, one()))
+	assert.Equal(t, int64(1_615_492), limit(morpho, one()))
 	assert.Equal(t, int64(2_500_000), limit(morpho, silent))
 	assert.Equal(t, int64(2_500_000), limit(morpho, nil), "a pool without swapSteps")
 	assert.Equal(t, int64(4_200_000+1_370_000), limit(unread, one()))

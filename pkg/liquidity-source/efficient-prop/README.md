@@ -443,7 +443,7 @@ tokens first, this one comes to borrow.
 | Dearest lender open to a swap | One step at most | Two steps |
 |---|---:|---:|
 | None, with the list read whole, or no credit mode | 550,000 | 550,000 |
-| Morpho Blue | 1,650,000 | 2,500,000 |
+| Morpho Blue | 1,615,492 | 2,500,000 |
 | Aave V3 | 2,500,000 | 2,900,000 |
 | Lista, Aave V4 | 2,500,000 | 4,500,000 |
 | Venus, Morpho Blue read through proofs, a lender that isn't known, or a list that can't be read | 4,200,000 | 5,650,000 |

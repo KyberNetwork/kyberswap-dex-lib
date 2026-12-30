@@ -1109,7 +1109,7 @@ func TestOneStepGasWithCapabilityBitOnly(t *testing.T) {
 		c := extraOf(t, p).Credit
 		require.NotNil(t, c)
 		require.NotNil(t, c.StepGas)
-		assert.Equal(t, [2]int64{1_650_000, 1_650_000}, *c.Limit)
+		assert.Equal(t, [2]int64{1_615_492, 1_615_492}, *c.Limit)
 
 		delta := fakeBound >> 8
 		wantLo, wantHi := big.NewInt(fakeBound-delta), big.NewInt(fakeBound+delta)
@@ -1738,7 +1738,7 @@ func TestEveryChargeByItsLiteral(t *testing.T) {
 func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	step := func(op, kind, id uint8) stepDesc { return stepDesc{op, kind, id} }
 	type figures struct{ flat, first, cross, ownRead, oneStep, twoSteps, readLimit int64 }
-	morpho := figures{411_359, 480_357, 795_631, 232_749, 1_650_000, twoAtMorpho, 165_000}
+	morpho := figures{411_359, 480_357, 795_631, 232_749, 1_615_492, twoAtMorpho, 165_000}
 	aaveV3 := figures{698_560, 779_838, 1_199_092, 461_928, 2_500_000, twoAtAave, 600_000}
 	aaveV4 := figures{698_560, 779_838, 779_838 + 115_000, 461_928, 2_500_000, 4_500_000, 850_000}
 	venus := figures{1_274_309, 1_723_784, 2_435_470, 814_876, 4_200_000, 5_650_000, 1_370_000}
