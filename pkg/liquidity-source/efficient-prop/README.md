@@ -190,8 +190,8 @@ that block:
   with a credit mode a sample asks the sizes at both ends of every run, neighbouring sizes that fill the same way, since a
   later moment of the same state refuses a size, or pays it another way, from an end of a run on. Where one of them answers
   differently there, every size is asked. Every size is asked at once where time alone can move the price (a guarded source,
-  a tokenized stock), behind a safety hook, with a Lista lender or one that can't be read on either side, and on a listing
-  without a credit mode, whose quotes cost the node little.
+  a tokenized stock), behind a safety hook, with a Lista lender or one that can't be read or isn't known on either side, and
+  on a listing without a credit mode, whose quotes cost the node little.
   No level moves with age. Each sample reads its block's time and number beside its quotes, so a node that ignores the
   override is caught: a side whose window is not sampled is quoted no later than its block's own second. A node that
   refuses the read, as one behind the block does, or runs the first read of a `/state` answer outside the answer's
@@ -360,17 +360,18 @@ the size of the loan, it pays the chord at the higher charge: the front plans th
 Where the pool begins to read its lenders before it pays its own tokens, that stretch narrows as a gap does (below), so
 within a few refreshes at most about 1/128 of the size is charged a read that its fill doesn't make. It quotes nothing
 between two samples where a size between them was left out or its output fell, where the number of lender steps changes,
-or, on a pair with a Lista lender or with two lenders that lend, where a step is another. Lista leaves no loan under
-about 15 dollars, so a pool can refuse a payback that would leave less: of a small loan, where the collateral left over
-doesn't cover the 15 dollars, or of any loan while the pool is stopped. With two lenders a pool can split a loan, refuse
-a larger one, and give one larger still from the second alone. On such pairs the sizes past a refused one are quoted
-where they take another step; elsewhere a refused size ends the side. Nor is anything quoted between the end of the
-pool's own part and the first size past it. Each refresh samples such a gap at its two ends and at two sizes between
-them, three or four wide ones a side, so it narrows to about 1/128 of the size, or to at most three times the stretch
-the pool itself refuses there: within 4 to 6 refreshes for one gap, and 8 to 14 for four or five. Where a swap can take
-two steps, the head read also asks the pool where the first of them ends, and the refresh samples 1/256 to either side
-of it. So that gap is narrow again in the refresh behind a fill that moved it, unless the fill took more than half of
-the second step's part.
+or, on a pair with a Lista lender or with two lenders that lend, where a step is another. Left out are also the sizes
+that a later block of the window pays by another number of steps, at another charge or, on such a pair, by another step
+or at another lender. Lista leaves no loan under about 15 dollars, so a pool can refuse a payback that would leave less:
+of a small loan, where the collateral left over doesn't cover the 15 dollars, or of any loan while the pool is stopped.
+With two lenders a pool can split a loan, refuse a larger one, and give one larger still from the second alone. On such
+pairs the sizes past a refused one are quoted where they take another step; elsewhere a refused size ends the side. Nor
+is anything quoted between the end of the pool's own part and the first size past it. Each refresh samples such a gap at
+its two ends and at two sizes between them, three or four wide ones a side, so it narrows to about 1/128 of the size, or
+to at most three times the stretch the pool itself refuses there: within 4 to 6 refreshes for one gap, and 8 to 14 for
+four or five. Where a swap can take two steps, the head read also asks the pool where the first of them ends, and the
+refresh samples 1/256 to either side of it. So that gap is narrow again in the refresh behind a fill that moved it,
+unless the fill took more than half of the second step's part.
 
 **What a swap costs from the pool's own tokens:**
 
@@ -446,7 +447,8 @@ On a pair with both Morpho Blue and Aave V3, on every chain:
 | First loan | First loan | 1,156,735 | 1,218,318 |
 | Repay in full | Repay in full | 875,210 | 882,028 |
 
-Any other two are charged the dearer one alone and 115,000.
+Any other two are charged the dearer one alone and 115,000. Two steps at Aave V4 weren't measured: they are charged Aave
+V3's figure, or the dearer one alone and 115,000 where that is more.
 
 **The limit follows the lenders the pool really has.** It holds what the dearest fill needs with the lenders open on the
 listing's two tokens, and more. The dearest of them sets it, by how many lender steps a swap of the pool can take

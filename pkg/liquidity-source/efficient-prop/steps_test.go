@@ -1682,7 +1682,9 @@ func TestEveryChargeByItsLiteral(t *testing.T) {
 		venus:  {[5]int64{1_340_042, 1_274_309, 1_283_895, 1_723_784, 1_498_078}, 1_274_309, 814_876},
 		lista:  {[5]int64{731_383, 693_472, 675_801, 802_812, 752_596}, 675_801, 441_688},
 	}
-	two := map[[4]uint8]int64{ // the first lender and its operation, then the second. Any other pair: the dearer and 115,000
+	// The first lender and its operation, then the second, Aave V4 as Aave V3. Any other pair, and one that this says less
+	// for: the dearer and 115,000.
+	two := map[[4]uint8]int64{
 		{venus, 2, venus, 4}: 2_435_470, {venus, 3, venus, 4}: 2_577_008, {venus, 3, venus, 5}: 2_465_807,
 		{venus, 2, venus, 5}: 2_121_266, {aave, 2, aave, 4}: 1_199_092, {aave, 3, aave, 4}: 1_341_941,
 		{morpho, 2, morpho, 4}: 795_631, {morpho, 3, morpho, 4}: 840_251,
@@ -1719,10 +1721,13 @@ func TestEveryChargeByItsLiteral(t *testing.T) {
 				for other, and := range kinds {
 					for b, second := range and.one {
 						steps := [4]uint8{kind, op, other, uint8(b) + 1}
-						want, ok := two[steps]
-						if !ok {
-							want = max(first, second) + 115_000
+						as := steps
+						for i := 0; i < 4; i += 2 {
+							if as[i] == aaveV4 {
+								as[i] = aave
+							}
 						}
+						want := max(two[as], max(first, second)+115_000)
 						assert.Equal(t, want, chargeOfTwo(&g, stepDesc{op: op, kind: kind}, stepDesc{op: steps[3], kind: other}),
 							"chain %d, steps %v", c.chain, steps)
 					}
@@ -1740,7 +1745,7 @@ func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	type figures struct{ flat, first, cross, ownRead, oneStep, twoSteps, readLimit int64 }
 	morpho := figures{411_359, 480_357, 795_631, 291_621, 1_615_492, twoAtMorpho, 165_000}
 	aaveV3 := figures{698_560, 779_838, 1_199_092, 391_240, 2_500_000, twoAtAave, 600_000}
-	aaveV4 := figures{757_136, 963_873, 963_873 + 115_000, 391_240, 2_500_000, 4_500_000, 850_000}
+	aaveV4 := figures{757_136, 963_873, 1_199_092, 391_240, 2_500_000, 4_500_000, 850_000} // two steps at Aave V3's
 	venus := figures{1_274_309, 1_723_784, 2_435_470, 814_876, 4_200_000, 5_650_000, 1_370_000}
 	proof := morpho // Morpho Blue's cost, and the dearest limits
 	proof.oneStep, proof.twoSteps, proof.readLimit = venus.oneStep, venus.twoSteps, venus.readLimit
@@ -1784,6 +1789,15 @@ func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 		{"Lista + Morpho Blue", step(stepOpBorrowFirst, lenderMoolah, 0), step(stepOpBorrowFirst, lenderMorphoBlue, 1),
 			gasLista1StepBorrowFirst + gasSecondStep},
 		{"two unknown lenders", step(stepOpRepayFullAndFree, 5, 0), step(stepOpBorrowFirst, 6, 1), gasVenus2StepCross},
+		// at Aave V4 the larger of Aave V3's figure and the dearer step and 115,000
+		{"two spokes of Aave V4, pledge freed + first loan", step(stepOpFreeZeroDebtPledge, 17, 0),
+			step(stepOpBorrowFirst, 22, 1), 1_341_941},
+		{"Aave V3 + Aave V4, whole back + first loan", step(stepOpRepayFullAndFree, lenderAaveV3, 0),
+			step(stepOpBorrowFirst, lenderAaveV4, 1), 1_199_092},
+		{"Aave V4 + Morpho Blue, two first loans", step(stepOpBorrowFirst, lenderAaveV4, 0),
+			step(stepOpBorrowFirst, lenderMorphoBlue, 1), 1_218_318},
+		{"Morpho Blue + Aave V4, whole back + first loan", step(stepOpRepayFullAndFree, lenderMorphoBlue, 0),
+			step(stepOpBorrowFirst, lenderAaveV4, 1), 963_873 + 115_000},
 	} {
 		p := swapStepPlan{
 			capFlag: true, twoWayCross: true, multiLenderPair: true,
@@ -2231,8 +2245,8 @@ func TestAPairsLendersAreReadWhereverTheyStand(t *testing.T) {
 func TestTwoLenderTwoStepSplitEndToEnd(t *testing.T) {
 	const (
 		live, lends       = 1 << 0, 1 << 2
-		lenderACap  int64 = 35e17 // 3.5 WETH ceiling on Morpho A; above that, splits into Venus B
-		split2Gas   int64 = 1_650_000
+		lenderACap  int64 = 35e17     // 3.5 WETH ceiling on Morpho A; above that, splits into Venus B
+		split2Gas   int64 = 1_850_000 // over the dearer step and 115,000
 	)
 	lender := func(pairID, coll, debt, kind, flags uint8) []byte {
 		return packOut(fakePoolABI, "venueInfo", common.HexToAddress("0xacc0"), pairID, coll, debt, kind, flags,

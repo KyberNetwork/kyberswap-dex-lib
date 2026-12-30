@@ -656,7 +656,7 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 				var sg []int64
 				var runTiers []uint8
 				var gaps []int
-				holes := slices.Contains(kinds, lenderMoolah) || steps.twoLend[dir] || steps.incomplete[dir]
+				holes := steps.holes(dir)
 				extra.Ladders[dir], from[dir], sg, runTiers, gaps = collectStepRun(
 					points[dir], outputs[dir], ok, s.routed[dir], flippedDir, tiers, lent, gases, holes,
 				)
@@ -1754,7 +1754,8 @@ func (s *pinned) holds(points [2][]*big.Int, there *pinned, sizes [2][]*big.Int,
 
 // keepLeast takes the sample there, of every size of direction dir, into outputs: the least output of each, nil where it
 // refuses one, or the front or the pool pays it another way there. flipped marks those the pool pays at another charge or
-// in another number of steps, while it fills them: the ladder goes on past them.
+// in another number of steps, while it fills them, or by any other step where it can refuse a size between two that it
+// fills (holes): the ladder goes on past them.
 func (t *PoolTracker) keepLeast(outputs []*big.Int, flipped []bool, s, there *pinned, dir int, steps *stepRead) {
 	charge := func(p *pinned, i int) int64 {
 		if !p.stepOK[dir][i] {
@@ -1775,8 +1776,9 @@ func (t *PoolTracker) keepLeast(outputs []*big.Int, flipped []bool, s, there *pi
 			if out != nil {
 				now = charge(there, i)
 			}
-			flipped[i] = was > 0 && now > 0 &&
-				(flipped[i] || was != now || s.stepPlans[dir][i].stepCount != there.stepPlans[dir][i].stepCount)
+			a, b := &s.stepPlans[dir][i], &there.stepPlans[dir][i]
+			flipped[i] = was > 0 && now > 0 && (flipped[i] || was != now || a.stepCount != b.stepCount ||
+				steps.holes(dir) && (a.step1 != b.step1 || a.step2 != b.step2))
 			if now <= 0 || flipped[i] {
 				out = nil
 			}

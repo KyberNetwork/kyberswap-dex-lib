@@ -98,6 +98,16 @@ func lenderAs(kind uint8) (cost, limit uint8) {
 	return lenderVenus, lenderVenus
 }
 
+// pairAs is the lender whose fills with two steps stand for those of one of kind: Aave V3 also for Aave V4, where each
+// step costs more.
+func pairAs(kind uint8) uint8 {
+	as, _ := lenderAs(kind)
+	if as == lenderAaveV4 {
+		return lenderAaveV3
+	}
+	return as
+}
+
 // lenderKnown is whether kind is of a family that is known, Venus's (2, 24 to 31) included.
 func lenderKnown(kind uint8) bool {
 	cost, _ := lenderAs(kind)
@@ -381,7 +391,7 @@ const (
 	gasListaOwnRead  int64 = 441_688
 )
 
-// Two lender steps. Two without a figure cost at least gasSecondStep over the dearer of them alone.
+// Two lender steps cost at least gasSecondStep over the dearer of them alone, and those with a figure that.
 const (
 	gasVenus2StepCross     int64 = 2_435_470 // a loan paid back, then a first one the other way
 	gasVenus2StepFreeFirst int64 = 2_577_008
@@ -544,12 +554,8 @@ func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8) int64 {
 		case 1:
 			return g.gasForStep(p.step1)
 		case 2:
-			as1, _ := lenderAs(p.step1.kind)
-			as2, _ := lenderAs(p.step2.kind)
-			if v := g.step2Gas[step2Key{op1: p.step1.op, kind1: as1, op2: p.step2.op, kind2: as2}]; v > 0 {
-				return v
-			}
-			return max(g.gasForStep(p.step1), g.gasForStep(p.step2)) + gasSecondStep
+			measured := g.step2Gas[step2Key{p.step1.op, pairAs(p.step1.kind), p.step2.op, pairAs(p.step2.kind)}]
+			return max(measured, max(g.gasForStep(p.step1), g.gasForStep(p.step2))+gasSecondStep)
 		}
 	}
 	return 0
@@ -618,6 +624,14 @@ type stepRead struct {
 	route     [2]int64
 	kinds     [2][]uint8
 }
+
+// holes is collectStepRun's holes in direction dir.
+func (sr *stepRead) holes(dir int) bool {
+	return slices.ContainsFunc(sr.kinds[dir], leastLoan) || sr.twoLend[dir] || sr.incomplete[dir]
+}
+
+// leastLoan is whether a lender of kind may leave no small loan, and so refuse a size between two that it fills.
+func leastLoan(kind uint8) bool { return kind == lenderMoolah || !lenderKnown(kind) }
 
 // Match a step to its exact venue even when lenders share a kind.
 type stepVenue struct {

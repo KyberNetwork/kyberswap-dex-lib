@@ -706,6 +706,26 @@ func TestBothSidesOfAGapAreAskedLater(t *testing.T) {
 	}
 }
 
+// Of two lenders of one kind and one pair the second can pay later what the first pays at the refresh, and the pool refuse
+// a size under it then. Nothing is quoted there, though each size that was asked fills at both moments, for one charge.
+func TestASizeRefusedLaterBetweenTwoLendersOfAKindIsNotQuoted(t *testing.T) {
+	c := lentCase{States: []lentState{{Own: [2]string{"2000000000000000000", "2000000000"},
+		Now:   [2][][2]string{{{"4600000000000000000", "5:0:0"}, {"", "5:0:1"}}, nil},
+		Later: &[2][][2]string{{{"4298000000000000000", "5:0:0"}, {"4302000000000000000", "none"}, {"", "5:0:1"}}, nil}}}}
+	require.NoError(t, json.Unmarshal([]byte(`[{"pair": 0, "in": 0, "out": 1, "kind": 0, "flags": 5},
+		{"pair": 0, "in": 0, "out": 1, "kind": 0, "flags": 5}]`), &c.Lenders))
+	r, _ := c.rig(t)
+	refused := u(43e17)
+	for k := range settled {
+		e, _, _ := r.refresh(time.Second)
+		run := e.Credit.Ladders[0]
+		require.True(t, run[len(run)-1][0].Gt(refused), "refresh %d", k)
+		assert.True(t, slices.ContainsFunc(e.Credit.gaps(0), func(gap [2]Point) bool {
+			return gap[0][0].Lt(refused) && gap[1][0].Gt(refused)
+		}), "refresh %d: %v", k, run)
+	}
+}
+
 // The plan doesn't say how much a lender still holds. Where it holds less, an end of a run is refused, and where it
 // holds more, the next size past the top fills: the same refresh asks every size. A side that filled none is asked
 // every size each time, so it is quoted at the first refresh after its lender lends again.
@@ -864,7 +884,7 @@ func TestAHeadReadAsksForThePoolsLenders(t *testing.T) {
 }
 
 // Where time alone can move a price, where a hook or an asset module has a word in a fill, where a lender has a least loan
-// or can't be read, and where no lender stands behind a size, all sizes are asked.
+// or can't be read or isn't known, and where no lender stands behind a size, all sizes are asked.
 func TestWhereAllSizesAreAsked(t *testing.T) {
 	v, plan := zeroView(), &planRead{}
 	v.Scopes = 1 << 1 // it reads no print
@@ -880,8 +900,13 @@ func TestWhereAllSizesAreAsked(t *testing.T) {
 	assert.True(t, ruleOf(v, 0, nil, plan, steps(nil)).few)
 	assert.False(t, ruleOf(v, 0, nil, plan, steps(nil)).two)
 	assert.False(t, ruleOf(v, 0, nil, plan, steps(nil)).every)
+	assert.True(t, ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) { sr.kinds[0] = []uint8{31, 15, lenderAaveV4} })).few)
 	lent := ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) { sr.twoLend[1] = true }))
 	assert.True(t, lent.two && lent.few && !lent.every)
+	assert.False(t, steps(nil).holes(0))
+	for _, kind := range []uint8{lenderMoolah, 40} {
+		assert.True(t, steps(func(sr *stepRead) { sr.kinds[0] = append(sr.kinds[0], kind) }).holes(0))
+	}
 	print := v
 	print.Scopes = 0
 	assert.True(t, ruleOf(print, 0, nil, plan, steps(nil)).every)
@@ -892,6 +917,9 @@ func TestWhereAllSizesAreAsked(t *testing.T) {
 		"no lender":                   ruleOf(v, 0, nil, nil, nil),
 		"a pool that names no steps":  ruleOf(v, 0, nil, plan, nil),
 		"a lender that can't be read": ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) { sr.incomplete[0] = true })),
+		"a lender of a kind not known": ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) {
+			sr.kinds[0] = append(sr.kinds[0], 40)
+		})),
 		"a least loan": ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) {
 			sr.kinds[1] = append(sr.kinds[1], lenderMoolah)
 		})),

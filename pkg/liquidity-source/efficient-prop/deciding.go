@@ -53,13 +53,13 @@ type askRule struct {
 // ruleOf is a listing's askRule. All sizes are asked where no lender stands behind them, as a quote then costs the node
 // little; where a later moment could move a price (a guarded source's hold, a tokenized stock's module); where a safety
 // hook's cap is any contract's word; and where a size can be refused inside a run or its steps aren't known: at a lender that
-// can't be read, a pool that names no steps, or Moolah, which has a least loan and whose loan costs more, by the same steps,
-// once a proof of its last payback runs out.
+// can't be read or is of a kind not known, a pool that names no steps, or Moolah, which has a least loan and whose loan
+// costs more, by the same steps, once a proof of its last payback runs out.
 func ruleOf(v DoorView, hooks int, lanes []common.Address, plan *planRead, steps *stepRead) (r askRule) {
 	r.plan, r.steps = plan != nil, steps != nil
 	r.few = r.plan && r.steps && hooks == 0 && len(lanes) == 0 && !assetModule(v)
 	for dir := 0; r.steps && dir < 2; dir++ {
-		r.few = r.few && !steps.incomplete[dir] && !slices.Contains(steps.kinds[dir], lenderMoolah)
+		r.few = r.few && !steps.incomplete[dir] && !slices.ContainsFunc(steps.kinds[dir], leastLoan)
 		r.two = r.two || steps.twoLend[dir]
 	}
 	r.every = printed(v.Scopes)
