@@ -1,0 +1,102 @@
+[
+  {
+    "type": "function",
+    "name": "allCoinsLength",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "allCoins",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "curveOf",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "oracle",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "event",
+    "name": "CoinCreated",
+    "anonymous": false,
+    "inputs": [
+      {
+        "name": "creator",
+        "type": "address",
+        "indexed": true
+      },
+      {
+        "name": "coin",
+        "type": "address",
+        "indexed": true
+      },
+      {
+        "name": "curve",
+        "type": "address",
+        "indexed": true
+      },
+      {
+        "name": "quoteType",
+        "type": "uint8",
+        "indexed": false
+      },
+      {
+        "name": "quoteToken",
+        "type": "address",
+        "indexed": false
+      },
+      {
+        "name": "taxBps",
+        "type": "uint16",
+        "indexed": false
+      },
+      {
+        "name": "bundledTokens",
+        "type": "uint256",
+        "indexed": false
+      }
+    ]
+  }
+]
