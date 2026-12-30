@@ -844,12 +844,10 @@ func (t *PoolTracker) readNow(extra string) (string, error) {
 // past its ValidUntil but one whose word ends in its own block's second, which route finding never quotes (it stops the
 // inclusion allowance before ValidUntil); asking for that state's refresh at once would repeat the same block's read.
 //
-// A state read through /state (Extra.Builder) holds a target block whose second is ahead of the wall clock, and a new
-// answer, a higher block, comes with each block: its refresh is asked for refreshEvery from its read (Extra.ReadAt), so
-// a new answer is quoted within a second of its publication. On a chain whose blocks are under a second apart (BNB
-// Chain), where a second is two blocks and more, a state that is not idle is asked for at once: its block is gone
-// within the second, and the front's shared /state fetch and head probe (builderClock.shareWindow) bound what that asks
-// of the urls and the node.
+// A state read through /state (Extra.Builder) holds a target block whose second is ahead of the wall clock, and a newer
+// answer comes with each block, and with each newer price for one. So where it is not idle it is asked for at once, in
+// the second it was read in (Extra.ReadAt): the front's shared /state fetch and head probe (builderClock.shareWindow)
+// bound what that asks of the urls and the node, and a refresh that finds neither moved asks no door.
 //
 // The read counts where the head's second is behind it: in the last second of a two-second block, on a chain that makes a
 // block only when a transaction comes, or at a node that is behind. Counted from the block's second alone, the refresh
@@ -866,7 +864,7 @@ func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
 		every = idleRefreshEvery
 	}
 	if err == nil && e.Builder {
-		if !e.Idle && t.cfg.clock().blockMs < 1000 {
+		if !e.Idle {
 			return e.ReadAt
 		}
 		return e.ReadAt + int64(every/time.Second)

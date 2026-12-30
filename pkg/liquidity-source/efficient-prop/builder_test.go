@@ -555,8 +555,8 @@ func TestBuilderCarriedBlockRefusalsAndGaps(t *testing.T) {
 	}
 }
 
-// A new map version, a higher target block, is picked up by the next refresh, which the tracker asks for a second after
-// the state's read, with a ladder or none, before its block or after it.
+// A new map version, a higher target block, is picked up by the next refresh, which the tracker asks for in the second
+// of the state's read, with a ladder or none, before its block or after it.
 func TestBuilderRefreshesOnAHigherVersion(t *testing.T) {
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
@@ -574,10 +574,10 @@ func TestBuilderRefreshesOnAHigherVersion(t *testing.T) {
 		_, next := ethRead(t, n, cfg, p, now)
 		return next
 	}
-	assert.Equal(t, int64(target-4), at(target-5), "a second from its read")
-	assert.Equal(t, int64(target+4), at(target+3), "the same past its block")
+	assert.Equal(t, int64(target-5), at(target-5), "at once")
+	assert.Equal(t, int64(target+3), at(target+3), "the same past its block")
 	st.set(slot, 1235, nil)
-	assert.Equal(t, int64(target+8), at(target+7), "no ladder: a second from its read")
+	assert.Equal(t, int64(target+7), at(target+7), "the same with no ladder")
 
 	// the head moves on, and the map with it
 	n.block, n.time = 1235, target

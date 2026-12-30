@@ -799,7 +799,7 @@ func TestBuilderQuotesOnlyTheNextSlot(t *testing.T) {
 		got, next := ethRead(t, n, cfg, p, now)
 		unserved(t, got, "a slot later than the head's next")
 		assert.Empty(t, quotesAfter(n, before), "slot +%d: no door asked", later)
-		assert.Equal(t, int64(now+1), next, "slot +%d: the next refresh a second on, no back-off", later)
+		assert.Equal(t, int64(now), next, "slot +%d: the next refresh at once, no back-off", later)
 	}
 
 	// the next poll's answer names the head's next slot: quoted, valid to its second less the allowance
@@ -1036,7 +1036,7 @@ func TestNodeReadsUnderALockHaveATimeLimit(t *testing.T) {
 
 // A listing not quoted for a standing reason (its desk not approved) is idle: its state says so and its next refresh
 // is asked for idleRefreshEvery on, on a builder chain and on a chain read at the head. One with no ladder for its
-// block alone (no answer yet) is not idle and is read again a second on, as a quoted one is.
+// block alone (no answer yet) is not idle and is read again at once, as a quoted one is.
 func TestIdleListingIsRefreshedLessOften(t *testing.T) {
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
@@ -1054,7 +1054,7 @@ func TestIdleListingIsRefreshedLessOften(t *testing.T) {
 	e, in := next(cfg)
 	require.NotEmpty(t, e.Ladders[0])
 	assert.False(t, e.Idle)
-	assert.Equal(t, int64(refreshEvery/time.Second), in, "quoted")
+	assert.Zero(t, in, "quoted")
 
 	unapproved := ethConfig(st.URL)
 	unapproved.ApprovedDesks = nil
@@ -1067,7 +1067,7 @@ func TestIdleListingIsRefreshedLessOften(t *testing.T) {
 	e, in = next(cfg)
 	assert.Empty(t, e.Ladders[0])
 	assert.False(t, e.Idle, "no answer for the next block yet: its next is a block away")
-	assert.Equal(t, int64(refreshEvery/time.Second), in)
+	assert.Zero(t, in)
 
 	// read at the head
 	base := trackedChain()
@@ -1104,12 +1104,12 @@ func TestAListingWaitingForItsUpdateIsNotIdle(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, words != nil, pointsOf(t, got) > 0, name)
 		assert.False(t, extraOf(t, got).Idle, name)
-		assert.Equal(t, now.Add(refreshEvery).Unix(), tr.NextUpdateAt(got), name)
+		assert.Equal(t, now.Unix(), tr.NextUpdateAt(got), name)
 	}
 }
 
 // A service may ask NextUpdateAt once, after a refresh, or again and again of the state it holds. A state read through
-// /state names one second to both, counted from its own read, so it falls due whichever the service does.
+// /state names one second to both, its own read's, so it falls due whichever the service does.
 func TestBuilderScheduleIsTheStatesOwn(t *testing.T) {
 	now := uint64(time.Now().Unix())
 	eth, bnb := ethChain(), bnbChain()
@@ -1120,7 +1120,7 @@ func TestBuilderScheduleIsTheStatesOwn(t *testing.T) {
 		slot        uint64
 		quoted, set int64
 	}{
-		{"Ethereum", builderNode(t, eth, 1234), ethConfig, 0, 1, 5},
+		{"Ethereum", builderNode(t, eth, 1234), ethConfig, 0, 0, 5},
 		{"BNB Chain", bnbNode(t, bnb, 1234, now*1000+100, true, nil), bnbConfig, 1235, 0, 5},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1152,7 +1152,7 @@ func TestBuilderScheduleIsTheStatesOwn(t *testing.T) {
 }
 
 // A refresh that finds the head and the answer it priced already, or a node a block behind, hands on the state that
-// stands as read now, so its next refresh is a second on again and not at once.
+// stands as read now, so its next refresh is due in that second and not in the one the state was priced in.
 func TestBuilderStateThatStandsKeepsItsPace(t *testing.T) {
 	r := newHeadRig(t)
 	r.now = time.Unix(int64(r.n.time)+1, 0)
@@ -1160,10 +1160,10 @@ func TestBuilderStateThatStandsKeepsItsPace(t *testing.T) {
 	r.refresh()
 	first := r.p
 	require.NotEmpty(t, extraOf(t, first).Ladders[0])
-	require.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p))
+	require.Equal(t, r.now.Unix(), r.tr.NextUpdateAt(r.p))
 	stands := func(msg string) {
 		t.Helper()
-		assert.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p), msg)
+		assert.Equal(t, r.now.Unix(), r.tr.NextUpdateAt(r.p), msg)
 		assert.Equal(t, extraOf(t, first).Ladders, extraOf(t, r.p).Ladders, msg)
 		assert.Equal(t, first.Timestamp, r.p.Timestamp, msg)
 		assert.Equal(t, first.BlockNumber, r.p.BlockNumber, msg)
@@ -1177,6 +1177,28 @@ func TestBuilderStateThatStandsKeepsItsPace(t *testing.T) {
 	r.n.block, r.n.time = 1233, r.n.time-slotSeconds
 	r.refresh()
 	stands("a node a block behind")
+}
+
+// A service that refreshes a state whenever it is due, looking every 50 ms, sends the url and the node one question each
+// a share window, and asks no door while neither moved.
+func TestBuilderStateDueAtOnceIsBoundedByTheShareWindow(t *testing.T) {
+	r := newHeadRig(t)
+	r.now = time.Unix(int64(r.n.time)+1, 0)
+	r.answer(0, 1)
+	r.refresh()
+	urls, before := r.st.hits.Load(), r.n.requestCounts()
+	const seconds = 4
+	for range seconds * 20 {
+		r.now = r.now.Add(50 * time.Millisecond)
+		require.LessOrEqual(t, r.tr.NextUpdateAt(r.p), r.now.Unix())
+		got, err := r.tr.GetNewPoolState(context.Background(), r.p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		r.p = got
+	}
+	after := r.n.requestCounts()
+	assert.Equal(t, int64(seconds*4), r.st.hits.Load()-urls, "the url")
+	assert.Equal(t, seconds*4, after["eth_getBlockByNumber"]-before["eth_getBlockByNumber"], "the node's head")
+	assert.Equal(t, before["eth_call"], after["eth_call"], "no door asked")
 }
 
 // A refresh of one quoted listing that reads a price source, on Ethereum, costs the node a fixed number of requests:
@@ -1719,7 +1741,7 @@ func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
 			t.Helper()
 			r.refresh()
 			assert.Equal(t, r.now.Unix(), extraOf(t, r.p).ReadAt, msg)
-			assert.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p), msg)
+			assert.Equal(t, r.now.Unix(), r.tr.NextUpdateAt(r.p), msg)
 			want := extraOf(t, held)
 			want.ReadAt = r.now.Unix()
 			assert.Equal(t, want, extraOf(t, r.p), msg)
@@ -1788,6 +1810,8 @@ func TestBuilderURLDownForMinutes(t *testing.T) {
 	end := slotTime(slotAfter(r.n.time)) * 1000
 	require.Equal(t, end, extraOf(t, r.p).ValidUntilMs)
 	r.st.status.Store(http.StatusBadGateway)
+	// the last good answer is shared for its window
+	r.now = r.now.Add(stateShareWindow)
 	reads, asked := r.st.hits.Load(), len(r.n.calls())
 	probes := r.n.requestCounts()["eth_getBlockByNumber"]
 	const down = 120

@@ -640,9 +640,8 @@ func TestBNBDefaultTipCapFloor(t *testing.T) {
 	assert.True(t, e.Idle)
 }
 
-// On BNB Chain a second is two blocks and more: a state that is not idle, quoted or waiting on its next block's
-// update, is asked for at once, and an idle one idleRefreshEvery on, as on Ethereum, where a state that is not idle is
-// asked for a second on.
+// A state that is not idle, quoted or waiting on its next block's update, is asked for at once, and an idle one
+// idleRefreshEvery on, as on Ethereum.
 func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
 	chain := bnbChain()
 	now := uint64(time.Now().Unix())
@@ -664,7 +663,7 @@ func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
 	assert.Equal(t, int64(now), next, "a state waiting on its update")
 
 	eth := ethTracker(t, n, ethConfig(st.URL), time.Unix(int64(now), 0))
-	assert.Equal(t, int64(now+1), eth.NextUpdateAt(waiting), "Ethereum: a second on")
+	assert.Equal(t, int64(now), eth.NextUpdateAt(waiting), "Ethereum")
 
 	cfg.ApprovedDesks = nil
 	idle, next := ethRead(t, n, cfg, p, now)

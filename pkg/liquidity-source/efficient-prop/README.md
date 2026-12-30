@@ -228,10 +228,11 @@ that block:
 ## Refresh
 
 - **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time, or after its read
-  (`readAt`) where that is later; on Ethereum a second after its read; on BNB Chain, whose second is two blocks and
-  more, at once. It depends on the state alone, so it falls due whether it is asked once or many times. What that asks
-  of the urls and the node is bounded by the router's scheduler tick and by the front's shared `/state` fetch and head
-  probe (100 ms on BNB Chain). A listing not quoted for a standing reason (its desk not approved, its tip cap, its
+  (`readAt`) where that is later; on Ethereum and BNB Chain, where it is read through `/state`, at once. It depends on
+  the state alone, so it falls due whether it is asked once or many times. What that asks of the urls and the node is
+  bounded by the router's scheduler tick and by the front's shared `/state` fetch and head probe: one of each every
+  250 ms on Ethereum and every 100 ms on BNB Chain at most, however many listings it has, and one more for a log of a
+  newer block. A listing not quoted for a standing reason (its desk not approved, its tip cap, its
   credit mode, tied, its pool's version or compliance hook, not live) is read every 5 s. A retired listing never fills
   again, and its `timestamp` stays its last live block's.
 - **Logs.** The event parser (a `poolfactory` decoder) maps the logs that move a listing to its door, a batch at a time
