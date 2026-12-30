@@ -2822,7 +2822,8 @@ func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
 	} {
 		t.Run("Venus crossing "+tc.name, func(t *testing.T) {
 			ch := creditChain()
-			lentBy(ch, fakeLender{0, 1, lenderVenus}, fakeLender{1, 0, lenderVenus})
+			lentBy(ch, fakeLender{0, 1, lenderVenus}, fakeLender{1, 0, lenderVenus}, fakeLender{0, 1, lenderVenus})
+			giveLoans(ch)
 			ch.listings[1].view.Scopes = 2 | 8 // carried update -> sampleWindow reads block 1236 beside pinned 1235
 			ch.listings[1].route[0].custodyTo = 1e18
 			ch.swapStepsAt = func(_ common.Address, tokenIn, _ common.Address, amountIn *big.Int, _, number uint64) (bool, *big.Int) {
@@ -2835,18 +2836,18 @@ func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
 					maxSteps = 2
 				}
 				if amountIn.Sign() == 0 {
-					return true, capOnlyWord(false, true, maxSteps)
+					return true, capOnlyWord(true, true, maxSteps)
 				}
 				if tokenIn != testWETH || amountIn.Cmp(big.NewInt(1e18)) <= 0 {
-					return true, ownCoinsWord(false, true, maxSteps, stepPathCustody)
+					return true, ownCoinsWord(true, true, maxSteps, stepPathCustody)
 				}
 				switch amountIn.Cmp(big.NewInt(b)) {
 				case -1:
-					return true, oneStepWord(false, true, maxSteps, stepDesc{op: stepOpRepayPartial, kind: lenderVenus, venueID: 0})
+					return true, oneStepWord(true, true, maxSteps, stepDesc{op: stepOpRepayPartial, kind: lenderVenus, venueID: 0})
 				case 0:
-					return true, oneStepWord(false, true, maxSteps, stepDesc{op: stepOpRepayFullAndFree, kind: lenderVenus, venueID: 0})
+					return true, oneStepWord(true, true, maxSteps, stepDesc{op: stepOpRepayFullAndFree, kind: lenderVenus, venueID: 0})
 				default:
-					return true, twoStepWord(false, true, maxSteps,
+					return true, twoStepWord(true, true, maxSteps,
 						stepDesc{op: stepOpRepayFullAndFree, kind: lenderVenus, venueID: 0},
 						stepDesc{op: stepOpBorrowFirst, kind: lenderVenus, venueID: 1},
 						big.NewInt(b),
@@ -2866,7 +2867,8 @@ func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
 			c := extraOf(t, got).Credit
 			require.NotNil(t, c)
 			require.NotNil(t, c.StepGas)
-			assert.Equal(t, [2]int64{gasLimitMax, gasLimitMax}, *c.Limit)
+			limit := gasLimitMax + readGasLimit(lenderVenus) + gasLimitSecond // the pair's other lender, read beside the step's own
+			assert.Equal(t, [2]int64{limit, limit}, *c.Limit)
 
 			bid, sg := c.Ladders[0], c.StepGas[0]
 			var idxBelow, idxAbove = -1, -1
@@ -2901,12 +2903,12 @@ func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
 			res1, err := calc(sim, weth, usdc, bid[idxBelow][0].ToBig(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, gasVenus1StepRepayPartial, res1.Gas)
-			assert.Equal(t, SwapInfo{Routed: true, GasLimit: gasLimitMax}, res1.SwapInfo)
+			assert.Equal(t, SwapInfo{Routed: true, GasLimit: limit}, res1.SwapInfo)
 
 			res2, err := calc(sim, weth, usdc, bid[idxAbove][0].ToBig(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, gasVenus2StepCross, res2.Gas)
-			assert.Equal(t, SwapInfo{Routed: true, GasLimit: gasLimitMax}, res2.SwapInfo)
+			assert.Equal(t, SwapInfo{Routed: true, GasLimit: limit}, res2.SwapInfo)
 
 			// An input strictly between the last 1-step rung and first 2-step rung returns ErrCreditStep!
 			var midGap *big.Int
@@ -2986,20 +2988,20 @@ func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
 		assert.ErrorIs(t, err, ErrCreditStep, "msgpack round-trip preserves explicit StepGaps")
 	})
 
-	t.Run("genuine refusal or invalid op in window still terminates routed ladder", func(t *testing.T) {
+	t.Run("an invalid op still terminates the routed ladder", func(t *testing.T) {
 		ch := creditChain()
 		lentBy(ch, fakeLender{0, 1, lenderVenus}, fakeLender{1, 0, lenderVenus})
 		ch.listings[1].view.Scopes = 2 | 8
 		ch.listings[1].route[0].custodyTo = 1e18
-		ch.swapStepsAt = func(_ common.Address, tokenIn, _ common.Address, amountIn *big.Int, _, number uint64) (bool, *big.Int) {
+		ch.swapStepsAt = func(_ common.Address, tokenIn, _ common.Address, amountIn *big.Int, _, _ uint64) (bool, *big.Int) {
 			if amountIn.Sign() == 0 {
 				return true, capOnlyWord(false, true, 2)
 			}
 			if tokenIn != testWETH || amountIn.Cmp(big.NewInt(1e18)) <= 0 {
 				return true, ownCoinsWord(false, true, 2, stepPathCustody)
 			}
-			// At block 1236, sizes in (3 WETH, 4 WETH] return invalid op 6 (hard failure, not a benign flip).
-			if number >= 1236 && amountIn.Cmp(big.NewInt(3e18)) > 0 && amountIn.Cmp(big.NewInt(4e18)) <= 0 {
+			// Sizes in (3 WETH, 4 WETH] return invalid op 6 (hard failure, not a benign flip).
+			if amountIn.Cmp(big.NewInt(3e18)) > 0 && amountIn.Cmp(big.NewInt(4e18)) <= 0 {
 				return true, oneStepWord(false, true, 2, stepDesc{op: 6, kind: lenderVenus, venueID: 0})
 			}
 			if amountIn.Cmp(big.NewInt(4e18)) <= 0 {
@@ -3434,13 +3436,14 @@ func TestWindowKeepsEqualGasOwnFunds(t *testing.T) {
 			return true, ownCoinsWord(false, false, steps, path)
 		}
 		p, n, _ := creditTrack(t, ch, true)
-		observed := false
+		sampled := 0
 		for _, cl := range n.calls() {
-			if cl.number == 1236 && len(cl.data) >= 4 && hexutil.Encode(cl.data[:4]) == swapStepsSelector {
-				observed = true
+			if cl.number == 1236 && len(cl.data) >= 4 {
+				sampled++
+				assert.NotEqual(t, swapStepsSelector, hexutil.Encode(cl.data[:4]), "the block's steps answer for the next")
 			}
 		}
-		require.True(t, observed, "second block sampled for %v", paths)
+		require.Positive(t, sampled, "second block sampled for %v", paths)
 		c := extraOf(t, p).Credit
 		require.NotNil(t, c)
 		require.NotNil(t, c.StepGas)

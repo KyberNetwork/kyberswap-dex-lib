@@ -185,8 +185,13 @@ that block:
   head read, so a route planned at a ladder's first point still fills where a little less arrives. With the quote in the
   minimum is an input, and the size is 1/1024 over it; with the base in it is an output, and the size is 1/256 over the
   input that pays it at the last ladder's first point.
-- The ladder holds for its whole window: every size is sampled again at the window's last block, and on a guarded
-  source at each block of its hold, by an `eth_call` with a block override, and the least output of each size is kept.
+- The ladder holds for its whole window: it is sampled again at the window's last block, and on a guarded source at each
+  block of its hold, by an `eth_call` with a block override, and the least output of each size is kept. On a listing
+  with a credit mode a sample asks the sizes at both ends of every run, neighbouring sizes that fill the same way, since a
+  later moment of the same state refuses a size, or pays it another way, from an end of a run on. Where one of them answers
+  differently there, every size is asked. Every size is asked at once where time alone can move the price (a guarded source,
+  a tokenized stock), behind a safety hook, with a Lista lender or one that can't be read on either side, and on a listing
+  without a credit mode, whose quotes cost the node little.
   No level moves with age. Each sample reads its block's time and number beside its quotes, so a node that ignores the
   override is caught: a side whose window is not sampled is quoted no later than its block's own second. A node that
   refuses the read, as one behind the block does, or runs the first read of a `/state` answer outside the answer's
@@ -263,9 +268,14 @@ that block:
   call in each read.
 
   At the head a refresh goes in two requests, the head read and then the sizes with every sample of the window beside
-  them, or in four for a listing that reads a print, whose life is asked in between. On a guarded source the second
-  holds 3 to 8 `eth_call`s more for each block of its lane's hold, at most 2 s of them. A price source's entry, which
-  the front writes once, is one more request, a read of storage, until it has stood for half an hour.
+  them, or in four for a listing that reads a print, whose life is asked in between. It is one request more where an end
+  of a run answered differently in a sample. On a guarded source the second holds 3 to 8 `eth_call`s more for each block
+  of its lane's hold, at most 2 s of them. While the head read answers what it did, to the byte, and the last read of
+  every size found nothing new, a refresh of a listing whose samples ask the ends of the runs asks those alone, and the
+  next size over each ladder's top, as no word says what a lender holds. A side without a ladder is asked at every size.
+  All are asked again after 10 s, or as soon as one of those answers differently or is paid by another lender. A price
+  source's entry, which the front writes once, is one more request, a read of storage, until it has stood for half an
+  hour.
 - **What a node must allow.** A listing's head read holds 13 calls of its own in one `eth_call`, and one for each lender
   of its pool and the next that it may add. The first one of a pool asks for all 64 that a pool can have, and one past
   the pool's own count reverts at once. The sizes of both directions go in `eth_call`s of at most 48 of their calls
@@ -593,8 +603,9 @@ How a size is classed and quoted:
 - Beside each `quote`, the refresh asks the front's plan for the size (`quoteFrom` with `PLAN_ONLY`), which says
   whether the size is routed: in each block a state is sampled in on a builder chain, and at each moment the window
   samples on the storage chains (Base, Arbitrum One, Robinhood Chain), whose fronts have the same credit route and
-  entries. A side's ladder is its custody points, then its routed points, and the simulator quotes nothing strictly
-  between the two (`ErrCreditStep`). A routed size that pays less than the last custody point, its pool's fee taken, is
+  entries. Of the pool's steps it asks the ends of the runs: two sizes of equal steps answer for those between them. A
+  side's ladder is its custody points, then its routed points, and the simulator quotes nothing strictly between the two
+  (`ErrCreditStep`). A routed size that pays less than the last custody point, its pool's fee taken, is
   no point, nor is a size of one class in one sample and of the other in another. Where the front routes a whole side,
   as where the pool's cheap fill is off, the custody points are those the pool's balance covers.
 - No read says where the custody's part ends, so from its second refresh on a side is asked 1/256 under the input that

@@ -253,12 +253,12 @@ func (e *headEntry) getHint() *factsHint {
 	return e.hint
 }
 
-// nextAsk is what a listing's next refresh will ask of its sizes, as its last quoted refresh names it (first), and its
-// doorView, whose scopes say which window samples it takes. A refresh whose answer covers the listing asks them in its
-// head read (prefetch).
+// nextAsk is what a listing's next refresh will ask of its sizes, as its last quoted refresh names it: at the target
+// block (first) and at each later sample of its window (later), and its doorView, whose scopes say which samples it takes.
+// A refresh whose answer covers the listing asks them in its head read (prefetch).
 type nextAsk struct {
-	first asks
-	view  DoorView
+	first, later asks
+	view         DoorView
 }
 
 // sizeGuide is the last state of the listing that held a ladder, its Extra and reserves: the sizes of a refresh whose

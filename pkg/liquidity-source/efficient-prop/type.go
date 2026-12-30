@@ -67,6 +67,13 @@ type Extra struct {
 	// FeeDoor, where set, is the listing's verified PropAMMFeeDoor as observed at the refresh block.
 	// Empty when no fee door exists for this listing or FeeDoorFactory is unset, routing directly to the front.
 	FeeDoor string `json:"feeDoor,omitempty"`
+	// Head names what the head answered of the listing when every size was last read, FullAt is that second and Payers names
+	// how the ends of the ladders' runs were paid. While the head answers the same a refresh reads those ends alone, for
+	// stillFor (Extra.agrees). Empty where it doesn't: on a front read through /state, or where a few sizes don't answer for
+	// the others (askRule), or another full read would still find sizes this one didn't (Extra.settled).
+	Head   string `json:"head,omitempty"`
+	FullAt int64  `json:"fullAt,omitempty"`
+	Payers string `json:"payers,omitempty"`
 }
 
 // Credit is a credit-mode listing's ladders, their classes and gas. A ladder's points from From[dir] on are sizes the

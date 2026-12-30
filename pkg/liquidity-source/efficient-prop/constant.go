@@ -70,6 +70,9 @@ const (
 
 	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
 	refreshEvery = time.Second
+	// stillFor is how long a listing whose head answers the same is read at a few sizes before all are read again, for
+	// what the head doesn't show: a lender that lends more than it did.
+	stillFor = 10 * time.Second
 
 	// idleRefreshEvery is the same for a listing whose state holds no ladder (dark, retired, its desk not
 	// approved): nothing of it is quoted, so it is read less often until it is. It is no multiple of Ethereum's 12 s

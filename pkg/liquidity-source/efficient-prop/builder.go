@@ -779,20 +779,22 @@ type headRead struct {
 	entries map[uint32]*big.Int
 	// prefetch is the door's answers the head read asked ahead (nil: none asked)
 	prefetch *prefetch
+	// sum names all that a front read at the head answered of the listing (sumOf), its block's time aside
+	sum string
 }
 
 // prefetch is what a refresh's head read asked ahead under its override, at the sizes the listing's last quoted refresh
 // named for this one (nextAsk): in the head read (own), the target block's time and number (block) and what is asked of
-// the sizes there (first, answered by asked); beside it, in the same batch, the same at each sample the listing's window
-// may take (at, each one's answers in samples, nil where the node refused it). The calls are the
+// the sizes there (first, answered by asked); beside it, in the same batch, what is asked at each sample the listing's
+// window may take (later, at each of at, each one's answers in samples, nil where the node refused it). The calls are the
 // pinned read's and the window's own, in the same block on the same override, so their answers are those reads': probe
 // and sampleWindow take them where all they ask was asked, and read as they would where it was not. On a front read at the
 // head the pinned read asks the samples beside itself (probe).
 type prefetch struct {
-	first asks
-	block [][]byte
-	asked [][]byte
-	at    []override
+	first, later asks
+	block        [][]byte
+	asked        [][]byte
+	at           []override
 	// reads are the samples as asked, samples their answers
 	reads   []*multiRead
 	samples [][][]byte
@@ -846,14 +848,14 @@ func (pf *prefetch) sample(multicall common.Address, o override, want asks) ([][
 		return nil, false
 	}
 	head, rets := len(blockCalls(multicall, o)), pf.samples[k]
-	picked, ok := pf.first.pick(rets[head:], want)
+	picked, ok := pf.later.pick(rets[head:], want)
 	return append(slices.Clone(rets[:head]), picked...), ok
 }
 
 // askSamples adds to batch what pf asks at each of its samples, and read takes the answers.
 func (t *PoolTracker) askSamples(batch []rpc.BatchElem, pf *prefetch, multicall, door common.Address,
 	tokens [2]common.Address, plan *planRead, steps *stepRead, block *big.Int) (_ []rpc.BatchElem, err error) {
-	calls := pf.first.calls(door, tokens, plan, steps)
+	calls := pf.later.calls(door, tokens, plan, steps)
 	pf.reads = make([]*multiRead, len(pf.at))
 	for k, at := range pf.at {
 		own := t.cfg.blockCalls(multicall, at)
@@ -1215,7 +1217,7 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 	var asked []call
 	plan, sr := &planRead{front: front, listing: se.Listing}, &stepRead{pool: custody}
 	if hp.ahead && next != nil {
-		ha.pf = &prefetch{first: next.first,
+		ha.pf = &prefetch{first: next.first, later: next.later,
 			at: askedWindow(next.view, o, clk, t.cfg.builderAllowanceMs(), hp.targetMs, hp.carried)}
 		asked = ha.pf.first.calls(door, tokens, plan, sr)
 	}
