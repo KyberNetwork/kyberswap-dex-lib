@@ -210,7 +210,7 @@ func TestALaterBlocksWriteOfOurDeskIsLogged(t *testing.T) {
 			require.NoError(t, err)
 			want := map[string]int{"other": 1 + k/3}
 			if c.logged > 0 {
-				want[ahead.URL+" (titan.urls[1])"] = 1 + k/3
+				want["http://"+ahead.Listener.Addr().String()+" (titan.urls[1])"] = 1 + k/3
 			}
 			mu.Lock()
 			assert.Equal(t, want, lines, "%s, after %s", c.later, after)

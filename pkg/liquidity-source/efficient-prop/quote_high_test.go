@@ -2,6 +2,7 @@ package efficientprop
 
 import (
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
@@ -392,10 +394,10 @@ func TestQuoteHighEachStepBasePricesItsRungs(t *testing.T) {
 	assert.Len(t, seen, 4, "each base its own second level")
 }
 
-// The refusal by name (ErrGeneration): a front's doorView answer must be exactly 25 words (IPropAMMDoorFront.DoorView,
-// the listing's step base last) naming a step base the front answers: an answer of 24 words, of 26, or one naming
-// step base 3 is refused, never read as a listing never reserved. A 25-word answer reads whole. Its desk code hash is
-// read from the front.
+// The refusal by name (ErrGeneration): a front's doorView answer must hold the 25 words this source reads
+// (IPropAMMDoorFront.DoorView, the listing's step base last), naming a step base the front answers: an answer of 24
+// words or one naming step base 3 is refused, never read as a listing never reserved. Words a later front adds behind
+// them change nothing. Its desk code hash is read from the front.
 func TestFrontOfAnotherGenerationIsRefusedByName(t *testing.T) {
 	want := DoorView{
 		PairWord: big.NewInt(0x100), Token0: common.HexToAddress("0x01"), Token1: common.HexToAddress("0x02"),
@@ -413,9 +415,9 @@ func TestFrontOfAnotherGenerationIsRefusedByName(t *testing.T) {
 
 	got = doorViewOut{}
 	assert.ErrorIs(t, unpackView(data[:24*32], &got), ErrGeneration, "24 words")
-	assert.ErrorIs(t, unpackView(append(append([]byte{}, data...), make([]byte, 32)...), &got), ErrGeneration,
-		"26 words: go-ethereum alone would read the first 25 and drop the rest")
 	assert.Equal(t, doorViewOut{}, got, "a refused answer leaves the view untouched")
+	require.NoError(t, unpackView(append(slices.Clone(data), make([]byte, 32)...), &got))
+	assert.Equal(t, want, got.View, "the first 25 of 26 words")
 	odd := want
 	odd.StepPpm = 3
 	data, err = frontABI.Methods["doorView"].Outputs.Pack(odd)
@@ -437,6 +439,55 @@ func qhPairWord(u, bidExp, askExp uint64) *big.Int {
 func qhBoards(bid, ask uint64) rungRead {
 	return rungRead{ok: true, settings: new(big.Int), board: [2]*big.Int{
 		new(big.Int).Lsh(new(big.Int).SetUint64(bid), 52), new(big.Int).Lsh(new(big.Int).SetUint64(ask), 52)}}
+}
+
+// A front upgraded to answer more words, or to store its boards another way, is quoted without a release of this source:
+// each size is the door's own answer, each side's top and "left" the front's own. Only the level ends, which are read by
+// the layout, are no longer asked.
+func TestAnUpgradedFrontIsStillQuoted(t *testing.T) {
+	oneSide := fakeHigh(700, 900) &^ (0x1fff << 13) // the ask's total 0
+	for name, up := range map[string]func(*fakeChain){
+		"as it is":        func(*fakeChain) {},
+		"a longer view":   func(c *fakeChain) { c.viewTail = 3 },
+		"moved boards":    func(c *fakeChain) { c.movedBoards = true },
+		"both":            func(c *fakeChain) { c.viewTail, c.movedBoards = 1, true },
+		"a sold-out side": func(c *fakeChain) { c.movedBoards, c.listings[1].high = true, oneSide },
+	} {
+		for _, builder := range []bool{false, true} {
+			chain := trackedChain()
+			if builder {
+				chain = ethChain()
+			}
+			chain.listings[1].boards = [2]*big.Int{new(big.Int).Lsh(big.NewInt(700), 52), new(big.Int).Lsh(big.NewInt(900), 52)}
+			up(chain)
+			var got entity.Pool
+			if builder {
+				n := builderNode(t, chain, 1234)
+				st := newStateServer(t)
+				st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+				cfg := ethConfig(st.URL)
+				got = ethTrack(t, n, cfg, ethListed(t, n, cfg))
+			} else {
+				n := chain.node(t, 1234)
+				got = track(t, n, listed(t, n))
+			}
+			e := extraOf(t, got)
+			for dir := range 2 {
+				if chain.listings[1].high != 0 && dir == 1 {
+					assert.Empty(t, e.Ladders[dir], "%s: a side the front says holds nothing", name)
+					continue
+				}
+				if !assert.NotEmpty(t, e.Ladders[dir], "%s, builder %t: direction %d", name, builder, dir) {
+					continue
+				}
+				for _, pt := range e.Ladders[dir] {
+					want, err := chain.listings[1].sides[dir].quote(pt[0].ToBig())
+					require.NoError(t, err)
+					assert.Equal(t, want, pt[1].ToBig(), name)
+				}
+			}
+		}
+	}
 }
 
 // The chain's own "left" (PropAMMLandingCore._left: hLeft of the quote's high half over the side's board, times 10 to
@@ -758,4 +809,84 @@ func TestOneSideExponentCutHoldKeepsHealthySideQuoting(t *testing.T) {
 			assert.NotEmpty(t, eBoundary.Ladders[1], "ask resumes at exact sightMs boundary")
 		})
 	}
+}
+
+// walk is PropAMMFront._ladder: the input the side takes, at most k.inBound, and the output it buys, scaled by D, which
+// the caller floors (n / D); level j is priced at rate(c + j x step). From the side's place, bound by the least of
+// what the ladder has left, the room and the output cap, each level takes the lesser of what it and the bound have
+// left: where the remaining input is worth less at the level's rate it pays that worth and stops, else it pays the
+// level's part for ceil(part x D / rate) of input and goes on. The fill refuses an order whose input x does not reach
+// k.inBound (NotEnoughDepth): every fill is whole. A total is under 2^100 base units, the room under 2^96, the input
+// under 2^128 and a rate under 2^200, so no product here leaves 256 bits.
+func (k *ladderBook) walk(rate func(d uint64) uint256.Int, D *uint256.Int) (x, n uint256.Int) {
+	pos := k.cursor
+	if !pos.Lt(&k.total) {
+		return x, n
+	}
+	var bound uint256.Int
+	bound.Sub(&k.total, &pos)
+	if k.room.Lt(&bound) {
+		bound.Set(&k.room)
+	}
+	if k.outBound.Lt(&bound) {
+		bound.Set(&k.outBound)
+	}
+	x.Set(&k.inBound)
+	d := k.c
+	if k.safe {
+		q0 := rate(d)
+		if q0.IsZero() {
+			return uint256.Int{}, uint256.Int{}
+		}
+		var most uint256.Int
+		most.Mul(&bound, D)
+		most.Div(&most, &q0)
+		if x.Gt(&most) {
+			x.Set(&most)
+		}
+	}
+	input := x
+	end, rung := k.levelEnds()
+	for j := uint64(0); ; j++ {
+		if j == k.rungs {
+			end.Set(&k.total)
+		}
+		if pos.Lt(&end) {
+			var part, need, t uint256.Int
+			part.Sub(&end, &pos)
+			if part.Gt(&bound) {
+				part.Set(&bound)
+			}
+			q := rate(d)
+			if q.IsZero() {
+				break
+			}
+			need.Mul(&part, D)
+			need.Add(&need, &q)
+			need.SubUint64(&need, 1)
+			need.Div(&need, &q)
+			if input.Lt(&need) {
+				// the remaining input is worth less than the level's part: it pays that worth
+				t.Mul(&input, &q)
+				n.Add(&n, &t)
+				input.Clear()
+				break
+			}
+			t.Mul(&part, D)
+			n.Add(&n, &t)
+			input.Sub(&input, &need)
+			bound.Sub(&bound, &part)
+			pos.Add(&pos, &part)
+			if input.IsZero() || bound.IsZero() {
+				break
+			}
+		}
+		if j == k.rungs {
+			break
+		}
+		end.Add(&end, &rung)
+		d += k.step
+	}
+	x.Sub(&x, &input)
+	return x, n
 }

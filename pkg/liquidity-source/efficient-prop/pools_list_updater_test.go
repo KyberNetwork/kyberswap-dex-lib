@@ -137,14 +137,15 @@ func storageTestDesks() []string {
 
 // testConfig is the test front on Base.
 func testConfig() *Config {
-	return &Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: storageTestDesks(), Fronts: []Front{{
-		Address:     hexutil.Encode(testFront[:]),
-		DoorFactory: hexutil.Encode(testFactory[:]),
-		// the source the print-reading tests bind
-		ApprovedSources: []string{hexutil.Encode(testSource[:])},
-		Implementations: []string{hexutil.Encode(testImpl[:])},
-		BaseTime:        hexutil.Encode(testBaseTime[:]),
-	}}}
+	return &Config{ChainID: valueobject.ChainIDBase, ApprovedDesks: storageTestDesks(), ApprovedDesksURL: noDeskList,
+		Fronts: []Front{{
+			Address:     hexutil.Encode(testFront[:]),
+			DoorFactory: hexutil.Encode(testFactory[:]),
+			// the source the print-reading tests bind
+			ApprovedSources: []string{hexutil.Encode(testSource[:])},
+			Implementations: []string{hexutil.Encode(testImpl[:])},
+			BaseTime:        hexutil.Encode(testBaseTime[:]),
+		}}}
 }
 
 // One pool per opened door: the door is the pool, its tokens the listing's pair, and its static data the front,
@@ -355,6 +356,11 @@ func TestListerSkipsAListingUnderTheTipCapFloor(t *testing.T) {
 	require.Len(t, pools, 1)
 	door := fakeDoorOf(testFactory, 4)
 	assert.Equal(t, hexutil.Encode(door[:]), pools[0].Address)
+
+	for id, want := range map[uint32]bool{1: true, 4: false} {
+		_, logged := capsLogged.Load(doorKey(cfg.ChainID, cfg.Fronts[0].Address, id))
+		assert.Equal(t, want, logged, "listing %d", id)
+	}
 
 	cfg.MinTipCapWei = 1e8
 	u, err = NewPoolsListUpdater(cfg, n.client())

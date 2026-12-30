@@ -22,6 +22,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // trackedChain is listing 1 of a WETH/USDC front at about 3,000 USDC, levels widening with size: selling up to
@@ -250,6 +251,8 @@ func TestTrackerSkipsAListingUnderTheTipCapFloor(t *testing.T) {
 	assert.Empty(t, e.Ladders[1])
 	assert.Equal(t, uint64(5e7), e.TipCapWei)
 	assert.Equal(t, entity.PoolReserves{"0", "0"}, p.Reserves)
+	_, logged := capsLogged.Load(doorKey(cfg.ChainID, cfg.Fronts[0].Address, 1))
+	assert.True(t, logged, "the log says why")
 }
 
 // The configured inclusion allowance goes into the state, for route finding.
@@ -412,8 +415,8 @@ func TestTrackerValidUntilIsTheSampledWindowsEnd(t *testing.T) {
 	assert.Equal(t, end, e.ValidUntil)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	assert.True(t, sim.validAt(end-e.Allowance), "a fill landing at the window's end")
-	assert.False(t, sim.validAt(end-e.Allowance+1), "a fill landing after the window's end")
+	assert.True(t, sim.validAtMs((end-e.Allowance)*1000), "a fill landing at the window's end")
+	assert.False(t, sim.validAtMs((end-e.Allowance+1)*1000), "a fill landing after the window's end")
 }
 
 // printListing is listing 1 of the tracked chain reading a price print (scopes, its fence kind PRINT 0 or SESSION 6),
@@ -909,18 +912,18 @@ func TestCollectRun(t *testing.T) {
 	outs := []*big.Int{big.NewInt(0), big.NewInt(20), big.NewInt(30), big.NewInt(0), big.NewInt(50), big.NewInt(60)}
 
 	// under the minimum, then a run, then a refusal: the run ends there, though a larger size passes again
-	run := collectRun(sizes, outs, []bool{false, true, true, false, true, true})
+	run, _ := collectClassedRun(sizes, outs, []bool{false, true, true, false, true, true}, nil)
 	assert.Equal(t, []Point{
 		{uint256.NewInt(2), uint256.NewInt(20)}, {uint256.NewInt(3), uint256.NewInt(30)},
 	}, run)
 
 	// a falling output ends the run
 	outs[3] = big.NewInt(25)
-	run = collectRun(sizes, outs, []bool{false, true, true, true, true, true})
+	run, _ = collectClassedRun(sizes, outs, []bool{false, true, true, true, true, true}, nil)
 	assert.Len(t, run, 2)
 
 	// a success that paid nothing is no point
-	run = collectRun(sizes[:1], []*big.Int{big.NewInt(0)}, []bool{true})
+	run, _ = collectClassedRun(sizes[:1], []*big.Int{big.NewInt(0)}, []bool{true}, nil)
 	assert.Empty(t, run)
 }
 
@@ -1528,10 +1531,11 @@ func TestTrackerOnACountOnBaseTimeSamplesOnTheCount(t *testing.T) {
 }
 
 // The chain's millisecond-time contract is the front's config field, required where the front's clock counts blocks:
-// a block-count front with none named fails the refresh, and one with another named reads and overrides that one. A
-// seconds clock needs none.
+// a block-count front with none named, on a chain without a default, fails the refresh, and one with another named reads
+// and overrides that one. A seconds clock needs none.
 func TestTrackerReadsTheConfiguredBaseTime(t *testing.T) {
 	none := testConfig()
+	none.ChainID = valueobject.ChainIDArbitrumOne
 	none.Fronts[0].BaseTime = ""
 	chain := trackedChain()
 	n := chain.node(t, 1234)

@@ -268,6 +268,7 @@ func (e *headEntry) getHint() *factsHint {
 type nextAsk struct {
 	sizes [2][]*big.Int
 	plan  bool
+	steps bool
 	view  DoorView
 }
 

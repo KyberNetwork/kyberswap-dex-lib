@@ -1,17 +1,23 @@
 package efficientprop
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"math/big"
+	"slices"
+	"strings"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/rpc"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/titan"
 	abiutil "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
 // call is one call of a multicall the tracker sends itself, as one element of a JSON-RPC batch, so that it can carry
@@ -68,6 +74,94 @@ func multicallElem(multicall common.Address, calls []call, block *big.Int, o ove
 	}
 	args := []any{map[string]any{"to": multicall, "data": hexutil.Bytes(data)}, hexutil.EncodeBig(block)}
 	return rpc.BatchElem{Method: "eth_call", Args: append(args, overrideArgs(o)...), Result: out}, nil
+}
+
+// multiRead is calls asked at one block under one override in as many eth_calls as PoolTracker.calls asks for. The first
+// asks lead, which holds the block's own reads (blockCalls, or none) from place on, and its share of asks; each other
+// asks the same block reads and its share. The shares are dealt out call by call, so that each holds as many of the
+// dear ones as the next.
+type multiRead struct {
+	at, lead, asks int // its first element's place in the batch; how many calls lead and asks are
+	place, reads   int // where in lead the block's own reads begin, and how many they are
+	raws           []hexutil.Bytes
+}
+
+// askAll adds to batch the eth_calls that read lead and asks.
+func (t *PoolTracker) askAll(batch []rpc.BatchElem, multicall common.Address, lead []call, place, reads int,
+	asks []call, block *big.Int, o override) (*multiRead, []rpc.BatchElem, error) {
+	most := int(t.calls.Load())
+	parts := max(1, (len(asks)+most-1)/most)
+	r := &multiRead{at: len(batch), lead: len(lead), asks: len(asks), place: place, reads: reads,
+		raws: make([]hexutil.Bytes, parts)}
+	for k := range parts {
+		calls := slices.Clone(lead)
+		if k > 0 {
+			calls = slices.Clone(lead[place : place+reads])
+		}
+		for i := k; i < len(asks); i += parts {
+			calls = append(calls, asks[i])
+		}
+		elem, err := multicallElem(multicall, calls, block, o, &r.raws[k])
+		if err != nil {
+			return nil, nil, err
+		}
+		batch = append(batch, elem)
+	}
+	return r, batch, nil
+}
+
+// answers are lead's answers, then asks', of the batch asked: each call's return data, nil where it reverted. One
+// eth_call the node refused, or ran in another block than the first (ErrMisplaced), fails them all, so no side is read
+// with sizes missing.
+func (r *multiRead) answers(batch []rpc.BatchElem) ([][]byte, error) {
+	out, parts := make([][]byte, r.lead+r.asks), len(r.raws)
+	for k, raw := range r.raws {
+		if err := batch[r.at+k].Error; err != nil {
+			return nil, err
+		}
+		head := r.reads
+		if k == 0 {
+			head = r.lead
+		}
+		rets, err := unpackTry(raw, head+(r.asks-k+parts-1)/parts)
+		if err != nil {
+			return nil, err
+		}
+		if k == 0 {
+			copy(out, rets[:head])
+		} else if !slices.EqualFunc(rets[:head], out[r.place:r.place+r.reads], bytes.Equal) {
+			return nil, ErrMisplaced
+		}
+		for i, ret := range rets[head:] {
+			out[r.lead+k+i*parts] = ret
+		}
+	}
+	return out, nil
+}
+
+// send asks batch of the node, at most maxRequests in one JSON-RPC batch and several of those at once. Where an eth_call
+// ran out of the gas the node grants one, the tracker's next reads ask half as many calls in one, down to minCalls.
+func (t *PoolTracker) send(ctx context.Context, batch []rpc.BatchElem) error {
+	most := t.calls.Load()
+	var g errgroup.Group
+	for part := range slices.Chunk(batch, maxRequests) {
+		g.Go(func() error {
+			return eth.BatchCallWithRetry(ctx, t.ethrpcClient.GetETHClient().Client(), part, eth.DefaultBatchRetry)
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(batch, func(b rpc.BatchElem) bool { return outOfGas(b.Error) }) {
+		t.calls.CompareAndSwap(most, max(minCalls, most/2)) // reads at once that all ran out halve it once
+	}
+	return nil
+}
+
+// outOfGas is whether a node's error says an eth_call ran out of the gas it grants one: "out of gas" on geth and reth,
+// alone or with more beside it, "OutOfGas" elsewhere.
+func outOfGas(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(strings.ReplaceAll(err.Error(), " ", "")), "outofgas")
 }
 
 // tryAll sends req's calls in one multicall, and refuses an answer that holds another number of results than calls,

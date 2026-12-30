@@ -159,7 +159,7 @@ func TestApprovedDesksRevokedDeskDropsWithinOneFetch(t *testing.T) {
 }
 
 // A list is refused whole, and the one held stands, where it names another chain, is too long, names a bad address, no
-// desks or no updatedAt, or is older than the one held.
+// desks or no updatedAt.
 func TestApprovedDesksRefusesABadList(t *testing.T) {
 	ctx := context.Background()
 	for name, bad := range map[string]func(s *deskListServer){
@@ -170,11 +170,10 @@ func TestApprovedDesksRefusesABadList(t *testing.T) {
 		"a bad address": func(s *deskListServer) {
 			s.body = `{"chainId":1,"updatedAt":5,"desks":["0x00000000000000000000000000000000000000b2","0x12"]}`
 		},
-		"no updatedAt":  func(s *deskListServer) { s.body = `{"chainId":1,"desks":["` + hexutil.Encode(deskB[:]) + `"]}` },
-		"no desks":      func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5}` },
-		"null desks":    func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5,"desks":null}` },
-		"an older list": func(s *deskListServer) { s.desks, s.updatedAt = []common.Address{deskB}, 1 },
-		"not json":      func(s *deskListServer) { s.body = "<html>" },
+		"no updatedAt": func(s *deskListServer) { s.body = `{"chainId":1,"desks":["` + hexutil.Encode(deskB[:]) + `"]}` },
+		"no desks":     func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5}` },
+		"null desks":   func(s *deskListServer) { s.body = `{"chainId":1,"updatedAt":5,"desks":null}` },
+		"not json":     func(s *deskListServer) { s.body = "<html>" },
 	} {
 		now := time.Unix(1_800_000_000, 0)
 		srv := newDeskListServer(t, 1, deskA)
@@ -191,8 +190,27 @@ func TestApprovedDesksRefusesABadList(t *testing.T) {
 	}
 }
 
-// A list stamped more than a minute ahead of the clock (in milliseconds, or by a server whose clock is ahead) is refused:
-// held, it would refuse every right list after it as an older one, and no desk could be revoked or added again.
+// A mistaken list is taken back by the list before it, served again with the stamp it had.
+func TestApprovedDesksTakesAnOlderList(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	ctx := context.Background()
+	srv := newDeskListServer(t, 1, deskA)
+	d := gateOf(srv, &now)
+	var warned int
+	d.warn = func(error) { warned++ }
+	for _, c := range []struct {
+		updatedAt uint64
+		desks     []common.Address
+	}{{5, []common.Address{deskA}}, {6, []common.Address{deskA, deskB}}, {5, []common.Address{deskA}}} {
+		srv.set(func(s *deskListServer) { s.desks, s.updatedAt = c.desks, c.updatedAt })
+		now = now.Add(deskListEvery)
+		assert.True(t, d.approved(ctx, deskA))
+		assert.Equal(t, len(c.desks) == 2, d.approved(ctx, deskB), "the list stamped %d", c.updatedAt)
+	}
+	assert.Zero(t, warned)
+}
+
+// A list stamped more than a minute ahead of the clock (in milliseconds, or by a server whose clock is ahead) is refused.
 func TestApprovedDesksRefusesAListStampedAhead(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(1_800_000_000, 0)
@@ -390,6 +408,56 @@ func TestTrackerDropsARevokedDeskWithinOneRefresh(t *testing.T) {
 	srv.set(func(s *deskListServer) { s.desks, s.updatedAt = nil, 2 })
 	now = now.Add(deskListEvery)
 	assert.Zero(t, ladders(), "revoked: the next refresh quotes nothing")
+}
+
+// A tracker that has read no list yet, as after a restart, judges no desk: its refresh fails, so the state held stands
+// to its age limit, and the lister fails too rather than list nothing. The fetch is asked again within seconds, and the
+// first list taken rules: a desk it names is quoted, one it leaves out is not.
+func TestNoListReadYetLeavesTheStateHeld(t *testing.T) {
+	ctx := context.Background()
+	for name, named := range map[string]bool{"the first list names the desk": true, "it leaves the desk out": false} {
+		t.Run(name, func(t *testing.T) {
+			n := trackedChain().node(t, 1234)
+			held := track(t, n, listed(t, n))
+			require.NotEmpty(t, extraOf(t, held).Ladders[0])
+			srv := newDeskListServer(t, uint64(valueobject.ChainIDBase), deskC)
+			srv.set(func(s *deskListServer) { s.status = http.StatusServiceUnavailable })
+			now := time.Now()
+			under := func(d *approvedDesks) {
+				d.client, d.now, d.spawn = srv.Client(), func() time.Time { return now }, func(f func()) { f() }
+			}
+			cfg := testConfig()
+			cfg.ApprovedDesks, cfg.ApprovedDesksURL = nil, srv.URL
+			tr, err := NewPoolTracker(cfg, n.client())
+			require.NoError(t, err)
+			under(tr.desks)
+			u, err := NewPoolsListUpdater(cfg, n.client())
+			require.NoError(t, err)
+			under(u.desks)
+
+			got, err := tr.GetNewPoolState(ctx, held, pool.GetNewPoolStateParams{})
+			require.ErrorIs(t, err, ErrNoDeskList)
+			assert.Equal(t, held, got, "the state held")
+			_, meta, err := u.GetNewPools(ctx, []byte(`{"a":["b"]}`))
+			require.ErrorIs(t, err, ErrNoDeskList)
+			assert.JSONEq(t, `{"a":["b"]}`, string(meta))
+
+			srv.set(func(s *deskListServer) {
+				if s.status = 0; named {
+					s.desks = []common.Address{storageCellOf(testDesk)}
+				}
+			})
+			now = now.Add(deskListRetry)
+			got, err = tr.GetNewPoolState(ctx, held, pool.GetNewPoolStateParams{})
+			require.NoError(t, err)
+			pools, _, err := u.GetNewPools(ctx, nil)
+			require.NoError(t, err)
+			e := extraOf(t, got)
+			assert.Equal(t, named, len(e.Ladders[0]) > 0)
+			assert.Equal(t, !named, e.Idle)
+			assert.Equal(t, named, len(pools) > 0)
+		})
+	}
 }
 
 // A desk only the url names is listed at the first poll, and at each poll however far apart they are: the lister waits

@@ -13,23 +13,52 @@ import (
 const (
 	DexType = "efficient-prop"
 
+	// What a config that names none of its own gets on a chain the protocol runs on (Config.setDefaults): its front and
+	// its door factory, at one address on all five, Base's millisecond-time predeploy, and the protocol's API, which
+	// answers each chain's approved desks and, on Ethereum and BNB Chain, the next block's state.
+	defaultFront       = "0x0000000000aa12e24c43369a03a4b916d3cd7ced"
+	defaultDoorFactory = "0x96aff8335b2ad024557885e76338a519de788e95"
+	defaultBaseTime    = "0x4200000000000000000000000000000000000030"
+	defaultAPI         = "https://api.efficientdex.com/v1"
+	// noDeskList, as Config.ApprovedDesksURL, reads no list: Config.ApprovedDesks alone are approved.
+	noDeskList = "none"
+
 	// poolCodeVersionCurrent is the poolCodeVersion() of the pools this source reads; a front's config may name later
 	// ones beside it (Front.PoolCodeVersions).
 	poolCodeVersionCurrent uint32 = 5
 
-	// A fill is charged one of four fixed figures, the same on every pool and chain (README, Execution and gas): each is
-	// set under the least first fill in a fresh block measured of its class, on Ethereum and BNB Chain, so a slightly
-	// cheaper build of the front or the pool needs no change here. What is measured is what the fill adds to its
-	// transaction's receipt. gasCustody is a fill the pool pays straight from its own tokens, gasOwnRoute one it pays
-	// from them by way of its own swap, and one through its lender is gasVenus where that is a Venus one, gasRoute where
-	// it is of any other kind, measured or not (routable).
-	// gasLimitRoute is a gas limit for a listing that may route: the dearest route measured (2,315,263 before refunds)
-	// and half of it, rounded up to 50,000.
-	gasCustody    int64 = 112_000
-	gasOwnRoute   int64 = 230_000
-	gasRoute      int64 = 440_000
-	gasVenus      int64 = 1_100_000
-	gasLimitRoute int64 = 3_500_000
+	// What a fill costs (stepGasTable), here from the pool's own tokens and through a lender at a pool without swapSteps;
+	// steps.go has a lender's by operation, and what differs on Ethereum and Base.
+	gasPlain    int64 = 110_000   // straight, on a listing without a credit mode
+	gasCustody  int64 = 125_000   // straight, on one with
+	gasOwnRoute int64 = 230_000   // by the pool's own swap
+	gasRoute    int64 = 410_000   // Morpho Blue
+	gasOther    int64 = 695_000   // Aave V3 and V4, and Lista
+	gasVenus    int64 = 1_270_000 // Venus, and a lender that isn't known (lenderAs)
+
+	// What a fill has to be given: the least gas its dearest one went through with, plus a tenth, for the dearest way that
+	// a pool can fill, by the lender it has: with several, the highest of theirs (gasLimitOf). gas_test.go holds what was
+	// measured and what is reckoned.
+	gasLimitOwn    int64 = 550_000   // no lender
+	gasLimitMorpho int64 = 2_550_000 // these two, and Venus, with room for what reading a lender's account can take
+	gasLimitAave   int64 = 3_400_000
+	gasLimitLista  int64 = 3_400_000
+	gasLimitOther  int64 = 3_560_000 // Aave V4: twice its dearest single step, reckoned
+	gasLimitMax    int64 = 5_520_000 // Venus, or a lender or a list that isn't known
+
+	// A fee door, in a fill's cost and in its limit.
+	gasFeeDoor      int64 = 50_000
+	gasLimitFeeDoor int64 = 60_000
+
+	// On top of the limit alone (limitOver), reckoned on the high side. On a fork a first safety hook took 211,309, and
+	// three 342,433. What hooks and a stock's checks cost isn't in Gas.
+	gasLimitHook     int64 = 2_500_000 // a pool's first safety hook, which may read 64 tokens, all a pool can have, at a plain price feed
+	gasLimitHookMore int64 = 110_000   // each further one
+	gasLimitStock    int64 = 160_000   // the asset module's checks, 100,000 at most in the front's code, and dearer transfers
+	// And for each lender of the pool, as a hook may read what every one holds, whatever pair is swapped. On a copy of Base
+	// a lender with a loan took 57,500 more at Morpho Blue and 140,100 at Aave V3. Any other adds its readGasLimit.
+	gasLimitHookMorpho int64 = 70_000
+	gasLimitHookAave   int64 = 165_000
 
 	// maxAge bounds quoting a sampled ladder, beside its word's end (Extra.ValidUntil). A listing's operator re-posts
 	// its word every few seconds, so a ladder sampled longer ago prices a book that has moved. On a front read through
@@ -84,8 +113,20 @@ const (
 	// scanBatch is how many listings the lister reads in one multicall.
 	scanBatch = 64
 
+	// maxCalls is the most calls of a listing's sizes one eth_call asks, and minCalls the fewest after a node has refused
+	// more (PoolTracker.send). A node grants an eth_call 50M gas by default, some less. On a copy of BNB Chain, with new
+	// loans open at Venus on both sides, 45 sizes took 39M in one eth_call and 80 sizes ran out, all their answers lost. In
+	// parts of 48 calls the dearest took 13.7M.
+	maxCalls = 48
+	minCalls = 12
+
+	// maxRequests is the most requests one JSON-RPC batch holds, as a provider caps them, some at 100.
+	maxRequests = 50
+
 	// maxLadderPoints bounds one direction's ladder, so a malformed state cannot make a quote walk far.
 	maxLadderPoints = 64
+	// maxGapSizes bounds the sizes one refresh adds in a direction to narrow its gaps (gapSizes).
+	maxGapSizes = 12
 	// maxPointBits bounds every sampled amount: the front takes no input or output above 2^128, and the chord's
 	// products stay inside 256 bits.
 	maxPointBits = 128
@@ -101,6 +142,15 @@ const (
 	// longest a listing is quoted with: the most a stored price lane of ours holds a replaced print.
 	defaultHoldMs = 2_000
 )
+
+// protocolChains are the chains the protocol runs on, on which a config may leave everything but its chain unset.
+var protocolChains = map[valueobject.ChainID]bool{
+	valueobject.ChainIDEthereum:    true,
+	valueobject.ChainIDBSC:         true,
+	valueobject.ChainIDBase:        true,
+	valueobject.ChainIDArbitrumOne: true,
+	valueobject.ChainIDRobinhood:   true,
+}
 
 // subSecondChains are the chains whose blocks are under a second apart, where the whole-second inclusion allowance
 // defaults to subSecondInclusionAllowance (Base 200 ms, BNB Chain 450 ms, Arbitrum One and Robinhood Chain sub-second
@@ -130,10 +180,11 @@ var arbSys = common.HexToAddress("0x0000000000000000000000000000000000000064")
 // 90% of blocks and at most 2.1 gwei in 99% (the median transaction's: 0.011 gwei at the median block). So a cap of 2
 // gwei takes nine transactions in ten in nine blocks in ten, and a cap under it turns ordinary wallet tips away. BNB
 // Chain's is 0.1 gwei: its base fee is 0, its validators' floor 0.05 gwei, and its tips read on 25 Nov 2026 were 0.05
-// gwei at the 10th percentile, about 0.05 at the median and 0.1 at the 90th. No other chain has a default: a chain
-// read at the head sets its own.
+// gwei at the 10th percentile, about 0.05 at the median and 0.1 at the 90th. The chains read at the head have 0.1 gwei
+// too, the least cap their makers set.
 var defaultMinTipCapWei = map[valueobject.ChainID]uint64{valueobject.ChainIDEthereum: 2_000_000_000,
-	valueobject.ChainIDBSC: 100_000_000}
+	valueobject.ChainIDBSC: 100_000_000, valueobject.ChainIDBase: 100_000_000,
+	valueobject.ChainIDArbitrumOne: 100_000_000, valueobject.ChainIDRobinhood: 100_000_000}
 
 // builderChains are the chains whose builders sell a block's placement, where a desk's update lands only in a block a
 // builder built with it ahead of a fill: a front there is read through /state (Front.Titan) and filled through its
@@ -195,8 +246,11 @@ var (
 	ErrNoBlockNumber = errors.New("efficient-prop: multicall returned no block number")
 	ErrSecondFill    = errors.New("efficient-prop: direction already filled in this route, no further fill is proven")
 	ErrMisplaced     = errors.New("efficient-prop: the node ran a read outside the block it was asked in")
-	// ErrGeneration: the front is not of the generation this source reads. Its doorView answered other than 25 words
-	// naming a listing's step base.
+	// ErrNoDeskList: no approved desks list was fetched yet and the config names no desk of its own, so a listing's desk
+	// is neither approved nor refused. The state held stands to its age limit.
+	ErrNoDeskList = errors.New("efficient-prop: the approved desks list was not read yet")
+	// ErrGeneration: the front is not of the generation this source reads. Its doorView answered fewer than 25
+	// words, or no step base a listing has.
 	ErrGeneration = errors.New("efficient-prop: front is not of the generation this source reads")
 	// ErrSlotMap: the front did not answer its ids word or a desk's slot map as this source reads them, so its desks'
 	// listings are not known.

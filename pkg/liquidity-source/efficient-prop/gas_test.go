@@ -1,52 +1,387 @@
 package efficientprop
 
 import (
+	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-// fillsMeasured are the fills this source's gas is set from, each the first of its pool and its lender in its block,
-// through KyberSwap's adapter with the executor keeping one unit of the input: by pool, the figure its class is charged
-// (from its own tokens, straight or by way of its own swap, or by its credit route, through a lender with no figure of
-// its own or through Venus), least the least any of them cost, and dearest the most any had to be given, before
-// refunds.
-var fillsMeasured = []struct {
-	pool                   string
-	charge, least, dearest int64
-}{
-	{"Ethereum, a stored price", gasCustody, 117_323, 137_676},
-	{"Ethereum, a stored price, all the pool holds of the output", gasCustody, 112_523, 120_123},
-	{"Ethereum, a price print", gasCustody, 127_976, 162_635},
-	{"Ethereum, credit mode 2", gasCustody, 140_958, 190_498},
-	{"BNB Chain, credit mode 2", gasCustody, 131_418, 190_254},
-	{"Ethereum, one safety hook", gasCustody, 295_458, 401_807},
-	{"Ethereum, three safety hooks", gasCustody, 341_716, 532_931},
-	{"Ethereum, a fork's pool and the live one, its own tokens by its own swap", gasOwnRoute, 276_367, 314_335},
-	{"Ethereum, the same two, all the pool holds of the output", gasOwnRoute, 286_885, 380_041},
-	{"BNB Chain, its own tokens by its own swap", gasOwnRoute, 239_280, 248_647},
-	{"BNB Chain, the same, no cap a swap and no proxy token", gasOwnRoute, 232_581, 236_219},
-	{"BNB Chain, the same, all the pool holds of the output, Venus read", gasOwnRoute, 1_220_404, 1_228_021},
-	{"Ethereum, Morpho Blue", gasRoute, 498_340, 675_820},
-	{"Ethereum, Morpho Blue, no debt, all the collateral taken back", gasRoute, 444_972, 462_172},
-	{"Ethereum, Morpho Blue, the same, the lender paying the taker", gasRoute, 443_192, 455_592},
-	{"Ethereum, Morpho Blue, three safety hooks", gasRoute, 608_418, 845_730},
-	{"BNB Chain, Venus", gasVenus, 1_355_579, 2_315_263},
+// All figures here are KyberSwap's: a call of the adapter, without its transaction's base. A class has two.
+//   - cost: what its least fill used after refunds, the first of its pool and lender in the block, to a receiver that
+//     held some of the token before. Venus's are less 62,000 to 65,105, and 105,198 for two steps, so they lie a little
+//     under today's.
+//   - need: the least gas in hand that its dearest fill went through with.
+
+// poolToFill turns the gas of a transaction to the pool itself into a fill's: the front and the adapter add 38,087, read
+// from Base's receipts, and the transaction's own 23,500 (21,000 and about 2,500 of calldata) isn't a fill's.
+const poolToFill int64 = 38_087 - 23_500
+
+// chargeOf is what a swap of these steps at a lender of kind is charged; second is stepOpNone for one step.
+func chargeOf(g *stepGasTable, kind, first, second uint8) int64 {
+	p := swapStepPlan{status: stepStatusFillable, poolPath: stepPathLender, stepCount: 1,
+		step1: stepDesc{op: first, kind: kind}, step2: noStepDesc}
+	if second != stepOpNone {
+		return chargeOfTwo(g, p.step1, stepDesc{op: second, kind: kind})
+	}
+	return g.gasForPlan(p, []uint8{kind}, 0)
 }
 
-// A fill is charged under the least any of its class cost, by 2 % at most but through Venus, so no charge stands above
-// what a route pays for its first fill of a pool in a block, and the limit a listing that may route carries is over
-// what the dearest fill had to be given: a later change of either, or a fill measured outside them, fails here.
-func TestTheChargesAndTheLimitHoldEveryFillMeasured(t *testing.T) {
-	least := map[int64]int64{}
-	for _, m := range fillsMeasured {
-		assert.LessOrEqual(t, m.charge, m.least, "%s: the charge is above its least fill", m.pool)
-		assert.GreaterOrEqual(t, gasLimitRoute, m.dearest, "%s: the limit is under its dearest fill", m.pool)
-		if v, ok := least[m.charge]; !ok || m.least < v {
-			least[m.charge] = m.least
+// chargeOfTwo is the same through two lenders, whose kinds may differ.
+func chargeOfTwo(g *stepGasTable, first, second stepDesc) int64 {
+	return g.gasForPlan(swapStepPlan{status: stepStatusFillable, poolPath: stepPathLender, stepCount: 2, step1: first,
+		step2: second}, []uint8{first.kind, second.kind}, 0)
+}
+
+// Fills the pool pays straight from its own tokens, on forks or Base's own state and, for Arbitrum One and the buy on
+// Base, as they landed. Arbitrum One's holds the charge for its data.
+func TestAFillFromThePoolsOwnTokensIsChargedNoMoreThanItCosts(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		charge, cost int64
+	}{
+		{"no credit mode, Ethereum", gasPlain, 111_500},
+		{"Ethereum", stepGasOn(valueobject.ChainIDEthereum).custody, 138_167},
+		{"BNB Chain", stepGasOn(valueobject.ChainIDBSC).custody, 131_450},
+		{"Base, a test pool on its state", stepGasOn(valueobject.ChainIDBase).custody, 157_099},
+		{"Base, the same, all the pool holds of the output", stepGasOn(valueobject.ChainIDBase).custody, 152_299},
+		{"Base, a buy at WETH/USDC whose receiver held none", stepGasOn(valueobject.ChainIDBase).custody, 203_469},
+		{"Arbitrum One", stepGasOn(valueobject.ChainIDArbitrumOne).custody, 168_115},
+	} {
+		assert.LessOrEqual(t, c.charge, c.cost, c.name)
+		assert.Greater(t, c.charge*10, c.cost*7, c.name)
+	}
+}
+
+// Every other class is charged its cost, rounded down to 5,000, and its lender's gas limit holds its need and a tenth.
+// Morpho Blue's costs are Ethereum's or Base's, as named, Aave V3's Base's, and Lista's and Venus's BNB Chain's, on
+// copies of the chains. The needs of Morpho Blue and Aave V3 are of swaps at pools on Base's state that lend both ways,
+// given gas in steps of 20,000, but for the ones that say Ethereum, by the front on a copy. Venus's are the dearest of a
+// sweep over sizes and over loans, pledges and loan room, on a copy of BNB Chain: its first price source late, 50,000
+// blocks of interest to book, and a receiver that held none of the token.
+func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
+	const (
+		partBack, wholeBack, pledge, first, further = stepOpRepayPartial, stepOpRepayFullAndFree,
+			stepOpFreeZeroDebtPledge, stepOpBorrowFirst, stepOpBorrowOwing
+		// what the dearest swap from a pool's own tokens needs over one that reads no lender, at Lista: its needs come from
+		// pools that lend one way, and one that lends both ways reads another lender for all but a payback in part
+		listaRead = 711_000 - 222_043
+	)
+	eth, others := &onEthereum, &defaultStepGasTable
+	// Lista's needs are what a swap at the pool used before its refund, without the transaction's base of 22,720. One had
+	// to be given up to 616,000 where it used 596,530, so that share goes on top.
+	lista := func(used int64) int64 { return (used+22_720)*616_000/596_530 + poolToFill }
+	const measured, reckoned = false, true
+	for _, m := range []struct {
+		name                string
+		g                   *stepGasTable
+		kind, first, second uint8
+		cost, need          int64
+		reckoned            bool // the need
+	}{
+		{"Ethereum, part back, a second lender owed too", eth, lenderMorphoBlue, partBack, 0, 495_096, 677_421, measured},
+		{"Ethereum, whole back, nearly all it frees paid out", eth, lenderMorphoBlue, wholeBack, 0, 498_372, 660_000 + poolToFill, reckoned},
+		{"Ethereum, pledge freed, more of it than a new loan may give", eth, lenderMorphoBlue, pledge, 0, 443_173, 760_000 + poolToFill, reckoned},
+		{"Ethereum, first loan beside a freed pledge", eth, lenderMorphoBlue, first, 0, 563_693, 740_000 + poolToFill, reckoned},
+		{"Ethereum, further loan, the same", eth, lenderMorphoBlue, further, 0, 574_501, 700_000 + poolToFill, reckoned},
+		{"Base, part back", others, lenderMorphoBlue, partBack, 0, 442_935, 677_421, reckoned},
+		{"Base, whole back, nearly all it frees paid out", others, lenderMorphoBlue, wholeBack, 0, 441_874, 660_000 + poolToFill, measured},
+		{"Base, pledge freed, more of it than a new loan may give", others, lenderMorphoBlue, pledge, 0, 411_359, 760_000 + poolToFill, measured},
+		{"Base, first loan beside a freed pledge", others, lenderMorphoBlue, first, 0, 480_357, 740_000 + poolToFill, measured},
+		// 640,000 beside a small rest of one, and what a whole one adds to a first loan
+		{"Base, further loan, the same", others, lenderMorphoBlue, further, 0, 479_362, 700_000 + poolToFill, reckoned},
+
+		{"Ethereum, whole back, part back", eth, lenderMorphoBlue, wholeBack, partBack, 673_559, 815_422, measured},
+		// these three without the read of a loan's lender, which is taken as what it adds to one step above
+		{"Ethereum, whole back twice", eth, lenderMorphoBlue, wholeBack, wholeBack, 681_092, 797_265 + 660_000 - 540_000, reckoned},
+		{"Ethereum, whole back, pledge freed", eth, lenderMorphoBlue, wholeBack, pledge, 636_970, 729_716 + 760_000 - 500_000, reckoned},
+		{"Ethereum, pledge freed twice", eth, lenderMorphoBlue, pledge, pledge, 615_511, 702_116 + 760_000 - 500_000, reckoned},
+		{"Ethereum, two first loans", eth, lenderMorphoBlue, first, first, 923_167, 1_061_644, measured},
+		{"Ethereum, two further loans", eth, lenderMorphoBlue, further, further, 921_332, 1_059_465, measured},
+		{"Ethereum, first loan, further loan", eth, lenderMorphoBlue, first, further, 944_915, 1_084_886, measured},
+		{"Ethereum, further loan, first loan", eth, lenderMorphoBlue, further, first, 899_903, 1_036_949, measured},
+		{"Ethereum, whole back, first loan", eth, lenderMorphoBlue, wholeBack, first, 790_698, 931_296, measured},
+		{"Ethereum, pledge freed, first loan, less room for it than the pledge", eth, lenderMorphoBlue, pledge, first, 807_716, 980_000 + poolToFill, reckoned},
+		{"Ethereum, pledge freed, further loan, the same", eth, lenderMorphoBlue, pledge, further, 817_680, 980_000 + poolToFill, reckoned},
+		{"Ethereum, whole back, further loan", eth, lenderMorphoBlue, wholeBack, further, 746_968, 884_423, measured},
+		{"Base, whole back, first loan", others, lenderMorphoBlue, wholeBack, first, 795_631, 860_000 + poolToFill, measured},
+		{"Base, pledge freed, first loan, less room for it than the pledge", others, lenderMorphoBlue, pledge, first, 840_251, 980_000 + poolToFill, measured},
+
+		{"Aave V3, part back", others, lenderAaveV3, partBack, 0, 748_033, 880_000 + poolToFill, measured},
+		{"Aave V3, whole back, nearly all it frees paid out", others, lenderAaveV3, wholeBack, 0, 712_921, 1_040_000 + poolToFill, measured},
+		{"Aave V3, pledge freed, more of it than a new loan may give", others, lenderAaveV3, pledge, 0, 717_111, 1_100_000 + poolToFill, measured},
+		// 1,280,000 where 1,085,694 is used without a pledge there; another pool used 1,110,722
+		{"Aave V3, first loan beside a freed pledge", others, lenderAaveV3, first, 0, 779_838, 1_280_000*1_110_722/1_085_694 + poolToFill, reckoned},
+		{"Aave V3, further loan, the same", others, lenderAaveV3, further, 0, 698_560, 1_160_000 + poolToFill, reckoned},
+		{"Aave V3, whole back, first loan", others, lenderAaveV3, wholeBack, first, 1_199_092, 1_500_000, measured},
+		{"Aave V3, pledge freed, first loan, less room for it than the pledge", others, lenderAaveV3, pledge, first, 1_341_941, 1_580_000 + poolToFill, measured},
+
+		{"Lista, part back", others, lenderMoolah, partBack, 0, 731_383, lista(944_598), reckoned},
+		{"Lista, whole back", others, lenderMoolah, wholeBack, 0, 693_472, lista(853_141) + listaRead, reckoned},
+		{"Lista, pledge freed", others, lenderMoolah, pledge, 0, 675_801, lista(812_676) + listaRead, reckoned},
+		{"Lista, first loan", others, lenderMoolah, first, 0, 802_812, lista(983_227) + listaRead, reckoned},
+		{"Lista, further loan", others, lenderMoolah, further, 0, 752_596, lista(933_060) + listaRead, reckoned},
+
+		{"Venus, part back", others, lenderVenus, partBack, 0, 1_340_042, 2_051_731, measured},
+		{"Venus, whole back, nearly all it frees paid out", others, lenderVenus, wholeBack, 0, 1_274_309, 2_795_883, measured},
+		{"Venus, pledge freed, more of it than a new loan may give", others, lenderVenus, pledge, 0, 1_283_895, 3_174_960, measured},
+		{"Venus, first loan beside a small rest of a pledge", others, lenderVenus, first, 0, 1_723_784, 3_169_125, measured},
+		{"Venus, further loan beside a freed pledge", others, lenderVenus, further, 0, 1_498_078, 2_953_232, measured},
+		{"Venus, whole back, first loan", others, lenderVenus, wholeBack, first, 2_435_470, 3_998_117, measured},
+		{"Venus, pledge freed, first loan, less room for it than the pledge", others, lenderVenus, pledge, first, 2_577_008, 4_485_141, measured},
+		{"Venus, pledge freed, further loan, the same", others, lenderVenus, pledge, further, 2_465_807, 4_271_933, measured},
+		{"Venus, the dearest two, with room for what reading its account can take", others, lenderVenus, pledge, first, 2_577_008, 4_669_712, reckoned},
+		// not reached in the sweep: 3,306,247 without that interest and with a receiver that held the token, and what the two
+		// added to a crossing
+		{"Venus, whole back, further loan", others, lenderVenus, wholeBack, further, 2_121_266, 3_306_247 + 107_495 + 17_100, reckoned},
+
+		// from its own tokens by its own swap, without a lender's read and behind one
+		{"Ethereum, all the pool holds of the output", eth, noLender, stepOpNone, 0, 276_288, 380_041, measured},
+		{"BNB Chain, the same", others, noLender, stepOpNone, 0, 232_749, 301_242, measured},
+		// each of these three costs the least where new loans are shut
+		{"Morpho Blue, a small rest of a pledge left", others, lenderMorphoBlue, stepOpNone, 0, 291_621, 480_000 + poolToFill, measured},
+		{"Aave V3, the same", others, lenderAaveV3, stepOpNone, 0, 461_928, 740_000 + poolToFill, measured},
+		{"Venus, the same, its first price source late", others, lenderVenus, stepOpNone, 0, 814_876, 1_657_870, measured},
+		// the last term is what a swap needs over one that differs in that read alone
+		{"Lista, the base token bought", others, lenderMoolah, stepOpNone, 0, 441_688, 711_000 + poolToFill + 370_000, reckoned},
+	} {
+		charge, limit := int64(0), gasLimitOf([]uint8{m.kind})
+		switch {
+		case m.kind == noLender:
+			charge, limit = m.g.ownRoute, gasLimitOf([]uint8{})
+		case m.first == stepOpNone:
+			charge = m.g.ownReadGas(m.kind)
+		case m.second == 0:
+			charge = chargeOf(m.g, m.kind, m.first, stepOpNone)
+		default:
+			charge = chargeOf(m.g, m.kind, m.first, m.second)
+		}
+		assert.LessOrEqual(t, charge, m.cost, "%s: charged more than it costs", m.name)
+		if m.first != stepOpNone || m.kind == noLender || m.kind == lenderMoolah {
+			assert.Less(t, m.cost, charge+5_000, "%s: far under what it costs", m.name)
+		} else { // the pool may read its lender without a loan to take there, and Morpho Blue's read isn't charged
+			assert.Less(t, m.cost*3, charge*4, "%s: a third over its charge", m.name)
+		}
+		assert.GreaterOrEqual(t, limit*10, m.need*11, "%s: runs out of gas, or nearly", m.name)
+		assert.LessOrEqual(t, m.need*2, charge*5, "%s: needs more than two and a half times its charge", m.name)
+	}
+
+	// Two lenders of one kind on one side of a pair with many lenders and a debt cap, with room for what reading a lender's
+	// account can take: reckoned. Morpho Blue and Aave V3, here two deployments of it, lend at both, Venus at one.
+	for kind, need := range map[uint8]int64{lenderMorphoBlue: 2_446_796, lenderAaveV3: 3_594_788, lenderVenus: 6_254_485} {
+		assert.GreaterOrEqual(t, (gasLimitOf([]uint8{kind})+readGasLimit(kind))*10, need*11, "two of kind %d", kind)
+	}
+	// what one more lender of such a pair adds, reckoned too. Aave V3's holds it without the whole tenth.
+	assert.GreaterOrEqual(t, readGasLimit(lenderMorphoBlue)*10, int64(150_000)*11)
+	assert.GreaterOrEqual(t, readGasLimit(lenderAaveV3), int64(555_100))
+	// a safety hook that reads the pool's worth reads each of its tokens, 64 at most: at a plain price feed about 32,000 a
+	// token past the second
+	assert.GreaterOrEqual(t, gasLimitHook*10, int64(211_309+62*32_000)*11)
+	// Lista's two steps aren't measured, nor any of Aave V4's (kind 16): twice the dearest one, a quarter over Aave V3's
+	assert.GreaterOrEqual(t, gasLimitOf([]uint8{lenderMoolah})*10, 2*(lista(983_227)+listaRead)*11)
+	assert.GreaterOrEqual(t, gasLimitOf([]uint8{16})*10, 2*(1_280_000*5/4+poolToFill)*11)
+	// a fee door's own cost, on forks
+	assert.LessOrEqual(t, gasFeeDoor, int64(50_124))
+	assert.GreaterOrEqual(t, gasLimitFeeDoor*10, int64(50_396)*11)
+}
+
+// Whatever a swap is charged, its lenders' gas limit holds it, and two steps never cost less than either alone.
+func TestLimitsHoldTheCharges(t *testing.T) {
+	kinds := []uint8{lenderMorphoBlue, lenderAaveV3, lenderVenus, lenderMoolah, lenderMorphoProof, lenderAaveV4, 40}
+	for _, chain := range []valueobject.ChainID{valueobject.ChainIDEthereum, valueobject.ChainIDBase, valueobject.ChainIDBSC} {
+		g := stepGasOn(chain)
+		assert.LessOrEqual(t, max(gasPlain, g.custody, g.ownRoute), gasLimitOf([]uint8{}))
+		for _, kind := range kinds {
+			limit := gasLimitOf([]uint8{kind})
+			assert.LessOrEqual(t, limit, gasLimitMax)
+			assert.LessOrEqual(t, max(g.custody, g.ownRoute, g.ownReadGas(kind), g.flatGas(kind)), limit)
+			assert.LessOrEqual(t, defaultStepGasTable.ownReadGas(kind)-gasOwnRoute, readGasLimit(kind))
+			for a := stepOpRepayPartial; a <= stepOpBorrowOwing; a++ {
+				if kind != lenderMoolah { // no loan of it is quoted at a pool without swapSteps
+					assert.LessOrEqual(t, g.flatGas(kind), chargeOf(&g, kind, a, stepOpNone), "kind %d", kind)
+				}
+				for b := stepOpRepayPartial; b <= stepOpBorrowOwing; b++ {
+					for _, other := range kinds {
+						two := chargeOfTwo(&g, stepDesc{op: a, kind: kind}, stepDesc{op: b, kind: other})
+						assert.Greater(t, two, max(chargeOf(&g, kind, a, stepOpNone), chargeOf(&g, other, b, stepOpNone)))
+						assert.LessOrEqual(t, two, gasLimitOf([]uint8{kind, other}), "kinds %d, %d: %d then %d", kind, other, a, b)
+					}
+				}
+			}
 		}
 	}
-	assert.GreaterOrEqual(t, gasCustody, least[gasCustody]*98/100, "far under the least fill from a pool's own tokens")
-	assert.GreaterOrEqual(t, gasOwnRoute, least[gasOwnRoute]*98/100, "far under the least fill of them by the pool's swap")
-	assert.GreaterOrEqual(t, gasRoute, least[gasRoute]*98/100, "far under the least fill through any other lender")
+}
+
+// A pool can read every lender of both its pairs for a step at one of them, and a limit holds one lender a pair, of the
+// step's own kind. So a further one, or one of a dearer kind, adds what its read can take to the limit, at a pool with
+// swapSteps or without. The kind isn't known before the step is named: the cheapest is taken as held.
+func TestAFurtherLenderOnAPairAddsItsReadToTheLimit(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		lenders []fakeLender
+		pairs   []uint8
+		more    int64
+	}{
+		{"one", []fakeLender{{0, 1, lenderVenus}}, []uint8{0}, 0},
+		{"one on each pair, of one kind", []fakeLender{{0, 1, lenderVenus}, {1, 0, lenderVenus}}, []uint8{0, 1}, 0},
+		{"one on each pair, of two kinds", []fakeLender{{0, 1, lenderMorphoBlue}, {1, 0, lenderAaveV3}}, []uint8{0, 1},
+			600_000 - 165_000},
+		{"the same, the other way round", []fakeLender{{0, 1, lenderVenus}, {1, 0, lenderMoolah}}, []uint8{0, 1},
+			1_370_000 - 850_000},
+		{"two on one pair, a dearer one on the other", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderMorphoBlue},
+			{1, 0, lenderAaveV3}}, []uint8{0, 0, 1}, 600_000},
+		{"two at Morpho Blue", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderMorphoBlue}}, []uint8{0, 0},
+			165_000},
+		{"Morpho Blue, then Aave V3", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderAaveV3}}, []uint8{0, 0},
+			600_000},
+		{"Aave V3, then Morpho Blue", []fakeLender{{0, 1, lenderAaveV3}, {0, 1, lenderMorphoBlue}}, []uint8{0, 0},
+			600_000},
+		{"three, and another pair's two", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderAaveV3}, {0, 1, lenderVenus},
+			{1, 0, lenderMorphoBlue}, {1, 0, lenderMorphoBlue}}, []uint8{0, 0, 0, 1, 1},
+			165_000 + 600_000 + 1_370_000},
+		{"Morpho Blue, then one that isn't known", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, 40}}, []uint8{0, 0}, 1_370_000},
+		{"a further one of another pair of tokens", []fakeLender{{0, 1, lenderMorphoBlue}, {2, 1, lenderVenus}}, []uint8{0, 1}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			views := [][]byte{packOut(fakePoolABI, "venueCount", big.NewInt(int64(len(c.lenders))))}
+			for i, l := range c.lenders {
+				info := l.info()
+				info[32+31] = c.pairs[i]
+				views = append(views, info)
+			}
+			_, _, more := defaultStepGasTable.routable(views, 0, 1)
+			assert.Equal(t, c.more, more)
+			steps := &stepRead{}
+			for dir := range 2 {
+				_, _, more = defaultStepGasTable.routableLenders(views, 0, 1, steps, dir)
+				assert.Equal(t, c.more, more)
+				assert.False(t, steps.incomplete[dir])
+			}
+		})
+	}
+}
+
+// Two steps at Morpho Blue and Aave V3 are charged by their order: the least that each took at a pool on a copy of Base,
+// as a fill of it. A pair of steps without a figure there, or at any other two kinds, is the dearer one and gasSecondStep.
+func TestTwoStepsOverTwoKindsAreChargedByTheirOrder(t *testing.T) {
+	const morpho, aave = lenderMorphoBlue, lenderAaveV3
+	at := func(op, kind uint8) stepDesc { return stepDesc{op: op, kind: kind} }
+	for _, c := range []struct {
+		first, second uint8 // the operations
+		kinds         [2]uint8
+		used          int64 // at the pool
+	}{
+		{stepOpRepayFullAndFree, stepOpBorrowFirst, [2]uint8{morpho, aave}, 1_010_734},
+		{stepOpRepayFullAndFree, stepOpBorrowFirst, [2]uint8{aave, morpho}, 934_926},
+		{stepOpFreeZeroDebtPledge, stepOpBorrowFirst, [2]uint8{morpho, aave}, 1_100_681},
+		{stepOpFreeZeroDebtPledge, stepOpBorrowFirst, [2]uint8{aave, morpho}, 940_827},
+		{stepOpBorrowFirst, stepOpBorrowFirst, [2]uint8{morpho, aave}, 1_142_148},
+		{stepOpBorrowFirst, stepOpBorrowFirst, [2]uint8{aave, morpho}, 1_203_731},
+		{stepOpRepayFullAndFree, stepOpRepayFullAndFree, [2]uint8{morpho, aave}, 860_623},
+		{stepOpRepayFullAndFree, stepOpRepayFullAndFree, [2]uint8{aave, morpho}, 867_441},
+	} {
+		for _, g := range []*stepGasTable{&onEthereum, &defaultStepGasTable} {
+			charge, cost := chargeOfTwo(g, at(c.first, c.kinds[0]), at(c.second, c.kinds[1])), c.used+poolToFill
+			assert.LessOrEqual(t, charge, cost, "%v", c)
+			assert.Less(t, cost, charge+5_000, "%v", c)
+			// 7 is of Aave V3's family
+			assert.Equal(t, charge, chargeOfTwo(g, at(c.first, c.kinds[0]*7), at(c.second, c.kinds[1]*7)), "%v", c)
+		}
+	}
+	assert.Equal(t, gasAave1StepBorrowFirst+gasSecondStep,
+		chargeOfTwo(&defaultStepGasTable, at(stepOpBorrowOwing, morpho), at(stepOpBorrowFirst, aave)))
+}
+
+// A pair with lenders of several kinds has the highest of their limits, and the reads of the lenders that a step leaves on
+// top. The needs are reckoned, of the dearest two steps there, with room for what reading a lender's account can take, and
+// for a pair with many lenders and a debt cap where one side has two. At Morpho Blue and Aave V3 the dearest fill measured
+// on a copy of Base needed 1,339,049 with one each way, 1,478,063 with both on one side and 1,651,353 with both on both.
+func TestLendersOfTwoKindsHaveTheHigherLimit(t *testing.T) {
+	const eachWay, oneSide, bothSides int64 = 1_339_049, 1_478_063, 1_651_353
+	usdc := func(kind uint8) fakeLender { return fakeLender{0, 1, kind} } // by what they lend
+	weth := func(kind uint8) fakeLender { return fakeLender{1, 0, kind} }
+	const morpho, aave, lista = lenderMorphoBlue, lenderAaveV3, lenderMoolah
+	for _, c := range []struct {
+		name                  string
+		lenders               []fakeLender
+		limit, need, measured int64
+	}{
+		{"Morpho Blue one way, Aave V3 the other", []fakeLender{usdc(morpho), weth(aave)}, 3_835_000,
+			2_220_304, eachWay},
+		{"both on one side", []fakeLender{usdc(morpho), usdc(aave)}, 4_000_000, 2_777_318, oneSide},
+		{"both on one side, Morpho Blue the other way", []fakeLender{usdc(morpho), usdc(aave), weth(morpho)}, 4_000_000,
+			2_867_318, oneSide},
+		{"both on one side, Aave V3 the other way", []fakeLender{usdc(morpho), usdc(aave), weth(aave)}, 4_435_000,
+			3_209_308, bothSides},
+		{"both on both sides", []fakeLender{usdc(morpho), usdc(aave), weth(morpho), weth(aave)}, 4_600_000,
+			3_269_308, bothSides},
+		{"Lista one way, Morpho Blue the other", []fakeLender{usdc(lista), weth(morpho)}, 4_085_000, 3_434_258, 0},
+		{"Lista one way, Aave V3 the other", []fakeLender{usdc(lista), weth(aave)}, 3_650_000, 3_311_603, 0},
+		{"Lista beside Morpho Blue", []fakeLender{usdc(lista), usdc(morpho)}, 4_250_000, 3_846_458, 0},
+		{"Lista beside Aave V3", []fakeLender{usdc(lista), usdc(aave)}, 4_250_000, 3_723_803, 0},
+	} {
+		for range 2 {
+			slices.Reverse(c.lenders) // in whatever order the pool names them
+			views := [][]byte{packOut(fakePoolABI, "venueCount", big.NewInt(int64(len(c.lenders))))}
+			for _, l := range c.lenders {
+				views = append(views, l.info())
+			}
+			_, kinds, more := defaultStepGasTable.routableLenders(views, 0, 1, &stepRead{}, 0)
+			assert.Equal(t, c.limit, gasLimitOf(kinds)+more, c.name)
+			assert.GreaterOrEqual(t, c.limit*10, max(c.need, c.measured)*11, c.name)
+		}
+	}
+	for _, kind := range []uint8{lenderVenus, lenderMorphoProof, 40} {
+		assert.Equal(t, gasLimitMax, gasLimitOf([]uint8{morpho, kind, aave}), "kind %d", kind)
+	}
+}
+
+// Every size of every listing leaves with the gas to give it, at least its own Gas, and GasLimit reads it from the quote
+// as the simulator hands it out or behind a pointer. What it can't read as this source's gets the largest limit.
+func TestEveryQuoteSaysTheGasToGiveIt(t *testing.T) {
+	quotes := func(p entity.Pool, limit int64) {
+		t.Helper()
+		sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+		require.NoError(t, err)
+		n := 0
+		for dir := range 2 {
+			for _, x := range sim.curves[dir].x {
+				res, err := calc(sim, sim.Info.Tokens[dir], sim.Info.Tokens[1-dir], x.ToBig(), nil)
+				require.NoError(t, err)
+				info := res.SwapInfo.(SwapInfo)
+				assert.Equal(t, limit, GasLimit(info))
+				assert.Equal(t, limit, GasLimit(&info))
+				assert.GreaterOrEqual(t, limit, res.Gas)
+				n++
+			}
+		}
+		assert.Positive(t, n)
+	}
+	for _, rig := range hookRigs {
+		quotes(rig(t).refresh(1), gasLimitOwn)
+	}
+	for _, kind := range []uint8{lenderMorphoBlue, lenderAaveV3, lenderVenus, 16} {
+		chain := creditChain()
+		lentBy(chain, fakeLender{0, 1, kind})
+		p, _, _ := creditTrack(t, chain, false)
+		quotes(p, gasLimitOf([]uint8{kind}))
+	}
+	chain := creditChain()
+	lentBy(chain)
+	p, _, _ := creditTrack(t, chain, false)
+	quotes(p, gasLimitOwn)
+	quotes(creditPool(t, 2, func(e *Extra) { e.LimitOver = 5 }), gasLimitMax+5) // a state that names none
+
+	for _, unset := range []any{(*SwapInfo)(nil), SwapInfo{}, &SwapInfo{Routed: true}, SwapInfo{GasLimit: -1}} {
+		assert.Equal(t, gasLimitMax, GasLimit(unset), "%#v", unset)
+	}
+	for _, other := range []any{nil, struct{ GasLimit int64 }{7}, map[string]any{"gasLimit": 7}, 7} {
+		assert.Zero(t, GasLimit(other), "%#v: another source's swap", other)
+	}
 }

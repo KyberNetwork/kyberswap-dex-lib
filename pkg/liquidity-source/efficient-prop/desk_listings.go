@@ -217,6 +217,6 @@ func (u *PoolsListUpdater) everyListing(ctx context.Context, f Front, doorHash, 
 	if err != nil {
 		return nil, false, err
 	}
-	listings, err := u.scan(ctx, f, doorHash, block, ids, func(DoorView) bool { return true })
+	listings, err := u.scan(ctx, f, doorHash, block, ids, func(uint32, DoorView) bool { return true })
 	return listings, behind, err
 }

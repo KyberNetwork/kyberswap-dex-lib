@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,6 +132,19 @@ type node struct {
 	shortIf []byte
 	// requests is how many JSON-RPC requests of each method the node answered, a batch's each counted
 	requests map[string]int
+	// trips is how many HTTP requests held an eth_call, a batch counted once, and batchMost the most requests one held
+	trips, batchMost int
+	// gasOf, where set, is what a multicall's call costs, and gasCap the gas the node grants an eth_call: one that needs
+	// more fails, as at geth's --rpc.gascap. gasMost is the most one took
+	gasOf           func(to common.Address, data []byte) uint64
+	gasCap, gasMost uint64
+}
+
+// callTrips is how many HTTP requests that held an eth_call the node has answered.
+func (n *node) callTrips() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.trips
 }
 
 // requestCounts is a copy of how many requests of each method the node has answered.
@@ -156,10 +170,24 @@ type callArgs struct {
 	Gas      *hexutil.Uint64 `json:"gas"`
 }
 
+var testRPCSequence atomic.Uint64
+
+// The OS can assign the same port to consecutive fixtures. Give every
+// endpoint its own path so a request can reach only its original handler.
+func newTestRPCServer(t testing.TB, role string, handler http.HandlerFunc) *httptest.Server {
+	path := "/" + role + "/" + strconv.FormatUint(testRPCSequence.Add(1), 10)
+	mux := http.NewServeMux()
+	mux.HandleFunc(path, handler)
+	s := httptest.NewServer(mux)
+	s.URL += path
+	t.Cleanup(s.Close)
+	return s
+}
+
 func newNode(t testing.TB, block uint64, respond func(common.Address, []byte, uint64, uint64, int64) (bool, []byte),
 	code func(common.Address) []byte, storage func(common.Address, common.Hash) common.Hash) *node {
 	n := &node{t: t, block: block, time: uint64(time.Now().Unix()), respond: respond, code: code, storage: storage}
-	n.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	n.Server = newTestRPCServer(t, "node", func(w http.ResponseWriter, r *http.Request) {
 		var body json.RawMessage
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Errorf("a request the node cannot read: %v", err)
@@ -171,6 +199,7 @@ func newNode(t testing.TB, block uint64, respond func(common.Address, []byte, ui
 				t.Errorf("a batch the node cannot read: %v", err)
 				return
 			}
+			n.trip(msgs...)
 			replies := make([]map[string]any, len(msgs))
 			for k, m := range msgs {
 				replies[k] = n.answer(m)
@@ -183,10 +212,19 @@ func newNode(t testing.TB, block uint64, respond func(common.Address, []byte, ui
 			t.Errorf("a message the node cannot read: %v", err)
 			return
 		}
+		n.trip(m)
 		_ = json.NewEncoder(w).Encode(n.answer(m))
-	}))
-	t.Cleanup(n.Close)
+	})
 	return n
+}
+
+func (n *node) trip(msgs ...rpcMessage) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.batchMost = max(n.batchMost, len(msgs))
+	if slices.ContainsFunc(msgs, func(m rpcMessage) bool { return m.Method == "eth_call" }) {
+		n.trips++
+	}
 }
 
 func (n *node) client() *ethrpc.Client {
@@ -362,6 +400,10 @@ func (n *node) answer(m rpcMessage) map[string]any {
 			return reply
 		}
 		ret, err := n.multicall(*data, tag, priced, at, number, sub, randao, state)
+		if errors.Is(err, errOutOfGas) {
+			reply["error"] = map[string]any{"code": -32000, "message": err.Error()}
+			return reply
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -371,6 +413,8 @@ func (n *node) answer(m rpcMessage) map[string]any {
 	}
 	return reply
 }
+
+var errOutOfGas = errors.New("out of gas")
 
 // call answers one call, by respondCall where set, else by respondState where set, else by respond.
 func (n *node) call(to common.Address, data []byte, at, number uint64, sub, randao int64,
@@ -406,6 +450,16 @@ func (n *node) multicall(data []byte, tag string, priced bool, at, number uint64
 	results := make([]innerResult, len(calls))
 	n.mu.Lock()
 	n.multis = append(n.multis, len(calls))
+	if n.gasOf != nil {
+		gas := uint64(0)
+		for _, c := range calls {
+			gas += n.gasOf(c.Target, c.CallData)
+		}
+		if n.gasMost = max(n.gasMost, gas); gas > n.gasCap {
+			n.mu.Unlock()
+			return nil, errOutOfGas
+		}
+	}
 	n.mu.Unlock()
 	for k, c := range calls {
 		n.keep(sent{to: c.Target, data: c.CallData, tag: tag, gasPrice: priced, at: at, number: number, sub: sub,
@@ -576,6 +630,9 @@ type fakeRoute struct {
 	feePpm             int64
 	laterAt            uint64
 	laterTo            int64
+	// refused, where set, are the bounds of the sizes past the first and up to the second that the door refuses: a loan
+	// under its lender's least
+	refused [2]int64
 	// planWrong: the plan answers a custody size's output plus one, untagged, which no front state gives
 	planWrong bool
 	// planReverts: the front's plan call reverts
@@ -703,6 +760,10 @@ type fakeChain struct {
 	sources map[uint32]*big.Int
 	// impl is the front proxy's implementation (its ERC-1967 slot); testImpl where unset
 	impl common.Address
+	// viewTail is how many words the front's doorView answers past the ones this source reads, and movedBoards that it
+	// stores its boards eight bits higher than this source reads them, as an upgraded front may
+	viewTail    int
+	movedBoards bool
 	// noSloads: the front does not answer extSloads
 	noSloads bool
 	// baseTime is where the chain's millisecond-time contract (BaseTime) answers; testBaseTime where unset
@@ -724,6 +785,9 @@ type fakeChain struct {
 	poolAnswers map[common.Address]map[string][]byte
 	// lenders are each pool's own, in its order (venueCount, venueInfo)
 	lenders map[common.Address][]fakeLender
+	// swapStepsAt, where set, answers pool.swapSteps(tokenIn, tokenOut, amountIn) at block (at, number).
+	// When unset, swapSteps reverts (modeling a pool without it).
+	swapStepsAt func(pool, tokenIn, tokenOut common.Address, amountIn *big.Int, at, number uint64) (bool, *big.Int)
 	// precompile, where set, answers BNB Chain's millisecond precompile (0x70) at block time at, number and prevRandao
 	// sub-second randao (-1: none).
 	precompile func(at, number uint64, randao int64) (bool, []byte)
@@ -897,15 +961,22 @@ var fakePoolABI = mustABI([]byte(`[
  "outputs":[{"name":"account","type":"address"},{"name":"pairId","type":"uint8"},{"name":"collIdx","type":"uint8"},
  {"name":"debtIdx","type":"uint8"},{"name":"kind","type":"uint8"},{"name":"flags","type":"uint8"},
  {"name":"capabilities","type":"uint32"},{"name":"badDebtMarker","type":"uint8"},{"name":"debtCap","type":"uint128"},
- {"name":"pinLtvWad","type":"uint64"}]}]`))
+ {"name":"pinLtvWad","type":"uint64"}]},
+{"type":"function","name":"swapSteps","stateMutability":"view","inputs":[{"name":"tokenIn","type":"address"},
+ {"name":"tokenOut","type":"address"},{"name":"amountIn","type":"uint256"}],
+ "outputs":[{"name":"","type":"uint256"}]}]`))
 
 // fakeLender is a lender of a pool: the indexes in the pool of the token it takes and of the one it lends, and its
 // kind.
 type fakeLender struct{ coll, debt, kind uint8 }
 
-// info is the lender as its pool answers it (venueInfo).
+// info is the lender as its pool answers it (venueInfo). Each direction is a pair of its own.
 func (l fakeLender) info() []byte {
-	return packOut(fakePoolABI, "venueInfo", common.HexToAddress("0xacc0"), uint8(0), l.coll, l.debt, l.kind, uint8(1),
+	pair := uint8(0)
+	if l.coll > l.debt {
+		pair = 1
+	}
+	return packOut(fakePoolABI, "venueInfo", common.HexToAddress("0xacc0"), pair, l.coll, l.debt, l.kind, uint8(1),
 		uint32(7), uint8(0), big.NewInt(1e18), uint64(9e17))
 }
 
@@ -1023,7 +1094,7 @@ func (c *fakeChain) respondAt(to common.Address, data []byte, at, number uint64,
 		} else if id != 0 && id <= c.reserved {
 			v = strangerView()
 		}
-		return true, packOut(frontABI, "doorView", v)
+		return true, append(packOut(frontABI, "doorView", v), bytes.Repeat([]byte{0xab}, 32*c.viewTail)...)
 	case c.factory:
 		m, err := factoryABI.MethodById(data[:4])
 		if err != nil {
@@ -1087,6 +1158,16 @@ func (c *fakeChain) respondAt(to common.Address, data []byte, at, number uint64,
 				return false, nil
 			}
 			return true, c.lenders[to][lender].info()
+		case m.Name == "swapSteps":
+			if c.swapStepsAt == nil {
+				return false, nil
+			}
+			args, _ := m.Inputs.Unpack(data[4:])
+			ok, word := c.swapStepsAt(to, args[0].(common.Address), args[1].(common.Address), args[2].(*big.Int), at, number)
+			if !ok || word == nil {
+				return false, nil
+			}
+			return true, packOut(fakePoolABI, "swapSteps", word)
 		case m.Name == "complianceConfig":
 			return true, packOut(fakePoolABI, m.Name, common.Address{}, uint8(0), uint8(0))
 		}
@@ -1211,7 +1292,8 @@ func (c *fakeChain) quoteAtCall(l *fakeListing, dir int, amountIn *big.Int, at, 
 	keep := 1_000_000 - l.cutAt(dir, nowMs, ageNow)
 	if r := l.route[dir]; r.routes(amountIn, number) {
 		// the pool's preview: the walk with custody lifted, less its fee, up to its caps
-		if r.routeTo != 0 && amountIn.Cmp(big.NewInt(r.routeTo)) > 0 {
+		if r.routeTo != 0 && amountIn.Cmp(big.NewInt(r.routeTo)) > 0 ||
+			amountIn.Cmp(big.NewInt(r.refused[0])) > 0 && amountIn.Cmp(big.NewInt(r.refused[1])) <= 0 {
 			return nil, errNoFill
 		}
 		return l.sides[dir].quoteKeeping(amountIn, keep-r.feePpm)
@@ -1336,6 +1418,9 @@ func (c *fakeChain) storage(a common.Address, slot common.Hash) common.Hash {
 		}
 		for k, board := range l.boards {
 			if board != nil && recordSlot(id, int64(boardBidWord+k)) == slot {
+				if c.movedBoards {
+					board = new(big.Int).Lsh(board, 26)
+				}
 				return common.BigToHash(board)
 			}
 		}

@@ -38,7 +38,7 @@ type stateServer struct {
 
 func newStateServer(t *testing.T) *stateServer {
 	s := &stateServer{m: map[string]any{}}
-	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.Server = newTestRPCServer(t, "state", func(w http.ResponseWriter, r *http.Request) {
 		var msg struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -60,9 +60,26 @@ func newStateServer(t *testing.T) *stateServer {
 		reply := map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": s.m}
 		_ = json.NewEncoder(w).Encode(reply)
 		s.mu.Unlock()
-	}))
-	t.Cleanup(s.Close)
+	})
 	return s
+}
+
+// Dispatch through the new server's mux as if the node's port had been reused.
+func TestStateServerIsolatesRPCRequests(t *testing.T) {
+	node := newTestRPCServer(t, "node", http.NotFound)
+	old, current := newStateServer(t), newStateServer(t)
+	post := func(url, body string) int {
+		req := httptest.NewRequest(http.MethodPost, url, bytes.NewBufferString(body))
+		rec := httptest.NewRecorder()
+		current.Config.Handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	const state = `{"jsonrpc":"2.0","id":1,"method":"titan_getPammStateOverrides"}`
+	assert.Equal(t, http.StatusNotFound, post(node.URL, `[{"jsonrpc":"2.0","id":2,"method":"eth_call"}]`))
+	assert.Equal(t, http.StatusNotFound, post(old.URL, state))
+	assert.Zero(t, current.hits.Load())
+	assert.Equal(t, http.StatusOK, post(current.URL, state))
+	assert.Equal(t, int64(1), current.hits.Load())
 }
 
 // set makes the map's target block number at slot's second, with an entry per desk contract holding pair slot 0's
@@ -187,12 +204,13 @@ func builderNode(t *testing.T, chain *fakeChain, block uint64) *node {
 
 // ethConfig is the test front on Ethereum, read through the /state server at url.
 func ethConfig(url string) *Config {
-	return &Config{ChainID: valueobject.ChainIDEthereum, ApprovedDesks: testDesks(), Fronts: []Front{{
-		Address:         hexutil.Encode(testFront[:]),
-		DoorFactory:     hexutil.Encode(testFactory[:]),
-		Implementations: []string{hexutil.Encode(testImpl[:])},
-		Titan:           &titan.Config{URLs: []string{url}, Timeout: maxStateTimeout},
-	}}}
+	return &Config{ChainID: valueobject.ChainIDEthereum, ApprovedDesks: testDesks(), ApprovedDesksURL: noDeskList,
+		Fronts: []Front{{
+			Address:         hexutil.Encode(testFront[:]),
+			DoorFactory:     hexutil.Encode(testFactory[:]),
+			Implementations: []string{hexutil.Encode(testImpl[:])},
+			Titan:           &titan.Config{URLs: []string{url}, Timeout: maxStateTimeout},
+		}}}
 }
 
 // unhurried gives front 0's /state read more time than a config may (maxStateTimeout): under the race detector on a
@@ -635,8 +653,8 @@ func TestBuilderQuotesAListingAtTheFixedCharge(t *testing.T) {
 	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	cfg := ethConfig(st.URL)
 	lit := ethTrack(t, n, cfg, ethListed(t, n, cfg))
-	assert.Equal(t, &[2]int64{gasCustody, gasCustody}, extraOf(t, lit).Gas)
-	assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, lit))
+	assert.Equal(t, &[2]int64{gasPlain, gasPlain}, extraOf(t, lit).Gas)
+	assert.Equal(t, [2]int64{gasPlain, gasPlain}, chargedOf(t, lit))
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: lit})
 	require.NoError(t, err)
 	meta := sim.GetMetaInfo("", "").(PoolMeta)
@@ -651,7 +669,7 @@ func TestAPairPastThePoolsFirstTwoTokensIsChargedAlike(t *testing.T) {
 		for kind, rig := range hookRigs {
 			r := rig(t)
 			r.chain.listings[1].view.BaseIndex, r.chain.listings[1].view.QuoteIndex = c[0], c[1]
-			assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, r.refresh(1)), "%s, pair %v", kind, c)
+			assert.Equal(t, [2]int64{gasPlain, gasPlain}, chargedOf(t, r.refresh(1)), "%s, pair %v", kind, c)
 		}
 	}
 }
@@ -864,5 +882,7 @@ func TestBuilderDefaultTipCapFloor(t *testing.T) {
 	open.MinTipCapWei = 1
 	assert.NotEmpty(t, extraOf(t, ethTrack(t, n, open, p)).Ladders[0], "a configured floor of 1 wei")
 
-	assert.Zero(t, testConfig().minTipCapWei(), "no default on a chain read at the head")
+	assert.Equal(t, uint64(100_000_000), testConfig().minTipCapWei(), "0.1 gwei on a chain read at the head")
+	polygon := Config{ChainID: valueobject.ChainIDPolygon}
+	assert.Zero(t, polygon.minTipCapWei(), "no default elsewhere")
 }

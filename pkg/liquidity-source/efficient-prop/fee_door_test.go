@@ -222,12 +222,11 @@ func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 	feeDoorAddr := "0x4444444444444444444444444444444444444401"
 	frontSim := newFixtureSim(t, false)
 
-	// Build an identical fixture pool routed through a fee door (with a non-zero credit routeLimit).
+	// Build an identical fixture pool routed through a fee door (with a gas limit named one way).
 	ep := loadFixturePool(t)
 	var ex Extra
 	require.NoError(t, json.Unmarshal([]byte(ep.Extra), &ex))
-	routeLim := [2]int64{1_200_000, 0}
-	ex.Credit.Limit = &routeLim
+	ex.Credit.Limit = &[2]int64{2_550_000, 0}
 	epFrontBytes, err := json.Marshal(ex)
 	require.NoError(t, err)
 	epFront := ep
@@ -258,7 +257,12 @@ func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 	// Across every rung boundary and midpoint in both directions:
 	// - door route output == front route gross output to the wei (R4)
 	// - door route Fee.Amount == 0 (R4)
-	// - door route Gas and SwapInfo == front route's
+	// - door route Gas and GasLimit == front route's and the door's own over them
+	throughDoor := func(info any) SwapInfo {
+		i := info.(SwapInfo)
+		i.GasLimit += gasLimitFeeDoor
+		return i
+	}
 	for dir := range 2 {
 		tokIn, tokOut := frontWithLimit.Info.Tokens[dir], frontWithLimit.Info.Tokens[1-dir]
 		pts := frontWithLimit.curves[dir].x
@@ -279,8 +283,8 @@ func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 			assert.Equal(t, fRes.TokenAmountOut.Amount, dRes.TokenAmountOut.Amount,
 				"dir=%d x=%s: door route must quote exact gross equal to front route (R4)", dir, x)
 			assert.Zero(t, dRes.Fee.Amount.Sign(), "door route Fee must be 0 (router applies fee per swap)")
-			assert.Equal(t, fRes.Gas, dRes.Gas, "dir=%d x=%s", dir, x)
-			assert.Equal(t, fRes.SwapInfo, dRes.SwapInfo, "dir=%d x=%s", dir, x)
+			assert.Equal(t, fRes.Gas+gasFeeDoor, dRes.Gas, "dir=%d x=%s", dir, x)
+			assert.Equal(t, throughDoor(fRes.SwapInfo), dRes.SwapInfo, "dir=%d x=%s", dir, x)
 		}
 	}
 
@@ -295,8 +299,8 @@ func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 	fExactOut, err := calc(frontWithLimit, wstETH, weth, bi("250000000000000000"), nil)
 	require.NoError(t, err)
 	assert.Equal(t, bi("250000000000000000"), inRes.TokenAmountIn.Amount)
-	assert.Equal(t, fExactOut.Gas, inRes.Gas)
-	assert.Equal(t, fExactOut.SwapInfo, inRes.SwapInfo)
+	assert.Equal(t, fExactOut.Gas+gasFeeDoor, inRes.Gas)
+	assert.Equal(t, throughDoor(fExactOut.SwapInfo), inRes.SwapInfo)
 
 	// Msgpack round-trip preserves feeDoor.
 	var buf bytes.Buffer
@@ -313,7 +317,7 @@ func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 	decRes, err := calc(&decoded, wstETH, weth, bi("250000000000000000"), nil)
 	require.NoError(t, err)
 	assert.Equal(t, fExactOut.TokenAmountOut.Amount, decRes.TokenAmountOut.Amount)
-	assert.Equal(t, fExactOut.Gas, decRes.Gas)
+	assert.Equal(t, fExactOut.Gas+gasFeeDoor, decRes.Gas)
 
 	// Invalid states refused.
 	for name, door := range map[string]string{

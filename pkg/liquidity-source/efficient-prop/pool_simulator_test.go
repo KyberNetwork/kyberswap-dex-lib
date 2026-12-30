@@ -223,7 +223,7 @@ func TestSimulatorNeverQuotesAboveTheDoor(t *testing.T) {
 			for range rng.Intn(12) {
 				sizes = withSize(sizes, new(big.Int).Add(new(big.Int).Rand(rng, twice), one))
 			}
-			sizes = withEdges(sizes, edges)
+			sizes = withEdges(sizes, edges, true)
 		}
 		points := bookLadder(b, sizes)
 		sim, in, out := bookSim(t, b, points)
@@ -445,8 +445,8 @@ func TestSimulatorValidUntil(t *testing.T) {
 
 	// built in time, quoted after the word's end
 	sim = mustSim(t, simLadders())
-	assert.True(t, sim.validAt(sim.validUntil))
-	assert.False(t, sim.validAt(sim.validUntil+1))
+	assert.True(t, sim.validAtMs(sim.validUntil*1000))
+	assert.False(t, sim.validAtMs((sim.validUntil+1)*1000))
 	sim.validUntil = uint64(now) - 1
 	_, err = calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
 	assert.ErrorIs(t, err, ladder.ErrStale)
@@ -478,8 +478,8 @@ func TestSimulatorInclusionAllowance(t *testing.T) {
 	require.NoError(t, err)
 	_, err = calc(sim, simWETH, simUSDC, big.NewInt(1e18), nil)
 	assert.NoError(t, err)
-	assert.True(t, sim.validAt(now+2))
-	assert.False(t, sim.validAt(now+3), "lands at now+6, past the word")
+	assert.True(t, sim.validAtMs((now+2)*1000))
+	assert.False(t, sim.validAtMs((now+3)*1000), "lands at now+6, past the word")
 
 	sim, err = build(now+2, 3, false)
 	require.NoError(t, err, "no StaleCheck")
