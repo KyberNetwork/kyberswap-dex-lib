@@ -67,12 +67,14 @@ type Extra struct {
 	// FeeDoor, where set, is the listing's verified PropAMMFeeDoor as observed at the refresh block.
 	// Empty when no fee door exists for this listing or FeeDoorFactory is unset, routing directly to the front.
 	FeeDoor string `json:"feeDoor,omitempty"`
-	// Head names what the head answered of the listing when every size was last read, FullAt is that second and Payers names
-	// how the ends of the ladders' runs were paid. While the head answers the same a refresh reads those ends alone, for
-	// stillFor (Extra.agrees). Empty where it doesn't: on a front read through /state, or where a few sizes don't answer for
-	// the others (askRule), or another full read would still find sizes this one didn't (Extra.settled).
-	Head   string `json:"head,omitempty"`
+	// FullAt is the unix second every size was last asked for its quote, 0 where another read of all would still find
+	// sizes this one didn't (Extra.settled). For fullEvery from then on a few answer for the others where Few is set
+	// (pinned.stands). Head names what the head answered of the listing at the last read, and Payers how the ends of the
+	// ladders' runs were paid: while the head answers the same, a refresh reads those ends alone (Extra.agrees). Empty on a
+	// front read through /state. All are empty where a few sizes never answer for the others (askRule).
 	FullAt int64  `json:"fullAt,omitempty"`
+	Few    bool   `json:"few,omitempty"`
+	Head   string `json:"head,omitempty"`
 	Payers string `json:"payers,omitempty"`
 }
 

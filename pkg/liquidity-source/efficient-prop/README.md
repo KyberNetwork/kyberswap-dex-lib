@@ -250,7 +250,7 @@ that block:
   listing's new word on the same desk contract costs nothing. The head's hash is asked of the node once a front per 250
   ms, 100 ms on BNB Chain, whatever the number of its listings, and once more where a log names a block past it; the
   `/state` urls are asked at the same pace. The head read under an override asks, in its own multicall, the door's
-  quotes at the sizes the last quoted refresh drew for the next, and beside it, in the same batch, the window's samples
+  quotes at the sizes the last quoted refresh drew for the next, and beside it, at the same time, the window's samples
   at them. A refresh takes them where each is within 1/2048 of the size it draws itself; after a fill, or a larger move
   of the price, it asks again, one read more. A refresh of a quoted listing that reads a price source (a primary and
   a backup), on Ethereum, then makes these reads, each one `eth_call`, or one for every 48 calls where its sizes ask more
@@ -267,27 +267,37 @@ that block:
   On BNB Chain the window also samples the second after the target block's, and the millisecond precompile is one more
   call in each read.
 
-  At the head a refresh goes in two requests, the head read and then the sizes with every sample of the window beside
-  them, or in four for a listing that reads a print, whose life is asked in between. It is one request more where an end
-  of a run answered differently in a sample. On a guarded source the second holds 3 to 8 `eth_call`s more for each block
-  of its lane's hold, at most 2 s of them. While the head read answers what it did, to the byte, and the last read of
-  every size found nothing new, a refresh of a listing whose samples ask the ends of the runs asks those alone, and the
-  next size over each ladder's top, as no word says what a lender holds. A side without a ladder is asked at every size.
-  All are asked again after 10 s, or as soon as one of those answers differently or is paid by another lender. A price
-  source's entry, which the front writes once, is one more request, a read of storage, until two reads half an hour
-  apart answer it alike.
+  At the head a refresh takes two round trips, the head read and then the sizes with every sample of the window beside
+  them, or four for a listing that reads a print, whose life is asked in between. It is one more where an end of a run
+  answered differently in a sample, and one where the few sizes asked for their quote don't answer for the others
+  (below). The `eth_call`s that go together are one JSON-RPC batch, but on BNB Chain requests of their own, four of a
+  listing at a time: geth works the calls of a batch off one after the other, and a listing that borrows asks several
+  (`callsAtOnce`, Config). On a guarded source the second round trip holds 3 to 8 `eth_call`s more for each block of its
+  lane's hold, at most 2 s of them. A price source's entry, which the front writes once, is one more round trip, a read
+  of storage, until two reads half an hour apart answer it alike.
+- **Few quotes.** The door's `quote` runs the pool's lenders, so of a listing whose samples ask the ends of the runs
+  (Pricing) it is asked at the ends of the last ladders' runs alone and at the next size past each ladder's first and
+  last, as no word says what a lender holds. What the others pay is the front's plan of them, the maker's price without
+  the pool, which is asked at every size. Every size is asked for its quote in the same block where the door names
+  another amount than the plan or refuses all that it was asked, or where a run ends at another size than it did; at the
+  latest after 10 s, at every refresh until one finds what the last one did; and on a listing that reads a print. With
+  two lenders of a pair, a size that the second alone gives, past one that the pool refuses, can so be found up to 10 s
+  late.
+- **Fewer where nothing moved.** While a front read at the head answers what it did, to the byte, a refresh asks the ends
+  of the last ladders' runs alone, and the next size over each ladder's top, for their quote, their plan and their
+  steps. The ladders stand where each of those answers as it did and is paid by the same lender. Else the refresh begins
+  anew, as where the head moved.
 - **What a node must allow.** A listing's head read holds 13 calls of its own in one `eth_call`, and one for each lender
   of its pool and the next that it may add. The first one of a pool asks for all 64 that a pool can have, and one past
   the pool's own count reverts at once. The sizes of both directions go in `eth_call`s of at most 48 of their calls
-  each, which name no gas limit, all in one JSON-RPC batch, pinned to one block and under the same overrides. Each opens
-  with the block's own reads, and where one is refused or ran in another block the whole read fails, so no side is shown
-  with sizes missing. A credit listing asks up to three calls a size: 45 sizes and 135 calls on the tests' listing of
-  one level a side, some 75 and 225 with the most levels a side can have (17), and up to about 16 more where it has
-  gaps. That is 3 to 8 `eth_call`s for each block sampled, of about 40 to 70 kB of calldata together. A batch holds at
-  most 50 requests, and a larger one goes in several at once. On a copy of BNB Chain with new loans open at Venus on
-  both sides, the dearest `eth_call` of 48 took 13.7 million gas. A node grants 50 million by default (geth's
-  `--rpc.gascap`). Where one runs out all the same, that refresh fails and the tracker's next ones ask half as many
-  calls in one, down to 12, for every listing and until the tracker starts again.
+  each, which name no gas limit, all pinned to one block and under the same overrides. Each opens with the block's own
+  reads, and where one is refused or ran in another block the whole read fails, so no side is shown with sizes missing.
+  A credit listing asked for every size's quote makes up to three calls a size: 45 sizes and 135 calls on the tests'
+  listing of one level a side, some 75 and 225 with the most levels a side can have (17), and up to about 16 sizes more
+  where it has gaps. That is 3 to 8 `eth_call`s for each block sampled, of about 40 to 70 kB of calldata together. On a
+  copy of BNB Chain with new loans open at Venus on both sides, the dearest `eth_call` of 48 took 13.7 million gas. A
+  node grants 50 million by default (geth's `--rpc.gascap`). Where one runs out all the same, that refresh fails and the
+  tracker's next ones ask half as many calls in one, down to 12, for every listing and until the tracker starts again.
 
 ## Execution and gas
 
@@ -778,6 +788,7 @@ One that is misspelled or stands elsewhere is ignored, and nothing says so unles
 | `minTipCapWei` | The least nonzero tip cap listed. Unset, 2 gwei on Ethereum and 0.1 gwei on the other four chains; `1` lists every listing |
 | `inclusionAllowance` | Seconds a routed fill takes to land, under 12 on Ethereum and under 30 elsewhere. Unset: 1 on Ethereum and on Base, Arbitrum One and Robinhood Chain, 3 elsewhere. Refused on BNB Chain, whose block is under a second: `inclusionAllowanceMs` applies there |
 | `inclusionAllowanceMs` | Builder chains alone, in place of `inclusionAllowance`: the same in milliseconds, under one block and at least 1,000 on Ethereum, 50 on BNB Chain. Unset, 1,000 on Ethereum and 100 on BNB Chain |
+| `callsAtOnce` | How many `eth_call`s of one listing's read are at the node at a time, each a request of its own, at most 16. `1`: all in one JSON-RPC batch. Unset: 4 on BNB Chain, 1 elsewhere. More at a time read a listing that borrows sooner where the node works a batch off call by call, for 2 to 7 requests a refresh in place of 2. Set `1` where your node charges by the request, or where the url stands for several nodes: a refresh fails where one of its requests meets a node that doesn't have its block yet |
 | `baseTime` | Head chains with a block-count clock (`clockMode=2`, Base): the chain's millisecond-time predeploy, Base's where unset; omit on `clockMode=0` storage chains (Arbitrum One, Robinhood Chain) |
 
 The 2 gwei default: over the day to block 26,486,699 the 90th-percentile priority fee of a block was at most 2.0 gwei

@@ -115,8 +115,10 @@ func slotTime(slot uint64) uint64 { return beaconGenesis + 12*slot }
 
 // ethChain is the tracked listing on a front of Ethereum's builder build: its clock the block's second (mode 0) with
 // a 2 s age slack, its listing bound to desk 7, whose desk contract is testCellA.
-func ethChain() *fakeChain {
-	chain := trackedChain()
+func ethChain() *fakeChain { return asOnEthereum(trackedChain()) }
+
+// asOnEthereum has chain's front run as on Ethereum.
+func asOnEthereum(chain *fakeChain) *fakeChain {
 	chain.clockMode, chain.subMs, chain.ageSlackMs = clockSeconds, 0, 2_000
 	chain.cellHash, chain.laneKind = testCellHash, 0
 	chain.listings[1].view.Desk = 7

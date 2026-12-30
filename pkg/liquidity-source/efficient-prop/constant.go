@@ -70,9 +70,9 @@ const (
 
 	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
 	refreshEvery = time.Second
-	// stillFor is how long a listing whose head answers the same is read at a few sizes before all are read again, for
-	// what the head doesn't show: a lender that lends more than it did.
-	stillFor = 10 * time.Second
+	// fullEvery is how often every size of a listing is asked for its quote where a few answer for the others
+	// (askRule).
+	fullEvery = 10 * time.Second
 
 	// idleRefreshEvery is the same for a listing whose state holds no ladder (dark, retired, its desk not
 	// approved): nothing of it is quoted, so it is read less often until it is. It is no multiple of Ethereum's 12 s
@@ -122,6 +122,10 @@ const (
 
 	// maxRequests is the most requests one JSON-RPC batch holds, as a provider caps them, some at 100.
 	maxRequests = 50
+
+	// bnbCallsAtOnce is Config.CallsAtOnce on BNB Chain where it is unset, and maxCallsAtOnce the most it may be.
+	bnbCallsAtOnce = 4
+	maxCallsAtOnce = 16
 
 	// maxLadderPoints bounds one direction's ladder, so a malformed state cannot make a quote walk far.
 	maxLadderPoints = 64

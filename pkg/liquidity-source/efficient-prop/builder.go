@@ -785,7 +785,7 @@ type headRead struct {
 
 // prefetch is what a refresh's head read asked ahead under its override, at the sizes the listing's last quoted refresh
 // named for this one (nextAsk): in the head read (own), the target block's time and number (block) and what is asked of
-// the sizes there (first, answered by asked); beside it, in the same batch, what is asked at each sample the listing's
+// the sizes there (first, answered by asked); beside it, at the same time, what is asked at each sample the listing's
 // window may take (later, at each of at, each one's answers in samples, nil where the node refused it). The calls are the
 // pinned read's and the window's own, in the same block on the same override, so their answers are those reads': probe
 // and sampleWindow take them where all they ask was asked, and read as they would where it was not. On a front read at the
@@ -803,14 +803,18 @@ type prefetch struct {
 // near is what pf asked at the state's block where each of the sizes the refresh draws (drawn) is within 1/2048 of one
 // asked and each asked of one drawn, else drawn: a move of the price moves the sizes at the levels' ends and at a side's
 // own by as much, and a side is asked 1/1024 under its end (underDepth). The two may differ in number: where the depth
-// goes up, the last ladder's top is drawn beside the new one.
+// goes up, the last ladder's top is drawn beside the new one, and pf may have asked more sizes for their quote.
 func (pf *prefetch) near(drawn asks) asks {
 	if pf == nil {
 		return drawn
 	}
 	for k := range drawn {
 		for dir := range 2 {
-			if !eachNear(drawn[k][dir], pf.first[k][dir]) || !eachNear(pf.first[k][dir], drawn[k][dir]) {
+			of := drawn[k][dir]
+			if k == 0 {
+				of = drawn.points()[dir]
+			}
+			if !eachNear(drawn[k][dir], pf.first[k][dir]) || !eachNear(pf.first[k][dir], of) {
 				return drawn
 			}
 		}
@@ -1213,7 +1217,7 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 	ha.again, ha.againHolder = rule.read(front, hp.b)
 	calls = append(calls, ha.again)
 	// the calls the pinned read and the window will make, asked ahead at the sizes the listing's last quoted refresh
-	// named for this one: in the head read, and each window sample beside it in the same batch
+	// named for this one: in the head read, and each window sample beside it at the same time
 	var asked []call
 	plan, sr := &planRead{front: front, listing: se.Listing}, &stepRead{pool: custody}
 	if hp.ahead && next != nil {
