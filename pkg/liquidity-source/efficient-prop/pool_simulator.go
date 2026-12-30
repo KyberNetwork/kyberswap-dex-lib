@@ -13,6 +13,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	big256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // PoolSimulator quotes one listing door from the ladders its tracker sampled at one block (curve).
@@ -50,8 +51,8 @@ type PoolSimulator struct {
 	validUntilMs uint64
 	allowanceMs  uint64
 	staleCheck   bool
-	// staleMs is the state's age past staleLeniency as the simulator was built, which cuts every quote; zero without
-	// staleCheck and on a front read at the head
+	// staleMs is the state's age past its chain's leniency as the simulator was built, which cuts every quote; zero
+	// without staleCheck and on a front read at the head
 	staleMs uint64
 	// feeDoor, where set, is the listing's verified PropAMMFeeDoor (lowercase hex); empty routes directly to the front.
 	feeDoor string
@@ -150,7 +151,11 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		gasLimit:     [2]int64{gasLimitOwn, gasLimitOwn},
 	}
 	if params.Opts.StaleCheck && extra.ValidUntilMs != 0 {
-		age := time.Now().UnixMilli() - int64(extra.ValidUntilMs) - staleLeniency.Milliseconds()
+		leniency := staleLeniency
+		if params.ChainID == valueobject.ChainIDEthereum {
+			leniency = staleLeniencyEthereum
+		}
+		age := time.Now().UnixMilli() - int64(extra.ValidUntilMs) - leniency.Milliseconds()
 		s.staleMs = uint64(max(age, 0))
 	}
 	if g := extra.Gas; g != nil {
