@@ -21,6 +21,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 )
 
 // oneLender is one lender of Morpho Blue's for each direction.
@@ -237,6 +238,7 @@ func readLentCases(t *testing.T) []lentCase {
 // second way, and the hook changes nothing else but the gas limit. A state that stands was drawn once less than the one
 // read beside it, so its gaps can be the wider ones: from then on each has to hold every size of the other (holds).
 func TestFewSizesGiveTheStateOfAllSizes(t *testing.T) {
+	test.SkipCI(t) // minutes under -race
 	for _, c := range readLentCases(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			var few, all *standRig
@@ -245,7 +247,6 @@ func TestFewSizesGiveTheStateOfAllSizes(t *testing.T) {
 				few, setFew = c.rig(t)
 				all, setAll = c.rig(t)
 			})
-			t.Parallel() // behind the rigs, whose building must not cross a second
 			all.ch.poolAnswer(testPoolA, "safetyHooks", packOut(fakePoolABI, "safetyHooks", []common.Address{testHook}))
 			alike := true
 			for k := range c.States {

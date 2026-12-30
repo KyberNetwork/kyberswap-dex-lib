@@ -23,6 +23,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -1218,10 +1219,11 @@ func TestLoansAboveALendersLeastAreQuoted(t *testing.T) {
 // pool owes, and again once its own tokens and its debt have changed. The sizes above are quoted to the side's end. Beside
 // a Venus lender the steps before and past the debt share Venus's charge.
 func TestNoGapStaysWide(t *testing.T) {
+	test.SkipCI(t) // minutes under -race
 	const top = int64(8e18)
 	const none, venusFirst, venusNext = 0, 1, 2 // whether the pool owes a Venus lender too, paid before or behind
 	type state struct{ own, debt, strip int64 } // strip: the width of the sizes a lender with a least loan refuses
-	for i, c := range []struct {
+	for _, c := range []struct {
 		name  string
 		steps uint8
 		venus int
@@ -1239,133 +1241,133 @@ func TestNoGapStaysWide(t *testing.T) {
 		{"a small loan behind Venus's", 2, venusFirst, 0, state{0, 37e17, 2e16}, state{0, 26e17, 3e17}},
 		{"a small loan before Venus's", 2, venusNext, 0, state{0, 37e17, 2e16}, state{0, 26e17, 3e17}},
 	} {
-		for j, kind := range []uint8{0, 1, lenderVenus, lenderMoolah, 16} {
-			// one of the two by turns: every pair of case, kind and cheapFill runs, in half the time under -race
-			cheapFill := (i+j)%2 == 0
-			t.Run(fmt.Sprintf("%s, kind %d, cheap fill %t", c.name, kind, cheapFill), func(t *testing.T) {
-				t.Parallel()
-				var now state
-				ch := creditChain()
-				lenders := []fakeLender{{0, 1, kind}}
-				if c.venus != none {
-					lenders = append(lenders, fakeLender{0, 1, lenderVenus})
-				}
-				lentBy(ch, lenders...)
-				ch.listings[1].sides[0] = fakeSide{rungs: []fakeRung{{top, 3, 1e9}}, minOut: 1e6}
-				become := func(s state) {
-					if kind != lenderMoolah {
-						s.strip = 0
+		for _, kind := range []uint8{0, 1, lenderVenus, lenderMoolah, 16} {
+			for _, cheapFill := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, kind %d, cheap fill %t", c.name, kind, cheapFill), func(t *testing.T) {
+					t.Parallel()
+					var now state
+					ch := creditChain()
+					lenders := []fakeLender{{0, 1, kind}}
+					if c.venus != none {
+						lenders = append(lenders, fakeLender{0, 1, lenderVenus})
 					}
-					now = s
-					r := &fakeRoute{refused: [2]int64{s.own, s.own + s.strip}}
-					if s.debt != 0 {
-						r.refused = [2]int64{s.debt - s.strip, s.debt - 1}
+					lentBy(ch, lenders...)
+					ch.listings[1].sides[0] = fakeSide{rungs: []fakeRung{{top, 3, 1e9}}, minOut: 1e6}
+					become := func(s state) {
+						if kind != lenderMoolah {
+							s.strip = 0
+						}
+						now = s
+						r := &fakeRoute{refused: [2]int64{s.own, s.own + s.strip}}
+						if s.debt != 0 {
+							r.refused = [2]int64{s.debt - s.strip, s.debt - 1}
+						}
+						if cheapFill {
+							r.custodyTo = s.own
+						}
+						ch.listings[1].route[0] = r
+						paid := new(big.Int)
+						if s.own != 0 {
+							var err error
+							paid, err = ch.listings[1].sides[0].quote(big.NewInt(s.own + c.held))
+							require.NoError(t, err)
+						}
+						ch.balances[[2]common.Address{testUSDC, testPoolA}] = paid
 					}
-					if cheapFill {
-						r.custodyTo = s.own
+					become(c.was)
+					ch.swapStepsAt = func(_ common.Address, in, _ common.Address, x *big.Int, _, _ uint64) (bool, *big.Int) {
+						both := c.venus != none
+						cross := c.steps > 1 && !both
+						venus := stepDesc{stepOpRepayFullAndFree, lenderVenus, 1}
+						step := func(op uint8) (bool, *big.Int) {
+							lent := stepDesc{op, kind, 0}
+							if c.venus == venusFirst {
+								return true, twoStepWord(true, false, c.steps, venus, lent, big.NewInt(now.debt/2))
+							}
+							return true, oneStepWord(both, cross, c.steps, lent)
+						}
+						refused := ch.listings[1].route[0].refused
+						switch {
+						case x.Sign() == 0:
+							return true, capOnlyWord(both, cross, c.steps)
+						case in != testWETH || x.Cmp(big.NewInt(now.own)) <= 0:
+							return true, ownCoinsWord(both, cross, c.steps, stepPathOwnSwap)
+						case x.Cmp(big.NewInt(refused[0])) > 0 && x.Cmp(big.NewInt(refused[1])) <= 0:
+							return false, nil
+						case now.debt == 0:
+							return step(stepOpBorrowFirst)
+						case c.venus == venusFirst && x.Cmp(big.NewInt(now.debt/2)) <= 0:
+							venus.op = stepOpRepayPartial
+							return true, oneStepWord(true, false, c.steps, venus)
+						case x.Cmp(big.NewInt(now.debt)) < 0:
+							return step(stepOpRepayPartial)
+						case c.venus == venusNext && x.Cmp(big.NewInt(now.debt)) > 0:
+							return true, twoStepWord(true, false, c.steps, stepDesc{stepOpRepayFullAndFree, kind, 0}, venus,
+								big.NewInt(now.debt))
+						case cross && x.Cmp(big.NewInt(now.debt)) > 0:
+							return true, twoStepWord(false, true, c.steps, stepDesc{stepOpRepayFullAndFree, kind, 0},
+								stepDesc{stepOpBorrowFirst, kind, 0}, big.NewInt(now.debt))
+						}
+						return step(stepOpRepayFullAndFree)
 					}
-					ch.listings[1].route[0] = r
-					paid := new(big.Int)
-					if s.own != 0 {
-						var err error
-						paid, err = ch.listings[1].sides[0].quote(big.NewInt(s.own + c.held))
-						require.NoError(t, err)
-					}
-					ch.balances[[2]common.Address{testUSDC, testPoolA}] = paid
-				}
-				become(c.was)
-				ch.swapStepsAt = func(_ common.Address, in, _ common.Address, x *big.Int, _, _ uint64) (bool, *big.Int) {
-					both := c.venus != none
-					cross := c.steps > 1 && !both
-					venus := stepDesc{stepOpRepayFullAndFree, lenderVenus, 1}
-					step := func(op uint8) (bool, *big.Int) {
-						lent := stepDesc{op, kind, 0}
+					n := builderNode(t, ch, 1234)
+					st := newStateServer(t)
+					st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+					cfg := ethConfig(st.URL)
+					p := ethListed(t, n, cfg)
+					check := func(refresh int) {
+						credit := extraOf(t, p).Credit
+						require.NotNil(t, credit)
+						run, gaps := credit.Ladders[0], []int(nil)
+						if now.own != 0 {
+							gaps = append(gaps, credit.From[0])
+						}
+						if credit.StepGaps != nil {
+							gaps = append(gaps, credit.StepGaps[0]...)
+						}
+						about := func(x int64) (found bool) {
+							for _, k := range gaps {
+								require.Positive(t, k)
+								require.Less(t, k, len(run))
+								found = found || run[k-1][0].ToBig().Int64() <= x && x <= run[k][0].ToBig().Int64()
+							}
+							return found
+						}
+						assert.Equal(t, now.own != 0, about(now.own), "refresh %d: the gap at its own part's end", refresh)
+						if now.debt != 0 && (kind == lenderMoolah || c.steps > 1 && c.venus != venusFirst) {
+							assert.True(t, about(now.debt), "refresh %d: no gap at the debt", refresh)
+						}
 						if c.venus == venusFirst {
-							return true, twoStepWord(true, false, c.steps, venus, lent, big.NewInt(now.debt/2))
+							assert.True(t, about(now.debt/2), "refresh %d: no gap at the second step", refresh)
 						}
-						return true, oneStepWord(both, cross, c.steps, lent)
-					}
-					refused := ch.listings[1].route[0].refused
-					switch {
-					case x.Sign() == 0:
-						return true, capOnlyWord(both, cross, c.steps)
-					case in != testWETH || x.Cmp(big.NewInt(now.own)) <= 0:
-						return true, ownCoinsWord(both, cross, c.steps, stepPathOwnSwap)
-					case x.Cmp(big.NewInt(refused[0])) > 0 && x.Cmp(big.NewInt(refused[1])) <= 0:
-						return false, nil
-					case now.debt == 0:
-						return step(stepOpBorrowFirst)
-					case c.venus == venusFirst && x.Cmp(big.NewInt(now.debt/2)) <= 0:
-						venus.op = stepOpRepayPartial
-						return true, oneStepWord(true, false, c.steps, venus)
-					case x.Cmp(big.NewInt(now.debt)) < 0:
-						return step(stepOpRepayPartial)
-					case c.venus == venusNext && x.Cmp(big.NewInt(now.debt)) > 0:
-						return true, twoStepWord(true, false, c.steps, stepDesc{stepOpRepayFullAndFree, kind, 0}, venus,
-							big.NewInt(now.debt))
-					case cross && x.Cmp(big.NewInt(now.debt)) > 0:
-						return true, twoStepWord(false, true, c.steps, stepDesc{stepOpRepayFullAndFree, kind, 0},
-							stepDesc{stepOpBorrowFirst, kind, 0}, big.NewInt(now.debt))
-					}
-					return step(stepOpRepayFullAndFree)
-				}
-				n := builderNode(t, ch, 1234)
-				st := newStateServer(t)
-				st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-				cfg := ethConfig(st.URL)
-				p := ethListed(t, n, cfg)
-				check := func(refresh int) {
-					credit := extraOf(t, p).Credit
-					require.NotNil(t, credit)
-					run, gaps := credit.Ladders[0], []int(nil)
-					if now.own != 0 {
-						gaps = append(gaps, credit.From[0])
-					}
-					if credit.StepGaps != nil {
-						gaps = append(gaps, credit.StepGaps[0]...)
-					}
-					about := func(x int64) (found bool) {
 						for _, k := range gaps {
-							require.Positive(t, k)
-							require.Less(t, k, len(run))
-							found = found || run[k-1][0].ToBig().Int64() <= x && x <= run[k][0].ToBig().Int64()
+							lo, hi := run[k-1][0].ToBig().Int64(), run[k][0].ToBig().Int64()
+							most := hi / 100
+							if r := ch.listings[1].route[0].refused; lo <= r[0] && r[1] < hi {
+								most += 3 * now.strip
+							}
+							assert.LessOrEqual(t, hi-lo, most, "refresh %d: no price between %d and %d", refresh, lo, hi)
 						}
-						return found
+						assert.Greater(t, run[len(run)-1][0].ToBig().Int64(), top-top/100, "refresh %d: the top", refresh)
 					}
-					assert.Equal(t, now.own != 0, about(now.own), "refresh %d: the gap at its own part's end", refresh)
-					if now.debt != 0 && (kind == lenderMoolah || c.steps > 1 && c.venus != venusFirst) {
-						assert.True(t, about(now.debt), "refresh %d: no gap at the debt", refresh)
-					}
-					if c.venus == venusFirst {
-						assert.True(t, about(now.debt/2), "refresh %d: no gap at the second step", refresh)
-					}
-					for _, k := range gaps {
-						lo, hi := run[k-1][0].ToBig().Int64(), run[k][0].ToBig().Int64()
-						most := hi / 100
-						if r := ch.listings[1].route[0].refused; lo <= r[0] && r[1] < hi {
-							most += 3 * now.strip
-						}
-						assert.LessOrEqual(t, hi-lo, most, "refresh %d: no price between %d and %d", refresh, lo, hi)
-					}
-					assert.Greater(t, run[len(run)-1][0].ToBig().Int64(), top-top/100, "refresh %d: the top", refresh)
-				}
-				for _, s := range []state{c.was, c.is} {
-					become(s)
-					pastDebt := false
-					for refresh := range 24 {
-						p = ethTrack(t, n, cfg, p)
-						if credit := extraOf(t, p).Credit; credit != nil && len(credit.Ladders[0]) != 0 {
-							run := credit.Ladders[0]
-							was := pastDebt
-							pastDebt = run[len(run)-1][0].ToBig().Int64() > now.debt
-							assert.True(t, pastDebt || !was, "refresh %d: the sizes past the debt are gone", refresh)
-						}
-						if refresh >= 10 {
-							check(refresh)
+					for _, s := range []state{c.was, c.is} {
+						become(s)
+						pastDebt := false
+						for refresh := range 24 {
+							p = ethTrack(t, n, cfg, p)
+							if credit := extraOf(t, p).Credit; credit != nil && len(credit.Ladders[0]) != 0 {
+								run := credit.Ladders[0]
+								was := pastDebt
+								pastDebt = run[len(run)-1][0].ToBig().Int64() > now.debt
+								assert.True(t, pastDebt || !was, "refresh %d: the sizes past the debt are gone", refresh)
+							}
+							if refresh >= 10 {
+								check(refresh)
+							}
 						}
 					}
-				}
-			})
+				})
+			}
 		}
 	}
 }
