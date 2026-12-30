@@ -34,13 +34,13 @@ func newSim(t *testing.T, e Extra) *PoolSimulator {
 	t.Helper()
 	extraBytes, err := json.Marshal(e)
 	require.NoError(t, err)
-	a, l := e.Reserves()
-	sim, err := NewPoolSimulator(entity.Pool{
+	r := e.Reserves()
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entity.Pool{
 		Address: vault, Exchange: DexType, Type: DexType,
-		Reserves: []string{a.String(), l.String()},
+		Reserves: []string{r[0].String(), r[1].String()},
 		Tokens:   []*entity.PoolToken{{Address: ausd, Decimals: 6, Swappable: true}, {Address: earnLP, Decimals: 18, Swappable: true}},
 		Extra:    string(extraBytes), BlockNumber: 113871528,
-	})
+	}})
 	require.NoError(t, err)
 	return sim
 }

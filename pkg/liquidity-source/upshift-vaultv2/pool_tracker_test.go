@@ -36,7 +36,7 @@ func TestPoolTracker_MatchesPreviewDeposit(t *testing.T) {
 	require.NoError(t, err)
 	p, err := tracker.GetNewPoolState(ctx, pools[0], pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
-	sim, err := NewPoolSimulator(p)
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
 	t.Logf("block %d extra %s reserves %v", p.BlockNumber, p.Extra, p.Reserves)
 

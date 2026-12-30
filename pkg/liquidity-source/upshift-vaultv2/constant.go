@@ -5,11 +5,10 @@ import "errors"
 const (
 	DexType = "upshift-vaultv2"
 
-	// Fork gasUsed - 21000 of deposit() to a fresh receiver, exact integer average of 10 (earnAUSD)
-	// and 15 (HLPe) deposits. defaultGas is the average of the two, for vaults not measured.
-	gasEarnAUSD int64 = 132956
-	gasHLPe     int64 = 106578
-	defaultGas  int64 = 119767
+	// Fork gasUsed - 21000 of deposit() to a fresh receiver: exact integer average of 15 (HLPe)
+	// deposits. defaultGas is for vaults not measured.
+	gasHLPe    int64 = 106578
+	defaultGas int64 = 119767
 
 	// Same method, 10 deposits and 10 instantRedeem() to a fresh receiver per vault. sentUSD is the
 	// highest redemption, so it is the default.
@@ -24,6 +23,10 @@ const (
 	gasSentCore        int64 = 147305
 	gasRedeemSentCore  int64 = 137087
 	defaultRedeemGas         = gasRedeemSentUSD
+
+	// Monad prices cold access higher: earnAUSD on a monad fork, no other asset held.
+	gasEarnAUSD       int64 = 291652
+	gasRedeemEarnAUSD int64 = 270823
 
 	earnAUSDVault  = "0x36edbf0c834591bfdfcac0ef9605528c75c406aa"
 	hlpeVault      = "0x8ffdcd8a96d293f45aa044d10b899f9d71897e8a"
@@ -44,6 +47,12 @@ const (
 	vaultMethodDepositCap     = "depositCap"
 	wlMethodValuation         = "getTotalAssetsValuation"
 	wlMethodIsWhitelisted     = "isWhitelisted"
+	wlMethodAssets            = "getWhitelistedAssets"
+	wlMethodRefDecimals       = "REFERENCE_ASSET_DECIMALS"
+	wlMethodOracle            = "getOracleAddress"
+	wlMethodMaxOracleAge      = "maxOracleUpdatesDuration"
+	oracleMethodLatestRound   = "latestRoundData"
+	erc20MethodDecimals       = "decimals" // also the oracle's
 
 	vaultMethodWithdrawalsPaused = "withdrawalsPaused"
 	vaultMethodRedemptionFee     = "instantRedemptionFee"
@@ -53,7 +62,19 @@ const (
 	erc20MethodTotalSupply       = "totalSupply"
 )
 
+// assetGas is what other deposit assets add to the gas above: held for each asset the vault already
+// holds (the valuation prices it), and warm or cold for depositing a held or unheld one. Fork
+// averages; sentUSD's figures are the default.
+type assetGas struct{ held, warm, cold int64 }
+
 var (
+	defaultAssetGas = assetGas{held: 17415, warm: 9077, cold: 34635}
+	vaultAssetGas   = map[string]assetGas{
+		sentDUSDCVault: {held: 111558, warm: 20366, cold: 107969}, // its sentUSD oracle is costly
+		sentCoreVault:  {held: 15538, warm: 6941, cold: 32549},
+		earnAUSDVault:  {held: 33020, warm: 14424, cold: 57415},
+	}
+
 	ErrInvalidSwapPath = errors.New("upshift-vaultv2: unsupported swap direction")
 	ErrInvalidExtra    = errors.New("upshift-vaultv2: invalid pool extra")
 	ErrZeroAmount      = errors.New("upshift-vaultv2: zero amount")
@@ -64,6 +85,7 @@ var (
 	ErrInsufficientShr = errors.New("upshift-vaultv2: zero shares")
 	ErrMaxDeposit      = errors.New("upshift-vaultv2: max deposit amount reached")
 	ErrDepositCap      = errors.New("upshift-vaultv2: deposit cap reached")
+	ErrOracle          = errors.New("upshift-vaultv2: asset oracle is stale or invalid")
 
 	ErrWithdrawalsPaused = errors.New("upshift-vaultv2: withdrawals paused")
 	ErrMaxWithdrawal     = errors.New("upshift-vaultv2: max withdrawal amount reached")
