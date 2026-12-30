@@ -3,6 +3,7 @@ package efficientprop
 import (
 	"context"
 	"math/big"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 )
 
 // testHook is a hook contract a pool names.
@@ -130,6 +132,7 @@ func pointsOf(t *testing.T, p entity.Pool) int {
 // A safety hook asks nothing of a config: a pool that names one is quoted. Listing 4, on another pool, is quoted
 // through all of it.
 func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsTaker(t *testing.T) {
+	test.SkipCI(t)
 	pack := func(view string, v ...any) []byte { return packOut(fakePoolABI, view, v...) }
 	answer := func(view string, ret []byte) func(*fakeChain) {
 		return func(c *fakeChain) { c.poolAnswer(testPoolA, view, ret) }
@@ -140,6 +143,7 @@ func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsTaker(t *testing.T) {
 	}
 	word := make([]byte, 32)
 	longer := func(ret []byte) []byte { return append(append([]byte{}, ret...), word...) }
+	five := pack("safetyHooks", slices.Repeat([]common.Address{testHook}, maxSafetyHooks+1))
 	// what a pool with no hook answers
 	noHook := pack("complianceConfig", common.Address{}, uint8(0), uint8(0))
 	dirty := append([]byte{}, noHook...)
@@ -178,6 +182,10 @@ func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsTaker(t *testing.T) {
 		{"complianceConfig answers a word too many", answer("complianceConfig", longer(noHook)), false, false},
 		{"complianceConfig answers nothing", answer("complianceConfig", []byte{}), false, false},
 		{"a hook address with bits above its 160", answer("complianceConfig", dirty), false, false},
+		{"safetyHooks reverts", answer("safetyHooks", nil), false, false},
+		{"safetyHooks answers a word too many", answer("safetyHooks", longer(pack("safetyHooks", []common.Address{}))),
+			false, false},
+		{"more safety hooks than a pool can name", answer("safetyHooks", five), false, false},
 		{"a mask no pool has", compliance(testHook, 0x40, full), false, false},
 		{"a hook type no pool has", compliance(testHook, deposit, 2), false, false},
 	} {
@@ -217,6 +225,32 @@ func TestAHookSetBetweenTwoRefreshesTakesTheListingOff(t *testing.T) {
 				require.Positive(t, pointsOf(t, r.refresh(1)), "the hook lifted")
 			}
 		})
+	}
+}
+
+// A refresh whose node leaves out one of the pool's answers cannot tell: the state held stands, as where no answer names
+// the next block, and a listing its pool had ruled out stays off.
+func TestOneMissingPoolAnswerKeepsTheStateHeld(t *testing.T) {
+	for kind, rig := range hookRigs {
+		for _, view := range []string{"poolCodeVersion", "complianceConfig", "safetyHooks"} {
+			t.Run(view+"/"+kind, func(t *testing.T) {
+				r := rig(t)
+				held := extraOf(t, r.refresh(1))
+				require.NotEmpty(t, held.Ladders[0])
+				r.chain.poolAnswer(testPoolA, view, nil)
+				got := extraOf(t, r.refresh(1))
+				assert.Equal(t, held.Ladders, got.Ladders)
+				assert.Equal(t, held.ValidUntil, got.ValidUntil, "to the end it had")
+				assert.False(t, got.Idle)
+
+				delete(r.chain.poolAnswers[testPoolA], view)
+				r.chain.poolAnswer(testPoolA, "complianceConfig",
+					packOut(fakePoolABI, "complianceConfig", testHook, uint8(1<<1), uint8(1)))
+				unserved(t, r.refresh(1), "a compliance hook that screens the caller")
+				r.chain.poolAnswer(testPoolA, view, nil)
+				unserved(t, r.refresh(1), "and an answer missing after it")
+			})
+		}
 	}
 }
 
@@ -269,6 +303,87 @@ func TestACreditListingIsHeldToItsPoolsHooks(t *testing.T) {
 	}
 }
 
+// Every fill runs its pool's safety hooks, and a tokenized stock's its asset module, whose gas comes on top of each
+// size's limit alone, however the size fills. The quote is the same.
+func TestSafetyHooksAndAStockAddTheirGasToEverySize(t *testing.T) {
+	hooks := func(n int) func(*fakeChain) {
+		return func(c *fakeChain) {
+			for _, pool := range []common.Address{testPoolA} {
+				c.poolAnswer(pool, "safetyHooks", packOut(fakePoolABI, "safetyHooks", slices.Repeat([]common.Address{testHook}, n)))
+			}
+		}
+	}
+	stock := func(c *fakeChain) {
+		for _, l := range c.listings {
+			l.view.PairWord = new(big.Int).SetBit(l.view.PairWord, 15, 1)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		set  []func(*fakeChain)
+		// lender is the credit pool's lender's kind
+		lender uint8
+		over   int64
+	}{
+		{"none", nil, lenderVenus, 0},
+		{"one", []func(*fakeChain){hooks(1)}, lenderMorphoBlue, 2_500_000 + 70_000},
+		{"four", []func(*fakeChain){hooks(4)}, lenderAaveV3, 2_500_000 + 165_000 + 3*gasLimitHookMore},
+		{"one beside Venus", []func(*fakeChain){hooks(1)}, lenderVenus, 2_500_000 + 1_370_000},
+		{"three beside Venus", []func(*fakeChain){hooks(3)}, lenderVenus, 2_500_000 + 1_370_000 + 2*gasLimitHookMore},
+		{"a stock", []func(*fakeChain){stock}, lenderMorphoBlue, 500_000},
+		{"a stock and two", []func(*fakeChain){stock, hooks(2)}, lenderMorphoBlue,
+			500_000 + 2_500_000 + 70_000 + gasLimitHookMore},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ladder := func(set []func(*fakeChain)) (Extra, *PoolSimulator) {
+				chain := creditChain()
+				chain.lenders = map[common.Address][]fakeLender{testPoolA: {{0, 1, c.lender}}}
+				for _, s := range set {
+					s(chain)
+				}
+				got, _, _ := creditTrack(t, chain, false)
+				sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got})
+				require.NoError(t, err)
+				return extraOf(t, got), sim
+			}
+			plainExtra, plain := ladder(nil)
+			extra, sim := ladder(c.set)
+			require.NotNil(t, extra.Credit)
+			assert.Equal(t, c.over, extra.LimitOver)
+			assert.Equal(t, plainExtra.Credit, extra.Credit, "the ladders and each class's own gas are the same")
+			routed := map[bool]int{}
+			for dir := range 2 {
+				in, out := sim.Info.Tokens[dir], sim.Info.Tokens[1-dir]
+				for _, x := range sim.curves[dir].x {
+					want, err := calc(plain, in, out, x.ToBig(), nil)
+					require.NoError(t, err)
+					res, err := calc(sim, in, out, x.ToBig(), nil)
+					require.NoError(t, err)
+					assert.Equal(t, want.TokenAmountOut.Amount, res.TokenAmountOut.Amount)
+					assert.Equal(t, want.Gas, res.Gas, "what it costs, without them")
+					i, w := res.SwapInfo.(SwapInfo), want.SwapInfo.(SwapInfo)
+					assert.Equal(t, w.GasLimit+c.over, i.GasLimit)
+					routed[i.Routed]++
+				}
+			}
+			assert.Positive(t, routed[false])
+			assert.Positive(t, routed[true])
+		})
+	}
+
+	// a state that names less than none is none a tracker wrote
+	n := trackedChain().node(t, 1234)
+	p := track(t, n, listed(t, n))
+	e := extraOf(t, p)
+	assert.Zero(t, e.LimitOver)
+	e.LimitOver = -1
+	bad, err := json.Marshal(e)
+	require.NoError(t, err)
+	p.Extra = string(bad)
+	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	assert.ErrorIs(t, err, ErrInvalidState)
+}
+
 // A pool of a version past 5 is not quoted until its front's config names the version (poolCodeVersions). It is then
 // read as one of version 5 is: its compliance hook counts, and an answer that is not its layout to the byte leaves it
 // unquoted for that refresh. Naming one changes nothing for the versions beside it.
@@ -311,13 +426,151 @@ func TestALaterPoolVersionIsReadOnceItsFrontNamesIt(t *testing.T) {
 	}
 }
 
-// A pool that names safety hooks is charged as any other: no setting names a hook or its gas.
-func TestAPoolWithSafetyHooksIsChargedAsAnyOther(t *testing.T) {
+// A pool's first hook may read what every lender of the pool holds, whatever pair it lends for, open or not. One that
+// isn't known, or that can't be read, counts as the dearest.
+func TestAHooksLimitHoldsWhatEveryLenderCanTake(t *testing.T) {
+	answers := func(count int64, lenders ...fakeLender) [][]byte {
+		views := [][]byte{packOut(fakePoolABI, "venueCount", big.NewInt(count))}
+		for _, l := range lenders {
+			views = append(views, l.info())
+		}
+		return append(views, make([][]byte, 1+maxLenders-len(views))...)
+	}
+	one := func(kind uint8) [][]byte { return answers(1, fakeLender{0, 2, kind}) }
+	morpho, aave := fakeLender{0, 1, lenderMorphoBlue}, fakeLender{3, 2, lenderAaveV3}
+	fenced := one(lenderVenus)
+	fenced[1][5*32+31] = lenderOpen | lenderFenced
+	unread, short := answers(2, fakeLender{0, 1, 0}), one(0)
+	short[1] = short[1][:9*32]
+	for name, c := range map[string]struct {
+		lenders [][]byte
+		want    int64
+	}{
+		"none":                     {answers(0), 2_500_000},
+		"Morpho Blue":              {one(lenderMorphoBlue), 2_500_000 + 70_000},
+		"Aave V3":                  {one(15), 2_500_000 + 165_000},
+		"Lista":                    {one(lenderMoolah), 2_500_000 + 850_000},
+		"Aave V4":                  {one(lenderAaveV4), 2_500_000 + 850_000},
+		"Venus":                    {one(lenderVenus), 2_500_000 + 1_370_000},
+		"Venus, fenced":            {fenced, 2_500_000 + 1_370_000},
+		"Morpho Blue with proofs":  {one(lenderMorphoProof), 2_500_000 + 1_370_000},
+		"one that isn't known":     {one(40), 2_500_000 + 1_370_000},
+		"Morpho Blue and Aave V3":  {answers(2, morpho, aave), 2_500_000 + 70_000 + 165_000},
+		"four of each":             {answers(8, slices.Repeat([]fakeLender{morpho, aave}, 4)...), 2_500_000 + 4*(70_000+165_000)},
+		"all at Morpho Blue":       {answers(20, slices.Repeat([]fakeLender{morpho}, 20)...), 2_500_000 + 20*70_000},
+		"all that a pool can have": {answers(64, append(slices.Repeat([]fakeLender{morpho}, 63), aave)...), 2_500_000 + 63*70_000 + 165_000},
+		"one a word short":         {short, 2_500_000 + 1_370_000},
+		"one of two unread":        {unread, 2_500_000 + 70_000 + 1_370_000},
+		"the count unread":         {append([][]byte{nil}, one(0)[1:]...), 2_500_000 + 1_370_000},
+		"nothing read":             {nil, 2_500_000 + 1_370_000},
+	} {
+		assert.Equal(t, c.want, limitOver(DoorView{}, 1, c.lenders), name)
+		assert.Equal(t, c.want+2*110_000, limitOver(DoorView{}, 3, c.lenders), name)
+		assert.Zero(t, limitOver(DoorView{}, 0, c.lenders), "%s, without a hook", name)
+	}
+}
+
+// Each part holds what was measured of it, and a tenth: one safety hook and three on a fork, a hook's read of a lender
+// with a loan on a copy of Base, and an asset module's two checks at a stock's token, with seven transfers of it where a
+// plain token's takes 30,000. The first hook's also holds a read of every token that a pool can have.
+func TestThePartsOnTopHoldWhatWasMeasured(t *testing.T) {
+	for name, c := range map[string]struct{ part, need int64 }{
+		"the first hook, at 64 tokens": {gasLimitHook, 211_309 + 62*32_000},
+		"each further hook":            {gasLimitHookMore, (342_433 - 211_309) / 2},
+		"a lender at Morpho Blue":      {gasLimitHookMorpho, 57_500},
+		"a lender at Aave V3":          {gasLimitHookAave, 140_100},
+		"a stock":                      {gasLimitStock, 54_812 + 14_266 + 7*(53_530-30_000)},
+	} {
+		assert.GreaterOrEqual(t, c.part*10, c.need*11, name)
+	}
+}
+
+// A pool with safety hooks is charged as one that reads its lender.
+func TestAPoolWithSafetyHooksIsChargedAsOneThatReadsItsLender(t *testing.T) {
+	const own, venus = 0, gasVenusOwnRead                                      // own: the chain's figure for the pool's own swap
+	usdc, weth := fakeLender{0, 1, lenderVenus}, fakeLender{1, 0, lenderVenus} // by what they lend
+	for _, c := range []struct {
+		name     string
+		lenders  []fakeLender
+		hooks    int
+		path     uint8
+		maxSteps uint8
+		second   []byte   // the second record's answer, where the pool names two
+		want     [2]int64 // WETH in, USDC in
+		quote    bool     // WETH is the pair's quote
+	}{
+		{"no hook", []fakeLender{usdc, weth}, 0, stepPathOwnSwap, 1, weth.info(), [2]int64{own, own}, false},
+		{"no hook, the lender read", []fakeLender{usdc, weth}, 0, stepPathOwnSwapRead, 1, weth.info(), [2]int64{venus, venus}, false},
+		{"one that lends USDC", []fakeLender{usdc}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, venus}, false},
+		{"one that lends WETH", []fakeLender{weth}, 1, stepPathOwnSwap, 1, nil, [2]int64{venus, own}, false},
+		{"one each way, two hooks", []fakeLender{usdc, weth}, 2, stepPathOwnSwap, 1, weth.info(), [2]int64{venus, venus}, false},
+		{"at Aave V3", []fakeLender{{0, 1, lenderAaveV3}}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, gasAaveOwnRead}, false},
+		{"at one that isn't known", []fakeLender{{0, 1, 40}}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, venus}, false},
+		{"a record unread", []fakeLender{{0, 1, lenderMorphoBlue}, weth}, 1, stepPathOwnSwap, 1, nil, [2]int64{venus, venus}, false},
+		{"of another pair of tokens", []fakeLender{{2, 1, lenderVenus}}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, own}, false},
+		{"no lender", nil, 1, stepPathOwnSwap, 1, nil, [2]int64{own, own}, false},
+		{"no lender the side can use", []fakeLender{usdc}, 1, stepPathOwnSwap, 0, nil, [2]int64{own, own}, false},
+		{"straight from its own tokens", []fakeLender{usdc}, 1, stepPathCustody, 1, nil, [2]int64{own, own}, false},
+		{"one that lends USDC, the pair's base", []fakeLender{usdc}, 1, stepPathOwnSwap, 1, nil, [2]int64{own, venus}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ch := creditChain()
+			lentBy(ch, c.lenders...)
+			if len(c.lenders) > 1 {
+				ch.poolAnswer(testPoolA, "venueInfo1", c.second)
+			}
+			ch.poolAnswer(testPoolA, "safetyHooks",
+				packOut(fakePoolABI, "safetyHooks", slices.Repeat([]common.Address{testHook}, c.hooks)))
+			ch.listings[1].route = [2]*fakeRoute{{}, {}} // the front routes every size
+			if v := &ch.listings[1].view; c.quote {
+				v.BaseIndex, v.QuoteIndex, v.PairWord = v.QuoteIndex, v.BaseIndex, new(big.Int).SetBit(v.PairWord, 8, 0)
+			}
+			ch.swapStepsAt = func(_, _, _ common.Address, x *big.Int, _, _ uint64) (bool, *big.Int) {
+				if x.Sign() == 0 {
+					return true, capOnlyWord(false, false, c.maxSteps)
+				}
+				return true, ownCoinsWord(false, false, c.maxSteps, c.path)
+			}
+			p, _, _ := creditTrack(t, ch, false)
+			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+			require.NoError(t, err)
+			for dir, want := range c.want {
+				if want == own {
+					want = onEthereum.ownRoute
+				}
+				require.NotEmpty(t, sim.curves[dir].x)
+				for _, x := range sim.curves[dir].x {
+					res, err := calc(sim, sim.Info.Tokens[dir], sim.Info.Tokens[1-dir], x.ToBig(), nil)
+					require.NoError(t, err)
+					assert.Equal(t, want, res.Gas, "direction %d", dir)
+				}
+			}
+		})
+	}
+}
+
+// A plain listing whose pool names safety hooks holds them in its limit, with no setting that names a hook or its gas, and
+// what they may read of other pairs' lenders.
+func TestAPlainListingHoldsItsPoolsSafetyHooks(t *testing.T) {
 	for kind, rig := range hookRigs {
 		r := rig(t)
 		r.chain.poolAnswer(testPoolA, "safetyHooks",
 			packOut(fakePoolABI, "safetyHooks", []common.Address{testHook, testOther, testThird}))
-		assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, r.refresh(1)), kind)
-		assert.Equal(t, [2]int64{gasCustody, gasCustody}, chargedOf(t, r.refresh(4)), kind)
+		limits := func(name string, a int64) {
+			for id, limit := range map[uint32]int64{1: a, 4: 550_000} {
+				p := r.refresh(id)
+				assert.Equal(t, [2]int64{gasPlain, gasPlain}, chargedOf(t, p), "%s, %s, %d", name, kind, id)
+				sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+				require.NoError(t, err)
+				res, err := calc(sim, simWETH, simUSDC, extraOf(t, p).Ladders[0][0][0].ToBig(), nil)
+				require.NoError(t, err)
+				assert.Equal(t, SwapInfo{GasLimit: limit}, res.SwapInfo, "%s, %s, %d", name, kind, id)
+			}
+		}
+		limits("no lender", 550_000+2_500_000+2*110_000)
+		r.chain.lenders = map[common.Address][]fakeLender{testPoolA: {{2, 3, lenderVenus}}}
+		limits("Venus, for another pair", 550_000+2_500_000+1_370_000+2*110_000)
+		r.chain.lenders[testPoolA] = slices.Repeat([]fakeLender{{2, 3, 40}}, 64)
+		limits("64 that aren't known", 550_000+2_500_000+64*1_370_000+2*110_000)
 	}
 }

@@ -32,12 +32,15 @@ var (
 		`"outputs":[{"name":"","type":"uint256"}]},{"type":"event","name":"Posted","anonymous":false,` +
 		`"inputs":[{"name":"stored","type":"uint256","indexed":false}]}]`))
 	// poolABI reads a listing's pool on chain: its code version (FLAMM.poolCodeVersion()) and its compliance hook
-	// (complianceConfig()), which can refuse a fill its front quotes (poolRefuses), and its lenders (venueCount(),
+	// (complianceConfig()), which can refuse a fill its front quotes (poolRefuses), its safety hooks (safetyHooks()),
+	// which each fill runs (limitOver), and its lenders (venueCount(),
 	// venueInfo()), on which its credit route draws (routable)
 	poolABI = mustABI([]byte(`[{"type":"function","name":"poolCodeVersion","stateMutability":"pure","inputs":[],` +
 		`"outputs":[{"name":"","type":"uint32"}]},{"type":"function","name":"complianceConfig",` +
 		`"stateMutability":"view","inputs":[],"outputs":[{"name":"hook","type":"address"},` +
 		`{"name":"mask","type":"uint8"},{"name":"hookType","type":"uint8"}]},` +
+		`{"type":"function","name":"safetyHooks",` +
+		`"stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address[]"}]},` +
 		`{"type":"function","name":"venueCount",` +
 		`"stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},` +
 		`{"type":"function","name":"venueInfo","stateMutability":"view","inputs":[{"name":"id","type":"uint8"}],` +
@@ -45,7 +48,10 @@ var (
 		`{"name":"collIdx","type":"uint8"},{"name":"debtIdx","type":"uint8"},{"name":"kind","type":"uint8"},` +
 		`{"name":"flags","type":"uint8"},{"name":"capabilities","type":"uint32"},` +
 		`{"name":"badDebtMarker","type":"uint8"},{"name":"debtCap","type":"uint128"},` +
-		`{"name":"pinLtvWad","type":"uint64"}]}]`))
+		`{"name":"pinLtvWad","type":"uint64"}]},` +
+		`{"type":"function","name":"swapSteps","stateMutability":"view","inputs":[{"name":"tokenIn","type":"address"},` +
+		`{"name":"tokenOut","type":"address"},{"name":"amountIn","type":"uint256"}],` +
+		`"outputs":[{"name":"","type":"uint256"}]}]`))
 )
 
 func mustABI(j []byte) abi.ABI {
@@ -56,28 +62,22 @@ func mustABI(j []byte) abi.ABI {
 	return parsed
 }
 
-// viewWords is the front's doorView answer, 25 words (IPropAMMDoorFront.DoorView): go-ethereum reads an answer
-// longer than its layout with no error and drops the rest, so every read here holds the answer to exactly 25.
+// viewWords is what is read of the front's doorView answer, its first 25 words (IPropAMMDoorFront.DoorView): a later
+// front adds words behind them, which go-ethereum passes over.
 const viewWords = 25
-
-// viewLongABI is doorView read as 26 words, which an answer of 25 never fills: an ethrpc read tries it first
-// (viewCall), so it takes only an answer longer than the front's, into a holder nobody reads.
-var viewLongABI = mustABI([]byte(`[{"type":"function","name":"doorView","stateMutability":"view",` +
-	`"inputs":[{"name":"listing","type":"uint24"}],"outputs":[{"name":"","type":"uint256[26]"}]}]`))
 
 // stepUnread is a step base no front answers (10, 5, 2 or 1 ppm, 0 for a listing never reserved).
 const stepUnread = 0xff
 
-// viewCall is the ethrpc call of front's doorView(listing) and its outputs: out is read only from an answer of
-// exactly 25 words. Its step base is set to stepUnread first, which such an answer always replaces and any other
-// leaves: a longer one goes to viewLongABI's holder, a shorter one to no layout. viewOf judges the result.
+// viewCall is the ethrpc call of front's doorView(listing) and its outputs. Its step base is set to stepUnread first,
+// which an answer of viewWords or more replaces and a shorter one leaves. viewOf judges the result.
 func viewCall(front string, listing uint32, out *doorViewOut) (*ethrpc.Call, []any) {
 	out.View.StepPpm = stepUnread
-	return &ethrpc.Call{ABI: frontABI, UnpackABI: []abi.ABI{viewLongABI, frontABI}, Target: front,
-		Method: "doorView", Params: []any{big.NewInt(int64(listing))}}, []any{new([viewWords + 1]*big.Int), out}
+	return &ethrpc.Call{ABI: frontABI, Target: front, Method: "doorView",
+		Params: []any{big.NewInt(int64(listing))}}, []any{out}
 }
 
-// viewOf is the verdict on a doorView call that answered: nil for 25 words naming a reserved listing's step base (10,
+// viewOf is the verdict on a doorView call that answered: nil for an answer naming a reserved listing's step base (10,
 // 5, 2 or 1 ppm), or all zero (a listing never reserved); ErrGeneration for anything else, which no reader takes for
 // an empty view.
 func viewOf(v DoorView) error {
@@ -87,11 +87,11 @@ func viewOf(v DoorView) error {
 	return fmt.Errorf("%w: listing pool %s answers step base %d", ErrGeneration, hexutil.Encode(v.Pool[:]), v.StepPpm)
 }
 
-// unpackView reads a doorView answer, a call's return data, into out: exactly 25 words (viewWords) that viewOf takes,
-// else ErrGeneration and out untouched.
+// unpackView reads a doorView answer, a call's return data, into out: viewWords or more that viewOf takes, else
+// ErrGeneration and out untouched.
 func unpackView(ret []byte, out *doorViewOut) error {
 	var v doorViewOut
-	if len(ret) != viewWords*32 || frontABI.UnpackIntoInterface(&v, "doorView", ret) != nil {
+	if len(ret) < viewWords*32 || frontABI.UnpackIntoInterface(&v, "doorView", ret) != nil {
 		return fmt.Errorf("%w: a doorView answer of %d bytes", ErrGeneration, len(ret))
 	}
 	if err := viewOf(v.View); err != nil {

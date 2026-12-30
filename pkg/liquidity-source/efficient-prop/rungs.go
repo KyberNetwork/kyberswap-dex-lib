@@ -9,8 +9,8 @@ import (
 
 // The words the tracker reads from the front's storage beside doorView, in the head read's multicall: each side's
 // board (record word 8 for the bid, the base in; 9 for the ask, the quote in), whose running paid amount (bits 52-91)
-// places the side on its quote (quote_high.go), the listing's settings, and the front proxy's implementation. They are
-// sizes and gates, never prices.
+// places the side on its quote (quote_high.go), the listing's settings, its source ids and its session word, and the front
+// proxy's implementation. They are sizes and gates, never prices.
 const (
 	// settingsWord is the record word of the listing's settings (P1): its minimum fill in bits 160-183
 	settingsWord = 1
@@ -27,19 +27,21 @@ var slotsABI = mustABI([]byte(`[{"type":"function","name":"extSloads","stateMuta
 
 // rungRead is what the level ends, each side's "left" and the minimum fill need beside doorView, read from the front's
 // storage in the head read: the two sides' board words (0: the bid, the base in; 1: the ask, the quote in), the front
-// proxy's implementation and the listing's settings word, all at the head read's block. ok is whether the front
-// answered all four.
+// proxy's implementation and the listing's settings word; and the words its gates need, the ids of its price sources and
+// its session word. All are at the head read's block. ok is whether the front answered them all.
 type rungRead struct {
 	board          [2]*big.Int
 	implementation common.Address
 	settings       *big.Int
+	sourceIds      *big.Int
+	session        *big.Int
 	ok             bool
 }
 
 // rungSlots are the slots of a listing's rungRead, in its order.
 func rungSlots(listing uint32) [][32]byte {
 	return [][32]byte{listingSlot(listing, boardBidWord), listingSlot(listing, boardAskWord), implementationSlot,
-		listingSlot(listing, settingsWord)}
+		listingSlot(listing, settingsWord), sourceIdsSlot(listing), sessionSlot(listing)}
 }
 
 // rungCall is the head read's call for a listing's rungRead: one more call of the head multicall, no request of its
@@ -50,7 +52,7 @@ func rungCall(front common.Address, listing uint32) call {
 
 // rungReadOf is a rungRead from extSloads' answer for rungSlots; not ok for any other answer.
 func rungReadOf(words [][32]byte) (r rungRead) {
-	if len(words) != 4 {
+	if len(words) != 6 {
 		return r
 	}
 	for i := range r.board {
@@ -58,6 +60,7 @@ func rungReadOf(words [][32]byte) (r rungRead) {
 	}
 	r.implementation = common.BytesToAddress(words[2][:])
 	r.settings = new(big.Int).SetBytes(words[3][:])
+	r.sourceIds, r.session = new(big.Int).SetBytes(words[4][:]), new(big.Int).SetBytes(words[5][:])
 	r.ok = true
 	return r
 }
@@ -92,10 +95,10 @@ func boardExp(pairWord *big.Int, bid bool) (uint8, bool) {
 	return uint8(e), pairWord != nil && e <= maxBoardExp
 }
 
-// withEdges is sizes (ascending, distinct) with each level's end (ladderEdges) in its place, and the middle of each
-// level: between two neighbouring sizes the walk is then on one level, at one price. The last level's end is left out:
-// a fill of the whole side is past the depth's margin (underDepth), whose size is on that level.
-func withEdges(sizes, edges []*big.Int) []*big.Int {
+// withEdges is sizes (ascending, distinct) with each level's end (ladderEdges) in its place, and with middles the middle
+// of each level: between two neighbouring sizes the walk is then on one level, at one price. The last level's end is
+// left out: a fill of the whole side is past the depth's margin (underDepth), whose size is on that level.
+func withEdges(sizes, edges []*big.Int, middles bool) []*big.Int {
 	prev := new(big.Int)
 	for i, e := range edges {
 		if e.Sign() <= 0 || e.Cmp(maxPointInput) >= 0 {
@@ -104,7 +107,7 @@ func withEdges(sizes, edges []*big.Int) []*big.Int {
 		if i < len(edges)-1 {
 			sizes = withSize(sizes, e)
 		}
-		if mid := new(big.Int).Add(prev, e); mid.Rsh(mid, 1).Cmp(prev) > 0 {
+		if mid := new(big.Int).Add(prev, e); middles && mid.Rsh(mid, 1).Cmp(prev) > 0 {
 			sizes = withSize(sizes, mid)
 		}
 		prev = e

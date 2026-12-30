@@ -39,9 +39,8 @@ type PoolSimulator struct {
 	// listings are out of the route with it: the source takes one swap a route (valueobject.SingleSwapSourceSet)
 	credit   bool
 	routeGas [2]int64
-	// routeLimit is, per direction, the gas limit known for a route fill, which every size of the listing carries, 0
-	// where none is
-	routeLimit [2]int64
+	// gasLimit is, per direction, the gas limit that every size of the listing carries (SwapInfo)
+	gasLimit [2]int64
 	// validUntil is the last unix second a fill quoted from the state may land, the end of the sampled window
 	// (Extra.ValidUntil); route finding (staleCheck) quotes no fill that lands after it, a fill landing allowance
 	// seconds after its quote.
@@ -66,14 +65,36 @@ var (
 	_ = pool.RegisterUseSwapLimit(DexType)
 )
 
-// SwapInfo is a fill's class when it was quoted: whether it is a route charged its lender's figure (one the pool's own
-// swap pays from its balance is not, though the front routes it), and on a listing with a credit mode the gas limit a
-// route fill fits. The front classes the fill again as it lands, so a size quoted inside the custody carries that limit
-// too. The limit is not the charge: Gas is the least fill's of the class quoted, which a route may spend several times,
-// and GasLimit covers the dearest.
+// SwapInfo is a fill's class when it was quoted, whether it is a size past those that the listing's direct lane or, on a
+// side the front routes whole, the pool's own swap pays (Credit.From), and the gas a swap has to be given (GasLimit).
 type SwapInfo struct {
 	Routed   bool  `json:"routed,omitempty"`
 	GasLimit int64 `json:"gasLimit,omitempty"`
+}
+
+// GasLimit is the least gas to give one swap of this source, by the SwapInfo its quote carries. A quote's Gas is what
+// the swap costs, for comparing routes. A fill has to be given more than it costs: some comes back as a refund, some it
+// only holds back, and the front picks how it fills as the fill lands, so a size quoted from the pool's own tokens may
+// come to borrow. So this is a floor, for each such swap of a route: under its share of the transaction's gas limit, and
+// under what a contract that compares pools on chain gives it. It isn't part of a route's cost. A SwapInfo of this source
+// that names no limit gives the largest, and any other value 0: another source's, and the map a SwapInfo is once it went
+// through JSON, whose gasLimit field says the same.
+func GasLimit(swapInfo any) int64 {
+	var limit int64
+	switch i := swapInfo.(type) {
+	case SwapInfo:
+		limit = i.GasLimit
+	case *SwapInfo:
+		if i != nil {
+			limit = i.GasLimit
+		}
+	default:
+		return 0
+	}
+	if limit <= 0 {
+		return gasLimitMax
+	}
+	return limit
 }
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
@@ -105,7 +126,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	}
 	// Extra.FeeDoor is the single source of truth for the fee-door route (never fall back to StaticExtra).
 	feeDoor := extra.FeeDoor
-	if feeDoor != "" && !setAddress(&feeDoor) {
+	if feeDoor != "" && !setAddress(&feeDoor) || extra.LimitOver < 0 {
 		return nil, ErrInvalidState
 	}
 
@@ -126,6 +147,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		allowanceMs:  extra.AllowanceMs,
 		staleCheck:   params.Opts.StaleCheck,
 		feeDoor:      feeDoor,
+		gasLimit:     [2]int64{gasLimitOwn, gasLimitOwn},
 	}
 	if params.Opts.StaleCheck && extra.ValidUntilMs != 0 {
 		age := time.Now().UnixMilli() - int64(extra.ValidUntilMs) - staleLeniency.Milliseconds()
@@ -135,6 +157,8 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		s.gas = *g
 	}
 	var from [2]int
+	var stepGas [2][]int64
+	var stepGaps [2][]int
 	for i := range 2 {
 		from[i] = len(ladders[i])
 	}
@@ -152,6 +176,33 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		}
 		s.credit, from = true, c.From
 		s.gas, s.routeGas = [2]int64{c.Gas[0][0], c.Gas[1][0]}, [2]int64{c.Gas[0][1], c.Gas[1][1]}
+		if c.StepGas != nil {
+			for i := range 2 {
+				sg := c.StepGas[i]
+				if len(sg) != 0 && len(sg) != len(c.Ladders[i]) {
+					return nil, ErrInvalidState
+				}
+				for _, g := range sg {
+					if g <= 0 {
+						return nil, ErrInvalidState
+					}
+					if c.Limit != nil && c.Limit[i] != 0 && c.Limit[i] < g {
+						return nil, ErrInvalidState
+					}
+				}
+				stepGas[i] = sg
+			}
+		}
+		if c.StepGaps != nil {
+			for i := range 2 {
+				for _, k := range c.StepGaps[i] {
+					if k <= 0 || k >= len(c.Ladders[i]) {
+						return nil, ErrInvalidState
+					}
+				}
+				stepGaps[i] = c.StepGaps[i]
+			}
+		}
 		if c.Limit != nil {
 			// a limit covers the gas it is for
 			for i := range 2 {
@@ -159,13 +210,21 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 					return nil, ErrInvalidState
 				}
 			}
-			s.routeLimit = *c.Limit
+		}
+		for i := range 2 {
+			if s.gasLimit[i] = gasLimitMax; c.Limit != nil && c.Limit[i] != 0 {
+				s.gasLimit[i] = c.Limit[i]
+			}
 		}
 	} else if extra.CreditMode != 0 && (len(extra.Ladders[0]) > 0 || len(extra.Ladders[1]) > 0) {
 		return nil, ErrInvalidState
 	}
 	for i := range 2 {
-		c, err := newCurve(ladders[i], from[i])
+		s.gasLimit[i] += extra.LimitOver
+		if feeDoor != "" {
+			s.gasLimit[i] += gasLimitFeeDoor
+		}
+		c, err := newStepCurve(ladders[i], from[i], stepGas[i], stepGaps[i])
 		if err != nil {
 			return nil, err
 		}
@@ -233,10 +292,15 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	// per-swap extraFeePpm to the gross output and writes word 3 (0-indexed; 4th word, bytes 96..127) of the executor calldata.
 	//
 	// The front picks the custody or the route when the fill lands: where another fill took the custody first, a size
-	// quoted inside it is routed. So each size of the listing carries the route's limit, and its own gas.
-	gas, info := s.gas[in], SwapInfo{Routed: routed, GasLimit: s.routeLimit[in]}
-	if routed {
+	// quoted inside it is routed. So each size of the listing carries one limit, and its own gas.
+	gas, info := s.gas[in], SwapInfo{Routed: routed, GasLimit: s.gasLimit[in]}
+	if g, ok := s.curves[in].gasAt(amountIn); ok {
+		gas = g
+	} else if routed {
 		gas = s.routeGas[in]
+	}
+	if s.feeDoor != "" {
+		gas += gasFeeDoor
 	}
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: grossBig},
@@ -276,12 +340,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	}
 }
 
-// validAt reports whether route finding quotes the state in unix second now (Extra.validAt).
-func (s *PoolSimulator) validAt(now uint64) bool {
-	return s.validAtMs(now * 1000)
-}
-
-// validAtMs is validAt for a quote at unix millisecond now (Extra.validAt).
+// validAtMs reports whether route finding quotes the state at unix millisecond now (Extra.validAt).
 func (s *PoolSimulator) validAtMs(now uint64) bool {
 	return Extra{ValidUntil: s.validUntil, Allowance: s.allowance, ValidUntilMs: s.validUntilMs,
 		AllowanceMs: s.allowanceMs}.validAt(now)

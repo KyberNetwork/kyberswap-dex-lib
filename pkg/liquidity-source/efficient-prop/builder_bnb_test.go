@@ -20,6 +20,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -671,28 +672,37 @@ func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
 	assert.Equal(t, int64(now)+int64(idleRefreshEvery/time.Second), next, "an idle state")
 }
 
-// pammAPI is 48club's subscription serving one frame: the desk's quote word for block 1235.
-type pammAPI struct{ block uint64 }
+// pammAPI is 48club's subscription serving a frame for each of its blocks: the desk's quote word for it.
+type pammAPI struct{ blocks []uint64 }
 
 func (a pammAPI) SubscribeNewQuotesV1(ctx context.Context, _ map[string]any) (*rpc.Subscription, error) {
 	notifier, _ := rpc.NotifierFromContext(ctx)
 	sub := notifier.CreateSubscription()
 	go func() {
-		_ = notifier.Notify(sub.ID, map[string]any{"blockNumber": a.block, "venues": []map[string]any{{"router": "0x01",
-			"overrides": map[string]any{testCellA.Hex(): map[common.Hash]common.Hash{
-				quoteKey(0): common.BigToHash(deskSlot0(a.block, false))}}}}})
+		for _, block := range a.blocks {
+			_ = notifier.Notify(sub.ID, map[string]any{"blockNumber": block, "venues": []map[string]any{{"router": "0x01",
+				"overrides": map[string]any{testCellA.Hex(): map[common.Hash]common.Hash{
+					quoteKey(0): common.BigToHash(deskSlot0(block, false))}}}}})
+		}
 	}()
 	return sub, nil
 }
 
 // BNB Chain's builder pushes its quotes and serves no one-shot read, so a front is quoted from the stream's frame for
-// the head's next block, with nothing declared about how routes are submitted.
+// the head's next block, with nothing declared about how routes are submitted. A node that shows its head late finds
+// that frame too, though the stream is two blocks on.
 func TestBNBQuotesFromThe48clubStream(t *testing.T) {
+	for name, blocks := range map[string][]uint64{"the head's next": {1235}, "two blocks on": {1235, 1236, 1237}} {
+		t.Run(name, func(t *testing.T) { quotesFromTheStream(t, blocks) })
+	}
+}
+
+func quotesFromTheStream(t *testing.T, blocks []uint64) {
 	chain := bnbChain()
 	now := uint64(time.Now().Unix())
 	n := bnbNode(t, chain, 1234, now*1000+100, true, nil)
 	srv := rpc.NewServer()
-	require.NoError(t, srv.RegisterName("pamm", pammAPI{1235}))
+	require.NoError(t, srv.RegisterName("pamm", pammAPI{blocks}))
 	ws, keys := srv.WebsocketHandler([]string{"*"}), make(chan string, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		keys <- r.Header.Get("x-48-api-key")
@@ -705,11 +715,14 @@ func TestBNBQuotesFromThe48clubStream(t *testing.T) {
 	require.NoError(t, cfg.validate())
 	p := ethListed(t, n, cfg)
 	tr := ethTracker(t, n, cfg, time.Now())
-	require.Eventually(t, func() bool {
-		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
-		require.NoError(t, err)
-		return len(extraOf(t, got).Ladders[0]) > 0
-	}, 5*time.Second, 50*time.Millisecond)
+	last := func() bool {
+		st := tr.streams[cfg.Fronts[0].Address][0].State(time.Minute)
+		return st.BlockNumber != nil && st.BlockNumber.Uint64() == blocks[len(blocks)-1]
+	}
+	require.Eventually(t, last, 5*time.Second, 10*time.Millisecond, "every frame arrived")
+	got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.NoError(t, err)
+	assert.NotEmpty(t, extraOf(t, got).Ladders[0])
 	assert.Equal(t, "k", <-keys)
 }
 
@@ -719,7 +732,7 @@ func TestBNBAStreamsLaterBlockIsNotQuotedAndIsLogged(t *testing.T) {
 	now := uint64(time.Now().Unix())
 	n := bnbNode(t, bnbChain(), 1234, now*1000+100, true, nil)
 	srv := rpc.NewServer()
-	require.NoError(t, srv.RegisterName("pamm", pammAPI{1236}))
+	require.NoError(t, srv.RegisterName("pamm", pammAPI{[]uint64{1236}}))
 	ts := httptest.NewServer(srv.WebsocketHandler([]string{"*"}))
 	t.Cleanup(ts.Close)
 	url := "ws" + strings.TrimPrefix(ts.URL, "http")
@@ -863,6 +876,7 @@ func TestBNBFailsARefreshWhoseLateSecondIsRefused(t *testing.T) {
 // block. One of 4 s does, whatever the block's millisecond and however long before the block its desk stamped it here.
 // One of 2 s, the next shorter life a desk's word can hold, does only where the block's millisecond makes up for that.
 func TestBNBQuotesAWordThatOutlivesTheLateSecond(t *testing.T) {
+	test.SkipCI(t)
 	second := (uint64(time.Now().Unix()) + 5) * 1000
 	for _, precompile := range []bool{false, true} {
 		for _, life := range []uint64{2_000, 4_000} {

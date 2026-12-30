@@ -172,7 +172,7 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 				require.NoError(t, err)
 				res, err := calc(sim, got.Tokens[0].Address, got.Tokens[1].Address, e.Ladders[0][0][0].ToBig(), nil)
 				require.NoError(t, err)
-				assert.Equal(t, gasCustody, res.Gas)
+				assert.Equal(t, gasPlain, res.Gas)
 				assert.Equal(t, e.Ladders[0][0][1].ToBig(), res.TokenAmountOut.Amount)
 
 				// EventParser maps DeskPush and door Swapped logs.
@@ -213,7 +213,7 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 			require.NoError(t, err)
 			res, err := calc(sim, got.Tokens[0].Address, got.Tokens[1].Address, e.Ladders[0][0][0].ToBig(), nil)
 			require.NoError(t, err)
-			assert.Equal(t, gasCustody, res.Gas)
+			assert.Equal(t, gasPlain, res.Gas)
 		})
 
 		// BNB Chain (56): laneKind=2, clockMode=3 (BNB Chain millisecond precompile, whole seconds until BEP-706 is
@@ -244,7 +244,7 @@ func TestAllFiveChainsStorageAndBuilderEndToEnd(t *testing.T) {
 			require.NoError(t, err)
 			res, err := calc(sim, got.Tokens[0].Address, got.Tokens[1].Address, e.Ladders[0][0][0].ToBig(), nil)
 			require.NoError(t, err)
-			assert.Equal(t, gasCustody, res.Gas)
+			assert.Equal(t, gasPlain, res.Gas)
 		})
 	})
 }
@@ -307,7 +307,7 @@ func TestAStorageFrontIsAddedBySettingsAlone(t *testing.T) {
 			paid, err := chain.listings[1].sides[dir].quote(size)
 			require.NoError(t, err)
 			assert.Equal(t, paid, res.TokenAmountOut.Amount, "direction %d, %s in", dir, size)
-			assert.Equal(t, gasCustody, res.Gas)
+			assert.Equal(t, gasPlain, res.Gas)
 		}
 	}
 }

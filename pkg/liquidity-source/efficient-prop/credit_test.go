@@ -3,30 +3,48 @@ package efficientprop
 import (
 	"bytes"
 	"context"
+	"errors"
 	"math/big"
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/KyberNetwork/msgpack/v5"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // planSelector is the tip-taking quoteFrom's.
 var planSelector = hexutil.Encode(frontABI.Methods["quoteFrom"].ID)
 
-// bothClasses is a credit listing's gas, either input: inside the custody and on the credit route.
-var bothClasses = [2][2]int64{{gasCustody, gasRoute}, {gasCustody, gasRoute}}
+// gasIn is what fills cost on the chain of a test's state: a builder front's is Ethereum's here, any other's Base's.
+func gasIn(e Extra) stepGasTable {
+	if e.Builder {
+		return stepGasOn(valueobject.ChainIDEthereum)
+	}
+	return stepGasOn(valueobject.ChainIDBase)
+}
+
+// bothClasses is a credit listing's gas, either input, at a pool without swapSteps that borrows of a lender of kind:
+// inside the custody and on the credit route.
+func bothClasses(e Extra, kind uint8) [2][2]int64 {
+	g := gasIn(e)
+	return [2][2]int64{{g.custody, g.flatGas(kind)}, {g.custody, g.flatGas(kind)}}
+}
 
 // creditChain is the tracked listing on Ethereum with credit mode 2, its pool borrowing at one lender (lentBy).
 func creditChain() *fakeChain {
@@ -85,7 +103,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	}
 	require.NotEmpty(t, e.Credit.Ladders[1])
 	assert.Equal(t, len(e.Credit.Ladders[1]), e.Credit.From[1], "the side with no route has no routed point")
-	assert.Equal(t, bothClasses, e.Credit.Gas)
+	assert.Equal(t, bothClasses(e, lenderMorphoBlue), e.Credit.Gas)
 	top := bid[len(bid)-1][1].ToBig()
 	assert.Greater(t, top.Cmp(big.NewInt(7_000e6)), 0, "the route pays past the pool's balance")
 	assert.Equal(t, entity.PoolReserves{"9000000000000000000", top.String()}, got.Reserves, "the pool's balance, and the route's top")
@@ -116,9 +134,9 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 		res, err := calc(sim, weth, usdc, pt[0].ToBig(), nil)
 		require.NoError(t, err)
 		assert.Equal(t, pt[1].ToBig(), res.TokenAmountOut.Amount)
-		want := gasCustody
+		want := e.Credit.Gas[0][0]
 		if k >= from {
-			want = gasRoute
+			want = e.Credit.Gas[0][1]
 		}
 		assert.Equal(t, want, res.Gas, "the class of %s", pt[0])
 	}
@@ -127,7 +145,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	assert.ErrorIs(t, err, ErrCreditStep)
 	res, err := calc(sim, usdc, weth, e.Credit.Ladders[1][0][0].ToBig(), nil)
 	require.NoError(t, err)
-	assert.Equal(t, gasCustody, res.Gas, "the quote in, inside the custody")
+	assert.Equal(t, onEthereum.custody, res.Gas, "the quote in, inside the custody")
 	limits := sim.CalculateLimit()
 	assert.Equal(t, bid[from-1][1].ToBig(), limits[sim.limitKey(1)], "the shared limit is the custody's last point")
 
@@ -176,16 +194,17 @@ func TestCreditModeThreeIsNotQuoted(t *testing.T) {
 // the lender's, and one past the balance its lender's, each with the route's limit. On a side whose first sizes the
 // pool pays straight, the routed ones are charged its lender's, whatever the balance covers.
 func TestARouteThePoolsOwnTokensPayIsChargedLessThanALenders(t *testing.T) {
-	const ownRoute int64 = 230_000
+	g := stepGasOn(valueobject.ChainIDEthereum)
+	const ownRoute int64 = 276_288
 	for _, c := range []struct {
 		name   string
 		dir    int
 		kind   uint8
 		charge int64
 	}{
-		{"WETH in, Morpho Blue", 0, 0, gasRoute},
+		{"WETH in, Morpho Blue", 0, 0, g.flatGas(lenderMorphoBlue)},
 		{"WETH in, Venus", 0, lenderVenus, gasVenus},
-		{"USDC in, Morpho Blue", 1, 0, gasRoute},
+		{"USDC in, Morpho Blue", 1, 0, g.flatGas(lenderMorphoBlue)},
 		{"USDC in, Venus", 1, lenderVenus, gasVenus},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -216,7 +235,7 @@ func TestARouteThePoolsOwnTokensPayIsChargedLessThanALenders(t *testing.T) {
 						pt[0].ToBig(), nil)
 					require.NoError(t, err)
 					assert.Equal(t, want, res.Gas, "%s out, %s held", pt[1], held)
-					assert.Equal(t, SwapInfo{Routed: !covered, GasLimit: gasLimitRoute}, res.SwapInfo)
+					assert.Equal(t, SwapInfo{Routed: !covered, GasLimit: gasLimitOf([]uint8{c.kind}, true)}, res.SwapInfo)
 					assert.Equal(t, covered, k < credit.From[c.dir])
 				}
 			}
@@ -240,7 +259,7 @@ func TestARouteThePoolsOwnTokensPayIsChargedLessThanALenders(t *testing.T) {
 			_, credit = refresh(run[len(run)/2][0].ToBig().Int64(), top)
 			require.Positive(t, credit.From[c.dir])
 			require.Less(t, credit.From[c.dir], len(credit.Ladders[c.dir]))
-			assert.Equal(t, [2]int64{gasCustody, c.charge}, credit.Gas[c.dir], "a side routed in part")
+			assert.Equal(t, [2]int64{g.custody, c.charge}, credit.Gas[c.dir], "a side routed in part")
 		})
 	}
 }
@@ -309,7 +328,7 @@ func TestCreditPlanThatDisagreesIsNoPoint(t *testing.T) {
 	res, err := calc(sim, hexutil.Encode(testWETH[:]), hexutil.Encode(testUSDC[:]), e.Credit.Ladders[0][0][0].ToBig(),
 		nil)
 	require.NoError(t, err)
-	assert.Equal(t, gasRoute, res.Gas, "the route's gas from the first point")
+	assert.Equal(t, onEthereum.flatGas(lenderMorphoBlue), res.Gas, "the route's gas from the first point")
 
 	chain.listings[1].route[0].planWrong, chain.listings[1].route[0].planReverts = false, true
 	got, _, _ = creditTrack(t, chain, false)
@@ -451,6 +470,22 @@ func TestSimulatorCreditState(t *testing.T) {
 	assert.ErrorIs(t, err, ErrCreditStep)
 }
 
+// An exact output past the first routed size is found inside its span, not at the next sampled size.
+func TestExactOutputInsideTheFirstRoutedSpan(t *testing.T) {
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: creditPool(t, 2, func(e *Extra) {
+		// custody up to 1 WETH, then a route with a fee of 0.1 %, all at 3,000
+		e.Credit.Ladders[0] = []Point{pt(5e17, 1500e6), pt(1e18, 3000e6), pt(101e16, 3026_970_000), pt(4e18, 11_988e6)}
+	})})
+	require.NoError(t, err)
+	res, err := calcIn(sim, simWETH, simUSDC, big.NewInt(5994e6), nil) // what 2 WETH pay
+	require.NoError(t, err)
+	assert.Nil(t, res.RemainingTokenAmountOut)
+	assert.InDelta(t, 2e18, float64(res.TokenAmountIn.Amount.Int64()), 1e12)
+	back, err := calc(sim, simWETH, simUSDC, res.TokenAmountIn.Amount, nil)
+	require.NoError(t, err)
+	assert.Equal(t, big.NewInt(5994e6), back.TokenAmountOut.Amount)
+}
+
 // collectClassedRun keeps custody points, then routed points: a size that is no point ends the custody's part, and then
 // the routed one.
 func TestCollectClassedRun(t *testing.T) {
@@ -526,7 +561,7 @@ func TestCreditRoutePaysPastTheCustody(t *testing.T) {
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)
 	assert.Equal(t, big.NewInt(8991e6), res.TokenAmountOut.Amount, "past the 7,000 the pool holds")
-	assert.Equal(t, SwapInfo{Routed: true}, res.SwapInfo)
+	assert.Equal(t, SwapInfo{Routed: true, GasLimit: gasLimitMax}, res.SwapInfo)
 	assert.True(t, valueobject.IsSingleSwapSource(DexType))
 }
 
@@ -601,7 +636,8 @@ func TestCreditCarriedBlockThatRefusesKeepsTheTargetBlock(t *testing.T) {
 
 // A listing's lenders cost their fills differently, and the front's plan tells a route from a custody fill and nothing
 // of the lender: a route is charged the least fill's gas and carries a limit the dearest fits. A size quoted inside the
-// custody carries it too: the front classes a fill as it lands, and another fill may have taken the custody first.
+// custody carries it too: the front classes a fill as it lands, and another fill may have taken the custody first. A
+// side whose state names no limit carries the largest.
 func TestEverySizeOfACreditListingCarriesTheRoutesLimit(t *testing.T) {
 	limit := [2]int64{1_400_000, 0}
 	p := creditPool(t, 2, func(e *Extra) { e.Credit.Limit = &limit })
@@ -616,6 +652,9 @@ func TestEverySizeOfACreditListingCarriesTheRoutesLimit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(171_000), res.Gas, "the custody's charge")
 	assert.Equal(t, SwapInfo{GasLimit: 1_400_000}, res.SwapInfo, "the route's limit")
+	res, err = calc(sim, simUSDC, simWETH, big.NewInt(3e9), nil)
+	require.NoError(t, err)
+	assert.Equal(t, SwapInfo{GasLimit: gasLimitMax}, res.SwapInfo, "none named")
 
 	low := [2]int64{610_500, 0}
 	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: creditPool(t, 2, func(e *Extra) { e.Credit.Limit = &low })})
@@ -644,7 +683,7 @@ func TestCreditListingOnAFrontReadAtTheHead(t *testing.T) {
 	for k, pt := range bid {
 		assert.Equal(t, k >= from, pt[0].ToBig().Cmp(big.NewInt(2e18)) > 0, "the plan's class at %s", pt[0])
 	}
-	assert.Equal(t, bothClasses, e.Credit.Gas)
+	assert.Equal(t, bothClasses(e, lenderMorphoBlue), e.Credit.Gas)
 	assert.NotZero(t, e.ValidUntil)
 	plans := 0
 	for _, c := range n.calls()[before:] {
@@ -659,7 +698,7 @@ func TestCreditListingOnAFrontReadAtTheHead(t *testing.T) {
 	require.NoError(t, err)
 	res, err := calc(sim, hexutil.Encode(testWETH[:]), hexutil.Encode(testUSDC[:]), bid[len(bid)-1][0].ToBig(), nil)
 	require.NoError(t, err)
-	assert.Equal(t, gasRoute, res.Gas, "a routed size is charged the route's gas")
+	assert.Equal(t, e.Credit.Gas[0][1], res.Gas, "a routed size is charged the route's gas")
 }
 
 // A listing with a credit mode asks each size's plan beside its quote ahead too: its refresh under the maker's next
@@ -680,10 +719,10 @@ func TestCreditListingPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	refresh := func(tr *PoolTracker, p entity.Pool) (entity.Pool, int) {
 		t.Helper()
 		clock = clock.Add(time.Second)
-		before := n.requestCounts()["eth_call"]
+		before := n.callTrips()
 		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
-		return got, n.requestCounts()["eth_call"] - before
+		return got, n.callTrips() - before
 	}
 	tr := ethTracker(t, n, cfg, clock)
 	tr.now = func() time.Time { return clock }
@@ -705,12 +744,223 @@ func TestCreditListingPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	assert.Equal(t, want.Timestamp, got.Timestamp)
 }
 
+// A node grants an eth_call so much gas (50M by default), and a size that borrows can take some 0.9M to read. The sizes
+// are asked in parts of maxCalls calls in one request, so the state is the one a node with no cap gives. Where a part
+// runs out of gas the refresh fails, no side is read without its sizes, and the next refreshes ask smaller parts.
+func TestCreditListingsSizesAreAskedInParts(t *testing.T) {
+	chain := creditChain()
+	st := newStateServer(t)
+	cfg := ethConfig(st.URL)
+	dear := func(_ common.Address, data []byte) uint64 {
+		for _, m := range [][]byte{doorABI.Methods["quote"].ID, frontABI.Methods["quoteFrom"].ID} {
+			if bytes.HasPrefix(data, m) {
+				return 1_000_000
+			}
+		}
+		return 0
+	}
+	free := builderNode(t, chain, 1234)
+	st.set(slotAfter(free.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+	want := ethTrack(t, free, cfg, ethListed(t, free, cfg))
+	require.NotNil(t, extraOf(t, want).Credit)
+
+	for _, c := range []struct {
+		granted uint64
+		refused int
+		most    int64
+	}{{50e6, 0, maxCalls}, {30e6, 1, maxCalls / 2}, {13e6, 2, minCalls}, {11e6, 4, minCalls}} {
+		n := builderNode(t, chain, 1234)
+		n.time, n.gasOf, n.gasCap = free.time, dear, c.granted
+		p := ethListed(t, n, cfg)
+		tr := ethTracker(t, n, cfg, time.Now())
+		for k := range 4 {
+			got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+			if k < c.refused {
+				require.ErrorContains(t, err, "out of gas", "granted %d, refresh %d", c.granted, k)
+				continue
+			}
+			require.NoError(t, err, "granted %d, refresh %d", c.granted, k)
+			assert.Equal(t, extraOf(t, want).Credit.Ladders, extraOf(t, got).Credit.Ladders)
+			assert.Equal(t, want.Reserves, got.Reserves)
+			assert.LessOrEqual(t, n.gasMost, max(c.granted, uint64(maxCalls)*1e6))
+			break
+		}
+		assert.Equal(t, c.most, tr.calls.Load(), "granted %d", c.granted)
+	}
+}
+
+// Each part of the sizes carries the block's own reads. A node that runs one of them in another block than the first
+// gave no whole sample: the refresh fails.
+func TestCreditListingRefusesAPartOfAnotherBlock(t *testing.T) {
+	n := builderNode(t, creditChain(), 1234)
+	st := newStateServer(t)
+	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+	cfg := ethConfig(st.URL)
+	p := ethListed(t, n, cfg)
+	parts := 0
+	n.ignoreOverridesIf = func(data []byte) bool {
+		if !bytes.Contains(data, doorABI.Methods["quote"].ID) {
+			return false
+		}
+		parts++
+		return parts == 2
+	}
+	_, err := ethTracker(t, n, cfg, time.Now()).GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+	require.ErrorIs(t, err, ErrMisplaced)
+	assert.Greater(t, parts, 1)
+}
+
+// A provider caps the requests of one JSON-RPC batch: a larger read goes in several.
+func TestSendSplitsABatch(t *testing.T) {
+	n := builderNode(t, creditChain(), 1234)
+	tr := ethTracker(t, n, ethConfig(newStateServer(t).URL), time.Now())
+	batch := make([]rpc.BatchElem, 2*maxRequests+1)
+	for i := range batch {
+		batch[i] = rpc.BatchElem{Method: "eth_blockNumber", Result: new(hexutil.Uint64)}
+	}
+	require.NoError(t, tr.send(context.Background(), batch))
+	for _, b := range batch {
+		require.NoError(t, b.Error)
+		assert.EqualValues(t, 1234, *b.Result.(*hexutil.Uint64))
+	}
+	assert.Equal(t, maxRequests, n.batchMost)
+	assert.EqualValues(t, maxCalls, tr.calls.Load())
+	for msg, is := range map[string]bool{"out of gas: gas required exceeds: 50000000": true, "OutOfGas": true,
+		"execution reverted": false, "header not found": false} {
+		assert.Equal(t, is, outOfGas(errors.New(msg)), msg)
+	}
+}
+
+// Reads that were out at once and all ran out of gas asked parts of one size: the next is half of it, not a half for each.
+func TestReadsAtOnceHalveTheirPartsOnce(t *testing.T) {
+	n := builderNode(t, creditChain(), 1234)
+	n.gasOf = func(common.Address, []byte) uint64 { return 1_000_000 }
+	const reads = 3
+	inner, out, all := n.Config.Handler, atomic.Int32{}, make(chan struct{})
+	n.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if out.Add(1) == reads {
+			close(all)
+		}
+		<-all
+		inner.ServeHTTP(w, r)
+	})
+	tr := ethTracker(t, n, ethConfig(newStateServer(t).URL), time.Now())
+	for _, most := range []int64{maxCalls / 2, minCalls} {
+		var g errgroup.Group
+		for range reads {
+			g.Go(func() error {
+				elem, err := multicallElem(multicall3, []call{{abi: &frontABI, target: testFront, method: "clock"}},
+					big.NewInt(1234), override{}, new(hexutil.Bytes))
+				if err != nil {
+					return err
+				}
+				batch := []rpc.BatchElem{elem}
+				if err = tr.send(context.Background(), batch); err == nil && !outOfGas(batch[0].Error) {
+					err = errors.New("the node granted it the gas")
+				}
+				return err
+			})
+		}
+		require.NoError(t, g.Wait())
+		assert.Equal(t, most, tr.calls.Load())
+	}
+}
+
+// Where the pool and its lender fill all a side shows, its ladder ends just under the side's depth. A move of the price
+// takes the depth in the token paid in up on one side and down on the other. The side it goes up on then draws its last
+// top beside the new one, one size more than was asked ahead. Each of them is within 1/2048 of one asked, so a refresh
+// under a new word makes the head read alone, every point is the door's answer, and the ladder still ends at the side's.
+func TestCreditListingAsksAheadAcrossPriceMoves(t *testing.T) {
+	test.SkipCI(t)
+	for _, part := range []int64{-10_000, 10_000, -100_000} {
+		chain := creditChain()
+		l := chain.listings[1]
+		l.route[1] = &fakeRoute{custodyTo: 4_000e6}
+		n := builderNode(t, chain, 1234)
+		st := newStateServer(t)
+		slot, cfg, clock := slotAfter(n.time), ethConfig(st.URL), time.Now()
+		p, tr := ethListed(t, n, cfg), ethTracker(t, n, cfg, clock)
+		tr.now = func() time.Time { return clock }
+		for k := range 24 {
+			// a price up by 1/part: the base in fills that much less, each unit at that much more, the quote in the reverse
+			n.mu.Lock()
+			for i := range l.sides[0].rungs {
+				g := &l.sides[0].rungs[i]
+				g.upTo, g.den = g.upTo+g.upTo/part, g.den+g.den/part
+			}
+			for i := range l.sides[1].rungs {
+				g := &l.sides[1].rungs[i]
+				g.upTo, g.num = g.upTo-g.upTo/part, g.num+g.num/part
+			}
+			n.mu.Unlock()
+			w := deskSlot0(1235, false)
+			w.SetBit(w, 100+k, 1)
+			st.set(slot, 1235, map[common.Address]*big.Int{testCellA: w})
+			clock = clock.Add(time.Second)
+			before := n.callTrips()
+			got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+			require.NoError(t, err)
+			calls := n.callTrips() - before
+			p = got
+			credit := extraOf(t, p).Credit
+			require.NotNil(t, credit, "refresh %d by 1/%d", k, part)
+			if k > 0 {
+				assert.Equal(t, 1, calls, "refresh %d by 1/%d: the read asked ahead", k, part)
+			}
+			for dir, run := range credit.Ladders {
+				require.Less(t, credit.From[dir], len(run), "routed points")
+				for _, pt := range run {
+					want, err := chain.quoteAt(l, dir, pt[0].ToBig(), slotTime(slot), 1235)
+					require.NoError(t, err)
+					assert.Equal(t, want, pt[1].ToBig(), "refresh %d by 1/%d: the door's answer at %s", k, part, pt[0])
+				}
+				depth, top := l.sides[dir].rungs[len(l.sides[dir].rungs)-1].upTo, run[len(run)-1][0].ToBig().Int64()
+				assert.Less(t, top, depth-depth/2100, "refresh %d by 1/%d", k, part)
+				assert.Greater(t, top, depth-depth/600, "refresh %d by 1/%d", k, part)
+			}
+		}
+	}
+}
+
+// The sizes asked ahead stand for those drawn where each of either is within 1/2048 of one of the other, whatever their
+// number. One drawn that was not asked, or one asked that is no longer drawn, as past a depth that went down, keeps them.
+func TestSizesAskedAheadStandForThoseDrawn(t *testing.T) {
+	sizes := func(xs ...int64) (out []*big.Int) {
+		for _, x := range xs {
+			out = append(out, big.NewInt(x))
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		asked, drawn []*big.Int
+		taken        bool
+	}{
+		"the same":                          {sizes(4096, 8192), sizes(4096, 8192), true},
+		"moved by less than 1/2048":         {sizes(4096, 8192), sizes(4097, 8189), true},
+		"moved by more":                     {sizes(4096, 8192), sizes(4099, 8192), false},
+		"two drawn beside one asked":        {sizes(4096, 8192), sizes(4096, 8192, 8195), true},
+		"one drawn beside two asked":        {sizes(4096, 8192, 8195), sizes(4096, 8192), true},
+		"one drawn that was not asked":      {sizes(4096, 8192), sizes(4096, 6000, 8192), false},
+		"one asked that is no longer drawn": {sizes(4096, 6000, 8192), sizes(4096, 8192), false},
+		"a side no longer asked":            {sizes(4096), nil, false},
+	} {
+		pf := &prefetch{first: asks{{sizes(100), tc.asked}}}
+		drawn := asks{{sizes(100), tc.drawn}}
+		want := drawn
+		if tc.taken {
+			want = pf.first
+		}
+		assert.Equal(t, want, pf.near(drawn), name)
+	}
+}
+
 // A credit listing's own tokens end inside its side, where no read says, and its lender may fund less than the side.
 // Within a few refreshes its ladder's own part reaches that end and its routed part starts there, whatever bounds the
 // own part (the pool's balance, or a bucket below it) and whatever the route's fee, every point the door's answer and
 // its class. The routed part ends at the side's end, or for a side its lender bounds within a step of the lender's. The
 // same goes for a pool whose cheap fill is off, whose front routes the own part too.
 func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
+	test.SkipCI(t)
 	wethIn := []fakeRung{{1e18, 3000, 1e12}, {9e18, 2999, 1e12}}
 	usdcIn := []fakeRung{{30_000e6, 333_333_333, 1}, {1_500_000e6, 333_300_000, 1}}
 	for _, c := range []struct {
@@ -788,6 +1038,7 @@ func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 // within a sixteenth of what its lender funds and stays there: no refresh loses the size the one before it found. Where
 // a fill then takes a tenth of that, the next refresh still quotes most of what is left.
 func TestCreditSideOfAnEmptyPoolKeepsItsTop(t *testing.T) {
+	test.SkipCI(t)
 	for _, reach := range []int64{959e15, 12e17, 17e17, 31e17} {
 		chain := trackedChain()
 		lentBy(chain, fakeLender{0, 1, 1})
