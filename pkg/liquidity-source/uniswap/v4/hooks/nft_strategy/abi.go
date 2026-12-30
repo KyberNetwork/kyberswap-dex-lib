@@ -7,7 +7,8 @@ import (
 )
 
 var (
-	hookABI abi.ABI
+	hookABI     abi.ABI
+	strategyABI abi.ABI
 )
 
 func init() {
@@ -16,6 +17,7 @@ func init() {
 		data []byte
 	}{
 		{&hookABI, hookABIJson},
+		{&strategyABI, strategyABIJson},
 	}
 
 	for _, b := range builder {
