@@ -116,6 +116,19 @@ func TestMetaFollowsBase(t *testing.T) {
 	require.NotEqual(t, before, quote())
 }
 
+// The router asks every pool for its base pools and reads each one's address, a base reserve's too: it has none.
+func TestGetBasePools(t *testing.T) {
+	for addr, sim := range loadPools(t, nil, false) {
+		bases := sim.GetBasePools()
+		if sim.m == nil {
+			require.Empty(t, bases, addr)
+			continue
+		}
+		require.Len(t, bases, 1, addr)
+		require.Equal(t, sim.basePoolID, bases[0].GetAddress())
+	}
+}
+
 func TestCloneStateIsolation(t *testing.T) {
 	t.Parallel()
 	sims := loadPools(t, nil, false)

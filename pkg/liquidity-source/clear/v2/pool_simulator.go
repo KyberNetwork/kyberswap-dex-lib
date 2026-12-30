@@ -117,6 +117,9 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 }
 
 func (p *PoolSimulator) GetBasePools() []pool.IPoolSim {
+	if p.basePool == nil { // a base reserve
+		return nil
+	}
 	return []pool.IPoolSim{p.basePool}
 }
 
