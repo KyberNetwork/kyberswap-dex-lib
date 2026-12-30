@@ -409,6 +409,13 @@ var defaultStepGasTable = stepGasTable{
 		{stepOpBorrowFirst, lenderAaveV3}:        gasAave1StepBorrowFirst,
 		{stepOpBorrowOwing, lenderAaveV3}:        gasAave1StepBorrowOwing,
 
+		// the cheapest of four pairs, each at another spoke of it
+		{stepOpRepayPartial, lenderAaveV4}:       826_099,
+		{stepOpRepayFullAndFree, lenderAaveV4}:   809_437,
+		{stepOpFreeZeroDebtPledge, lenderAaveV4}: 757_136,
+		{stepOpBorrowFirst, lenderAaveV4}:        963_873,
+		{stepOpBorrowOwing, lenderAaveV4}:        887_794,
+
 		{stepOpRepayPartial, lenderVenus}:       gasVenus1StepRepayPartial,
 		{stepOpRepayFullAndFree, lenderVenus}:   gasVenus1StepRepayFull,
 		{stepOpFreeZeroDebtPledge, lenderVenus}: gasVenus1StepFreePledge,
@@ -486,26 +493,19 @@ func stepGasOn(chain valueobject.ChainID) stepGasTable {
 	return g
 }
 
-// gasForStep prices a swap whose one lender operation is s. Aave V4 wasn't measured and is taken as Aave V3.
+// gasForStep prices a swap whose one lender operation is s.
 func (g *stepGasTable) gasForStep(s stepDesc) int64 {
 	kind, _ := lenderAs(s.kind)
-	if kind == lenderAaveV4 {
-		kind = lenderAaveV3
-	}
 	return g.step1Gas[step1Key{op: s.op, kind: kind}]
 }
 
 // flatGas is a swap through a lender of kind whose step isn't known: the cheapest one's.
 func (g *stepGasTable) flatGas(kind uint8) int64 {
-	switch as, _ := lenderAs(kind); as {
-	case lenderMorphoBlue:
-		return g.step1Gas[step1Key{op: stepOpFreeZeroDebtPledge, kind: as}]
-	case lenderVenus:
-		return gasVenus
-	case lenderMoolah:
-		return g.step1Gas[step1Key{op: stepOpFreeZeroDebtPledge, kind: as}]
+	least := g.gasForStep(stepDesc{op: stepOpRepayPartial, kind: kind})
+	for op := stepOpRepayFullAndFree; op <= stepOpBorrowOwing; op++ {
+		least = min(least, g.gasForStep(stepDesc{op: op, kind: kind}))
 	}
-	return gasOther
+	return least
 }
 
 // ownReadGas is a swap from the pool's own tokens that reads a lender of kind first.

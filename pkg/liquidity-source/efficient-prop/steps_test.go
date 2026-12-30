@@ -1675,11 +1675,10 @@ func TestEveryChargeByItsLiteral(t *testing.T) {
 		one           [5]int64 // by the step's operation, from 1
 		flat, ownRead int64    // ownRead at Morpho Blue on Ethereum: the pool's own swap, as without a read
 	}
-	aaves := charges{[5]int64{748_033, 712_921, 717_111, 779_838, 698_560}, 698_560, 391_240}
 	kinds := map[uint8]charges{
 		morpho: {[5]int64{442_935, 441_874, 411_359, 480_357, 479_362}, 411_359, 291_621},
-		aave:   aaves,
-		aaveV4: aaves, // as Aave V3
+		aave:   {[5]int64{748_033, 712_921, 717_111, 779_838, 698_560}, 698_560, 391_240},
+		aaveV4: {[5]int64{826_099, 809_437, 757_136, 963_873, 887_794}, 757_136, 391_240},
 		venus:  {[5]int64{1_340_042, 1_274_309, 1_283_895, 1_723_784, 1_498_078}, 1_274_309, 814_876},
 		lista:  {[5]int64{731_383, 693_472, 675_801, 802_812, 752_596}, 675_801, 441_688},
 	}
@@ -1741,7 +1740,7 @@ func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	type figures struct{ flat, first, cross, ownRead, oneStep, twoSteps, readLimit int64 }
 	morpho := figures{411_359, 480_357, 795_631, 291_621, 1_615_492, twoAtMorpho, 165_000}
 	aaveV3 := figures{698_560, 779_838, 1_199_092, 391_240, 2_500_000, twoAtAave, 600_000}
-	aaveV4 := figures{698_560, 779_838, 779_838 + 115_000, 391_240, 2_500_000, 4_500_000, 850_000}
+	aaveV4 := figures{757_136, 963_873, 963_873 + 115_000, 391_240, 2_500_000, 4_500_000, 850_000}
 	venus := figures{1_274_309, 1_723_784, 2_435_470, 814_876, 4_200_000, 5_650_000, 1_370_000}
 	proof := morpho // Morpho Blue's cost, and the dearest limits
 	proof.oneStep, proof.twoSteps, proof.readLimit = venus.oneStep, venus.twoSteps, venus.readLimit
@@ -2940,7 +2939,8 @@ func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
 		cfg := ethConfig(st.URL)
 		tr := ethTracker(t, n, cfg, time.Now())
 		// Use a custom table where 1-step and 2-step share one charge to verify StepGaps.
-		tr.stepGas.step1Gas = map[step1Key]int64{{op: stepOpRepayFullAndFree, kind: lenderVenus}: gasVenus2StepCross}
+		tr.stepGas.step1Gas = maps.Clone(tr.stepGas.step1Gas)
+		tr.stepGas.step1Gas[step1Key{op: stepOpRepayFullAndFree, kind: lenderVenus}] = gasVenus2StepCross
 
 		got, err := tr.GetNewPoolState(context.Background(), ethListed(t, n, cfg), pool.GetNewPoolStateParams{})
 		require.NoError(t, err)

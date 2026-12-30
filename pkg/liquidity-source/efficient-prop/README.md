@@ -397,19 +397,19 @@ a small rest of a pledge left and new loans shut. No answer of the pool tells th
 
 **What one lender step costs**, by its operation and its lender:
 
-| Operation | Morpho Blue, Ethereum | Morpho Blue, other chains | Aave V3 | Lista | Venus |
-|---|---:|---:|---:|---:|---:|
-| Repay part of a loan | 495,096 | 442,935 | 748,033 | 731,383 | 1,340,042 |
-| Repay in full and release collateral | 498,372 | 441,874 | 712,921 | 693,472 | 1,274,309 |
-| Release collateral with no debt | 443,173 | 411,359 | 717,111 | 675,801 | 1,283,895 |
-| Take a first loan | 563,693 | 480,357 | 779,838 | 802,812 | 1,723,784 |
-| Add to a loan | 574,501 | 479,362 | 698,560 | 752,596 | 1,498,078 |
+| Operation | Morpho Blue, Ethereum | Morpho Blue, other chains | Aave V3 | Aave V4 | Lista | Venus |
+|---|---:|---:|---:|---:|---:|---:|
+| Repay part of a loan | 495,096 | 442,935 | 748,033 | 826,099 | 731,383 | 1,340,042 |
+| Repay in full and release collateral | 498,372 | 441,874 | 712,921 | 809,437 | 693,472 | 1,274,309 |
+| Release collateral with no debt | 443,173 | 411,359 | 717,111 | 757,136 | 675,801 | 1,283,895 |
+| Take a first loan | 563,693 | 480,357 | 779,838 | 963,873 | 802,812 | 1,723,784 |
+| Add to a loan | 574,501 | 479,362 | 698,560 | 887,794 | 752,596 | 1,498,078 |
 
-A lender's kind is a number (in `venueInfo`), and a family's numbers share its figures. Aave V4 (16 to 23) wasn't
-measured and is charged as Aave V3 (1, 7 to 15), and Morpho Blue with price proofs (4) as Morpho Blue. A lender that
-isn't known counts as the dearest, Venus, and so does Euler (5, 6, 32 to 39), which wasn't measured. Releasing
-collateral at Venus can need 3,174,960 in hand, 2.47 times its `Gas`: that row rests on the limit, so never round it
-down.
+A lender's kind is a number (in `venueInfo`), and a family's numbers share its figures. The forks of Aave V3 (7 to 15)
+are charged as Aave V3 (1), Aave V4 (16 to 23) as the cheapest of four pairs there on Ethereum's state, and Morpho Blue
+with price proofs (4) as Morpho Blue. A lender that isn't known counts as the dearest, Venus, and so does Euler (5, 6,
+32 to 39), which wasn't measured. Releasing collateral at Venus can need 3,174,960 in hand, 2.47 times its `Gas`: that
+row rests on the limit, so never round it down.
 
 **What two steps cost**, in execution order. At Morpho Blue on Ethereum:
 
@@ -473,10 +473,10 @@ reading a lender's account can take:
 | Aave V3 | 2,021,795 | 2,431,687 | a pledge freed, then a first loan: 1,594,587 |
 | Venus | 3,359,532 | 4,854,283 | a pledge freed: 3,174,960; then a first loan: 4,485,141 |
 
-Two steps at Lista or Aave V4 weren't measured, nor any step at Aave V4. At the adapter's call a tenth or more is left,
-and with Morpho Blue one way, Aave V4 the other and two steps 8 %. Each call above it keeps a 64th of its gas. A token
-whose price is read over another token's takes a second price source: about 28,000 measured, 34,200 reckoned. The rows
-hold that for both tokens of a listing.
+Two steps at Lista or Aave V4 weren't measured. At the adapter's call a tenth or more is left, and with Morpho Blue one
+way, Aave V4 the other and two steps 8 %. Each call above it keeps a 64th of its gas. A token whose price is read over
+another token's takes a second price source: about 28,000 measured, 34,200 reckoned. The rows hold that for both tokens
+of a listing.
 
 **On top come:**
 
@@ -511,9 +511,9 @@ swap that the pool pays from its own tokens.
 
 **Pools without `swapSteps`.** If both zero-input calls revert, the tracker skips per-size step reads and retains the
 two-class ladder. A size the pool pays from its own tokens costs what the first table says, and one its lender pays the
-least of that lender's steps: 411,359 at Morpho Blue (Ethereum 443,173), 698,560 at Aave V3 or V4, 675,801 at Lista,
-and 1,274,309 at Venus or a lender that isn't known. Where a route may draw on several lenders of the pair, the front picks one at the
-fill, and the dearest of their figures is charged. The limit is the same as above.
+least of that lender's steps: 411,359 at Morpho Blue (Ethereum 443,173), 698,560 at Aave V3, 757,136 at Aave V4, 675,801
+at Lista, and 1,274,309 at Venus or a lender that isn't known. Where a route may draw on several lenders of the pair,
+the front picks one at the fill, and the dearest of their figures is charged. The limit is the same as above.
 
 The front answers alike, as routed, for a size the pool's own swap pays from its own tokens and for one it pays through
 a lender. While the pool is neither paused nor stopped by a safety hook (tripped or used up), that swap neither borrows
@@ -525,8 +525,8 @@ is tokens it does not spend, and it borrows.
 
 What can need more than its limit:
 
-- **What is only reckoned**, as marked above and in `gas_test.go`: any two steps at Lista, or at lenders of two kinds
-  but for Morpho Blue and Aave V3, Aave V4, a lender that isn't known, safety hooks and tokenized stocks among them.
+- **What is only reckoned**, as marked above and in `gas_test.go`: any two steps at Lista or Aave V4, or at lenders of
+  two kinds but for Morpho Blue and Aave V3, a lender that isn't known, safety hooks and tokenized stocks among them.
 - **An own rate limit with little room left.** A pool that limits its own borrowing by the hour can look for a loan's
   size in up to 70 steps where next to nothing of the limit is left. Two loans on one side at Morpho Blue are reckoned
   at 3,600,000 there.

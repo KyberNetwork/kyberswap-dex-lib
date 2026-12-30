@@ -33,7 +33,7 @@ const (
 	gasCustody  int64 = 131_450   // straight, on one with
 	gasOwnRoute int64 = 232_749   // by the pool's own swap
 	gasRoute    int64 = 411_359   // Morpho Blue
-	gasOther    int64 = 698_560   // Aave V3 and V4
+	gasOther    int64 = 698_560   // Aave V3
 	gasVenus    int64 = 1_274_309 // Venus, and a lender that isn't known (lenderAs)
 
 	// What a fill has to be given (gasLimitOf): what its dearest call needs in hand, and more. steps.go has a lender's by

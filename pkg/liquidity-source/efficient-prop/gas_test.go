@@ -72,12 +72,13 @@ func TestAFillFromThePoolsOwnTokensIsChargedWhatItCosts(t *testing.T) {
 	assert.Equal(t, int64(157_099+152_299)/2, stepGasOn(valueobject.ChainIDBase).custody, "Base")
 }
 
-// Every other class is charged its cost, and its lender's gas limit holds its need and a tenth.
-// Morpho Blue's costs are Ethereum's or Base's, as named, Aave V3's Base's, and Lista's and Venus's BNB Chain's, on
-// copies of the chains. The needs of Morpho Blue and Aave V3 are of swaps at pools on Base's state that lend both ways,
-// given gas in steps of 20,000, but for the ones that say Ethereum, by the front on a copy. Venus's are the dearest of a
-// sweep over sizes and over loans, pledges and loan room, on a copy of BNB Chain: its first price source late, 50,000
-// blocks of interest to book, and a receiver that held none of the token.
+// Every other class is charged its cost, and its lender's gas limit holds its need and a tenth. Morpho Blue's costs are
+// Ethereum's or Base's, as named, Aave V3's Base's, Aave V4's Ethereum's, the cheapest of four pairs, and Lista's and
+// Venus's BNB Chain's, on copies of the chains. Aave V4's needs are the least gas limit of a whole transaction, less
+// its 23,500, at the dearest of the four. The needs of Morpho Blue and Aave V3 are of swaps at pools on Base's state
+// that lend both ways, given gas in steps of 20,000, but for the ones that say Ethereum, by the front on a copy.
+// Venus's are the dearest of a sweep over sizes and over loans, pledges and loan room, on a copy of BNB Chain: its
+// first price source late, 50,000 blocks of interest to book, and a receiver that held none of the token.
 func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 	const (
 		partBack, wholeBack, pledge, first, further = stepOpRepayPartial, stepOpRepayFullAndFree,
@@ -134,6 +135,12 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 		{"Aave V3, further loan, the same", others, lenderAaveV3, further, 0, 698_560, 1_160_000 + poolToFill, reckoned},
 		{"Aave V3, whole back, first loan", others, lenderAaveV3, wholeBack, first, 1_199_092, 1_500_000, measured},
 		{"Aave V3, pledge freed, first loan, less room for it than the pledge", others, lenderAaveV3, pledge, first, 1_341_941, 1_580_000 + poolToFill, measured},
+
+		{"Aave V4, part back", others, lenderAaveV4, partBack, 0, 849_599 - 23_500, 1_063_564 - 23_500, measured},
+		{"Aave V4, whole back", others, lenderAaveV4, wholeBack, 0, 832_937 - 23_500, 1_026_647 - 23_500, measured},
+		{"Aave V4, pledge freed", others, lenderAaveV4, pledge, 0, 780_636 - 23_500, 937_435 - 23_500, measured},
+		{"Aave V4, first loan", others, lenderAaveV4, first, 0, 987_373 - 23_500, 1_180_478 - 23_500, measured},
+		{"Aave V4, further loan", others, lenderAaveV4, further, 0, 911_294 - 23_500, 1_106_083 - 23_500, measured},
 
 		{"Lista, part back", others, lenderMoolah, partBack, 0, 731_383, lista(944_598), reckoned},
 		{"Lista, whole back", others, lenderMoolah, wholeBack, 0, 693_472, lista(853_141) + listaRead, reckoned},
