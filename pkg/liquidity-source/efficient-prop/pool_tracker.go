@@ -74,8 +74,8 @@ type PoolTracker struct {
 	sources sync.Map
 }
 
-// entrySettled is how long a price source's entry must have stood before it is kept: longer than a chain takes to settle
-// a block for good.
+// entrySettled is how far apart the reads are that must agree on a price source's entry before it is kept: longer than a
+// chain takes to settle a block for good.
 const entrySettled = 30 * time.Minute
 
 // sharedAnswers is one front's /state answers as last fetched. Its lock is held through a fetch, so the refreshes of
@@ -1306,8 +1306,8 @@ func (t *PoolTracker) ends(v DoorView, s pinned, c frontClock) (ends [2]uint64) 
 // so the door's quote, sampled by an eth_call, is what a fill pays only on a source that answers every call alike
 // (README, Price sources). A listing bound to none, or to a source not approved, is not quoted; a word the node does
 // not answer fails the refresh. ids is the listing's source ids word, and entries the entries of source ids the refresh has
-// read at block already, by id. Another is read here, until it has stood for entrySettled: the front writes one once, and
-// only a block the chain takes back can change it.
+// read at block already, by id. Another is read here, until two reads entrySettled apart answered it, with no other answer
+// between them: the front writes one once, and only a block the chain takes back can change it.
 func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address, block *big.Int, ids *big.Int,
 	entries map[uint32]*big.Int) (approved bool, lanes []common.Address, err error) {
 	f := t.cfg.front(hexutil.Encode(front[:]))
@@ -1327,8 +1327,9 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 		id    uint32
 	}
 	type entry struct {
-		word  common.Hash
-		since time.Time
+		word    common.Hash
+		since   time.Time
+		settled bool
 	}
 	got := make([]*big.Int, len(bound))
 	var reads []eth.StorageRead
@@ -1336,7 +1337,7 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	for k, id := range bound {
 		if e, ok := entries[id]; ok {
 			got[k] = e
-		} else if e, ok := t.sources.Load(source{front, id}); ok && t.now().Sub(e.(entry).since) >= entrySettled {
+		} else if e, ok := t.sources.Load(source{front, id}); ok && e.(entry).settled {
 			got[k] = e.(entry).word.Big()
 		} else {
 			reads, at = append(reads, eth.StorageRead{Slot: sourceSlot(id)}), append(at, k)
@@ -1351,9 +1352,12 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	for k, r := range reads {
 		got[at[k]] = r.Result.Big()
 		key := source{front, bound[at[k]]}
-		if e, ok := t.sources.Load(key); r.Result != (common.Hash{}) && (!ok || e.(entry).word != r.Result) {
-			t.sources.Store(key, entry{r.Result, t.now()})
+		now := t.now()
+		since := now
+		if e, ok := t.sources.Load(key); ok && e.(entry).word == r.Result {
+			since = e.(entry).since
 		}
+		t.sources.Store(key, entry{r.Result, since, r.Result != (common.Hash{}) && now.Sub(since) >= entrySettled})
 	}
 	for _, e := range got {
 		if !f.approves(common.BigToAddress(e)) {
