@@ -2,7 +2,9 @@ package upshiftvaultv2
 
 import (
 	"context"
+	"math"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -11,6 +13,8 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
@@ -53,7 +57,7 @@ func (t *PoolTracker) getNewPoolState(
 	startTime := time.Now()
 	logger.WithFields(logger.Fields{"dex_id": t.config.DexID, "pool_id": p.Address}).Info("Start getting new pool state")
 
-	extra, blockNumber, err := t.fetchExtra(ctx, p, overrides)
+	extra, assets, blockNumber, err := t.fetchExtra(ctx, p, overrides)
 	if err != nil {
 		logger.WithFields(logger.Fields{"dex_id": t.config.DexID, "pool_id": p.Address, "error": err}).
 			Error("failed to get pool state")
@@ -64,8 +68,8 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
-	a, l := extra.Reserves()
-	p.Reserves = []string{a.String(), l.String()}
+	p.Tokens = withAssetTokens(p.Tokens, assets)
+	p.Reserves = lo.Map(extra.Reserves(), func(r uint256.Int, _ int) string { return r.String() })
 	p.Extra = string(extraBytes)
 	p.BlockNumber = blockNumber
 	p.Timestamp = time.Now().Unix()
@@ -82,7 +86,7 @@ func (t *PoolTracker) fetchExtra(
 	ctx context.Context,
 	p entity.Pool,
 	overrides map[common.Address]gethclient.OverrideAccount,
-) (Extra, uint64, error) {
+) (Extra, []string, uint64, error) {
 	var (
 		paused                                                   bool
 		sendersWL, assetsWL                                      common.Address
@@ -114,10 +118,10 @@ func (t *PoolTracker) fetchExtra(
 	}
 	resp, err := req.Aggregate()
 	if err != nil {
-		return Extra{}, 0, err
+		return Extra{}, nil, 0, err
 	}
 	if resp.BlockNumber == nil {
-		return Extra{}, 0, ErrInvalidExtra
+		return Extra{}, nil, 0, ErrInvalidExtra
 	}
 
 	var valuation *big.Int
@@ -127,7 +131,7 @@ func (t *PoolTracker) fetchExtra(
 			ABI: assetsWhitelistABI, Target: hexutil.Encode(assetsWL[:]), Method: wlMethodValuation, Params: []any{externalAssets},
 		}, []any{&valuation}).
 		Call(); err != nil {
-		return Extra{}, 0, err
+		return Extra{}, nil, 0, err
 	}
 
 	gated := sendersWL != (common.Address{})
@@ -140,7 +144,7 @@ func (t *PoolTracker) fetchExtra(
 				Params: []any{common.HexToAddress(t.config.Executor)},
 			}, []any{&listed}).
 			Call(); err != nil {
-			return Extra{}, 0, err
+			return Extra{}, nil, 0, err
 		}
 		gated = !listed
 	}
@@ -163,5 +167,111 @@ func (t *PoolTracker) fetchExtra(
 			Idle:      big256.FromBig(idle),
 		}
 	}
-	return extra, resp.BlockNumber.Uint64(), nil
+	assets, err := t.fetchAssets(ctx, p, assetsWL, resp.BlockNumber, overrides, &extra)
+	if err != nil {
+		return Extra{}, nil, 0, err
+	}
+	return extra, assets, resp.BlockNumber.Uint64(), nil
+}
+
+// fetchAssets reads the whitelist's non-reference assets into extra and returns their addresses.
+// An oracle that reverts or fails the whitelist's checks leaves Expiry 0.
+func (t *PoolTracker) fetchAssets(
+	ctx context.Context,
+	p entity.Pool,
+	assetsWL common.Address,
+	blockNumber *big.Int,
+	overrides map[common.Address]gethclient.OverrideAccount,
+	extra *Extra,
+) ([]string, error) {
+	newRequest := func() *ethrpc.Request {
+		return t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber)
+	}
+	wlCall := func(method string, params ...any) *ethrpc.Call {
+		return &ethrpc.Call{ABI: assetsWhitelistABI, Target: hexutil.Encode(assetsWL[:]), Method: method, Params: params}
+	}
+	var listed []common.Address
+	var refDecimals uint8
+	if _, err := newRequest().AddCall(wlCall(wlMethodAssets), []any{&listed}).
+		AddCall(wlCall(wlMethodRefDecimals), []any{&refDecimals}).Aggregate(); err != nil {
+		return nil, err
+	}
+
+	var assets []string
+	var addresses []common.Address
+	for _, addr := range listed {
+		// ponytail: 8-decimal references use per-whitelist formulas; no indexed vault has one.
+		if a := hexutil.Encode(addr[:]); refDecimals != 8 && a != p.Tokens[0].Address && a != p.Tokens[1].Address {
+			assets, addresses = append(assets, a), append(addresses, addr)
+		}
+	}
+	if len(assets) == 0 {
+		return nil, nil
+	}
+
+	n := len(assets)
+	oracles, maxAges, balances, decimals := make([]common.Address, n), make([]*big.Int, n), make([]*big.Int, n), make([]uint8, n)
+	req := newRequest()
+	for i, a := range assets {
+		req.AddCall(wlCall(wlMethodOracle, addresses[i]), []any{&oracles[i]}).
+			AddCall(wlCall(wlMethodMaxOracleAge, addresses[i]), []any{&maxAges[i]}).
+			AddCall(&ethrpc.Call{ABI: erc20ABI, Target: a, Method: erc20MethodDecimals}, []any{&decimals[i]}).
+			AddCall(&ethrpc.Call{ABI: erc20ABI, Target: a, Method: erc20MethodBalanceOf,
+				Params: []any{common.HexToAddress(p.Address)}}, []any{&balances[i]})
+	}
+	if _, err := req.Aggregate(); err != nil {
+		return nil, err
+	}
+
+	rounds, oracleDecimals := make([]roundData, n), make([]uint8, n)
+	req = newRequest()
+	for i := range assets {
+		oracle := hexutil.Encode(oracles[i][:])
+		req.AddCall(&ethrpc.Call{ABI: oracleABI, Target: oracle, Method: oracleMethodLatestRound}, []any{&rounds[i]}).
+			AddCall(&ethrpc.Call{ABI: erc20ABI, Target: oracle, Method: erc20MethodDecimals}, []any{&oracleDecimals[i]})
+	}
+	resp, err := req.TryAggregate()
+	if err != nil {
+		return nil, err
+	}
+
+	extra.RefDecimals = refDecimals
+	extra.Assets = make([]Asset, n)
+	for i := range assets {
+		a := &extra.Assets[i]
+		*a = Asset{Rate: new(uint256.Int), Balance: big256.FromBig(balances[i]), Decimals: decimals[i]}
+		r := &rounds[i]
+		if resp.Result[2*i] && resp.Result[2*i+1] && r.Answer.Sign() > 0 && r.UpdatedAt.Sign() > 0 &&
+			r.AnsweredInRound.Cmp(r.RoundId) >= 0 {
+			a.Rate, a.OracleDecimals = big256.FromBig(r.Answer), oracleDecimals[i]
+			var expiry big.Int
+			if expiry.Add(r.UpdatedAt, maxAges[i]).IsInt64() {
+				a.Expiry = expiry.Int64()
+			} else {
+				a.Expiry = math.MaxInt64
+			}
+		}
+	}
+	return assets, nil
+}
+
+type roundData struct {
+	RoundId         *big.Int
+	Answer          *big.Int
+	StartedAt       *big.Int
+	UpdatedAt       *big.Int
+	AnsweredInRound *big.Int
+}
+
+// withAssetTokens keeps [asset, LP token] and appends the other assets, preserving known tokens.
+func withAssetTokens(tokens []*entity.PoolToken, assets []string) []*entity.PoolToken {
+	out := slices.Clip(tokens[:2])
+	for _, asset := range assets {
+		if i := slices.IndexFunc(tokens, func(t *entity.PoolToken) bool { return t.Address == asset }); i >= 0 {
+			out = append(out, tokens[i])
+		} else {
+			out = append(out, &entity.PoolToken{Address: asset, Swappable: true})
+		}
+	}
+	return out
 }
