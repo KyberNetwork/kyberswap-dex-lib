@@ -529,8 +529,10 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 	if quoted && rule.few && h.sum != "" && p.Extra != "" {
 		_ = json.Unmarshal([]byte(p.Extra), &last)
 	}
-	still := !whole && last.Head != "" && last.Head == h.sum && t.now().Unix()-last.FullAt < int64(stillFor/time.Second)
+	age := t.now().Unix() - last.FullAt // under 0 where another clock wrote the state
+	still := !whole && last.Head != "" && last.Head == h.sum && age >= 0 && age < int64(stillFor/time.Second)
 	if still {
+		rule.short = true
 		sizes, ends := first[0], last.ends()
 		for dir, drawn := range sizes {
 			n := len(ends[dir])
@@ -1611,7 +1613,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			left[k].dir[dir] = true
 		}
 	}
-	_, few := rule.asks(points, s.ends(points))
+	_, few := rule.asks(points, s.ends(points, rule.short))
 	for pass, ask := range []asks{few, rule.all(points)} {
 		if len(left) == 0 {
 			break

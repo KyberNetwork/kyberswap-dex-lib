@@ -35,6 +35,8 @@ type askRule struct {
 	// so each size keeps its own. With one, only the end of a payback in full moves, by the interest of those seconds, and
 	// with it no more than a charge.
 	two bool
+	// short is whether the sizes asked are the ends of the last state's runs, so that each that fills is one.
+	short bool
 }
 
 // ruleOf is a listing's askRule. All sizes are asked where no lender stands behind them, as a quote then costs the node
@@ -269,14 +271,15 @@ func (s *pinned) payers(points, ends [2][]*big.Int) string {
 	return hexutil.Encode(h.Sum(nil)[:16])
 }
 
-// ends are, of points, the sizes at both ends of every run at the state's block.
-func (s *pinned) ends(points [2][]*big.Int) (ends [2][]*big.Int) {
+// ends are, of points, the sizes at both ends of every run at the state's block. A short read holds no size between
+// two of them, so there two ends on both sides of a gap can look like the inside of a run: each size is one.
+func (s *pinned) ends(points [2][]*big.Int, short bool) (ends [2][]*big.Int) {
 	for dir, sizes := range points {
 		for i, size := range sizes {
 			how, ok := s.paidBy(dir, i)
 			below, a := s.paidBy(dir, i-1)
 			above, b := s.paidBy(dir, i+1)
-			if ok && (!a || !b || below != how || above != how) {
+			if ok && (short || !a || !b || below != how || above != how) {
 				ends[dir] = append(ends[dir], size)
 			}
 		}
@@ -339,7 +342,7 @@ func (t *PoolTracker) readSteps(ctx context.Context, multicall common.Address, s
 					}
 				}
 			}
-			steps.ownReads(&t.stepGas, dir, s.stepPlans[dir])
+			steps.ownReads(&t.stepGas, dir, sizes, s.stepPlans[dir])
 		}
 		if asked = left; len(left[0])+len(left[1]) == 0 {
 			return nil

@@ -1515,12 +1515,12 @@ func TestMultiLenderSingleDirectionUnlockStrict(t *testing.T) {
 		assert.Equal(t, []uint8{0}, kinds)
 		assert.True(t, multi.twoLend[dir])
 		assert.False(t, multi.incomplete[dir])
-		assert.Equal(t, gasOwnRoute, multi.ownRead[dir], "it may read one alone")
+		assert.Equal(t, gasMorphoOwnRead, multi.ownRead[dir], "it may read one alone")
 	}
 	routableLenders([][]byte{count, morphoA, lender(0, 0, 1, 0, live)}, 0, 1, multi, 0)
 	assert.False(t, multi.twoLend[0], "one of the two lends")
 	routableLenders([][]byte{count, morphoA, lender(1, 1, 0, 0, live|lends)}, 0, 1, multi, 0)
-	assert.Equal(t, gasOwnRoute, multi.ownRead[0], "a lender for each direction")
+	assert.Equal(t, gasMorphoOwnRead, multi.ownRead[0], "a lender for each direction")
 	routableLenders([][]byte{count, morphoA, nil}, 0, 1, multi, 0)
 	assert.Equal(t, gasVenusOwnRead, multi.ownRead[0], "one that can't be read")
 
@@ -1531,7 +1531,7 @@ func TestMultiLenderSingleDirectionUnlockStrict(t *testing.T) {
 	g, kinds = routableLenders([][]byte{count, morphoA, moolahB}, 0, 1, multi, 0)
 	assert.Equal(t, gasLista1StepFreePledge, g, "the dearest of the two")
 	assert.Equal(t, []uint8{0, lenderMoolah}, kinds)
-	assert.Equal(t, gasOwnRoute, multi.ownRead[0], "the least of the two")
+	assert.Equal(t, gasMorphoOwnRead, multi.ownRead[0], "the least of the two")
 	assert.False(t, multi.incomplete[0])
 	assert.Zero(t, routable([][]byte{count, morphoA, moolahB}, 0, 1), "a pool that answers no swapSteps")
 
@@ -1673,11 +1673,11 @@ func TestEveryChargeByItsLiteral(t *testing.T) {
 	const morpho, aave, venus, lista, aaveV4 = lenderMorphoBlue, lenderAaveV3, lenderVenus, lenderMoolah, lenderAaveV4
 	type charges struct {
 		one           [5]int64 // by the step's operation, from 1
-		flat, ownRead int64    // ownRead at Morpho Blue: the pool's own swap, as without a read
+		flat, ownRead int64    // ownRead at Morpho Blue on Ethereum: the pool's own swap, as without a read
 	}
-	aaves := charges{[5]int64{748_033, 712_921, 717_111, 779_838, 698_560}, 698_560, 461_928}
+	aaves := charges{[5]int64{748_033, 712_921, 717_111, 779_838, 698_560}, 698_560, 391_240}
 	kinds := map[uint8]charges{
-		morpho: {[5]int64{442_935, 441_874, 411_359, 480_357, 479_362}, 411_359, 232_749},
+		morpho: {[5]int64{442_935, 441_874, 411_359, 480_357, 479_362}, 411_359, 291_621},
 		aave:   aaves,
 		aaveV4: aaves, // as Aave V3
 		venus:  {[5]int64{1_340_042, 1_274_309, 1_283_895, 1_723_784, 1_498_078}, 1_274_309, 814_876},
@@ -1739,9 +1739,9 @@ func TestEveryChargeByItsLiteral(t *testing.T) {
 func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	step := func(op, kind, id uint8) stepDesc { return stepDesc{op, kind, id} }
 	type figures struct{ flat, first, cross, ownRead, oneStep, twoSteps, readLimit int64 }
-	morpho := figures{411_359, 480_357, 795_631, 232_749, 1_615_492, twoAtMorpho, 165_000}
-	aaveV3 := figures{698_560, 779_838, 1_199_092, 461_928, 2_500_000, twoAtAave, 600_000}
-	aaveV4 := figures{698_560, 779_838, 779_838 + 115_000, 461_928, 2_500_000, 4_500_000, 850_000}
+	morpho := figures{411_359, 480_357, 795_631, 291_621, 1_615_492, twoAtMorpho, 165_000}
+	aaveV3 := figures{698_560, 779_838, 1_199_092, 391_240, 2_500_000, twoAtAave, 600_000}
+	aaveV4 := figures{698_560, 779_838, 779_838 + 115_000, 391_240, 2_500_000, 4_500_000, 850_000}
 	venus := figures{1_274_309, 1_723_784, 2_435_470, 814_876, 4_200_000, 5_650_000, 1_370_000}
 	proof := morpho // Morpho Blue's cost, and the dearest limits
 	proof.oneStep, proof.twoSteps, proof.readLimit = venus.oneStep, venus.twoSteps, venus.readLimit
@@ -2436,9 +2436,9 @@ func TestGapSizes(t *testing.T) {
 }
 
 // On a pool whose cheap fill is off (front routes every size into pool.swap()), gas is selected strictly by
-// path and steps: path 1 (own coins without lender read) and path 2 (own coins after Morpho Blue's read, which adds
-// nothing here) -> gasOwnRoute, before From, with CalcAmountIn handling both, path 3 1-step -> step1 gas, path 3 2-step
-// -> step2 gas — all carrying the lender's GasLimit.
+// path and steps: path 1 (own coins without lender read) -> gasOwnRoute and path 2 (own coins after Morpho Blue's read)
+// -> gasMorphoOwnRead, before From, with CalcAmountIn handling both, path 3 1-step -> step1 gas, path 3 2-step -> step2
+// gas — all carrying the lender's GasLimit.
 func TestTwoStepCheapFillOffOwnSwapAndPath2ToTwoStep(t *testing.T) {
 	const (
 		plainCap int64 = 1e18 // <= 1 WETH: path 1 (own coins, no lender read)
@@ -2490,7 +2490,7 @@ func TestTwoStepCheapFillOffOwnSwapAndPath2ToTwoStep(t *testing.T) {
 	require.NotNil(t, c.StepGas)
 	assert.Equal(t, [2]int64{twoAtMorpho, twoAtMorpho}, *c.Limit)
 	assert.Positive(t, c.From[0], "own-coins points (path 1 & path 2) covered by balance stay before From")
-	assert.Equal(t, gasOwnRoute, c.Gas[0][0], "the dearest of the own tokens' charges")
+	assert.Equal(t, gasMorphoOwnRead, c.Gas[0][0], "the dearest of the own tokens' charges")
 
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
@@ -2508,7 +2508,7 @@ func TestTwoStepCheapFillOffOwnSwapAndPath2ToTwoStep(t *testing.T) {
 			assert.Less(t, k, c.From[0])
 			sawPath1 = true
 		case pt[0].Uint64() <= uint64(readCap):
-			assert.Equal(t, gasOwnRoute, res.Gas)
+			assert.Equal(t, gasMorphoOwnRead, res.Gas)
 			assert.False(t, si.Routed)
 			assert.Less(t, k, c.From[0])
 			sawPath2 = true
@@ -2532,7 +2532,7 @@ func TestTwoStepCheapFillOffOwnSwapAndPath2ToTwoStep(t *testing.T) {
 		TokenAmountOut: pool.TokenAmount{Token: usdc, Amount: big.NewInt(5_000e6)}, TokenIn: weth,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, gasOwnRoute, inPath2.Gas)
+	assert.Equal(t, gasMorphoOwnRead, inPath2.Gas)
 	assert.False(t, inPath2.SwapInfo.(SwapInfo).Routed)
 }
 
@@ -2544,10 +2544,10 @@ func TestTheLeastOfSeveralLendersReadsIsCharged(t *testing.T) {
 		kinds []uint8
 		want  int64
 	}{
-		"Morpho Blue and Aave V3":     {[]uint8{morpho, aave}, gasOwnRoute},
+		"Morpho Blue and Aave V3":     {[]uint8{morpho, aave}, gasMorphoOwnRead},
 		"Aave V3 and Venus":           {[]uint8{aave, lenderVenus}, gasAaveOwnRead},
 		"Aave V3 and Venus's 24":      {[]uint8{aave, 24}, gasAaveOwnRead},
-		"Aave V3's 7 and Lista":       {[]uint8{7, lenderMoolah}, gasListaOwnRead},
+		"Aave V3's 7 and Lista":       {[]uint8{7, lenderMoolah}, gasAaveOwnRead},
 		"Lista and Venus's 31":        {[]uint8{lenderMoolah, 31}, gasListaOwnRead},
 		"Morpho Blue and one unknown": {[]uint8{morpho, 40}, gasVenusOwnRead},
 		"Aave V3 and Euler":           {[]uint8{aave, 32}, gasVenusOwnRead},
@@ -2772,7 +2772,6 @@ func TestVenusTwoStepCrossingDefaultTable(t *testing.T) {
 // above it both survive cleanly with an unquoted step gap (ErrCreditStep) between them.
 // Genuine refusals or invalid ops above a routed rung still terminate the ladder.
 func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
-	test.SkipCI(t)
 	// Discover an actual routed grid point in (1.5 WETH, 4.5 WETH) so we can place step1BoundIn right next
 	// to it and guarantee a real grid point flips 1-step <-> 2-step on even a +1 wei shift across the window.
 	var gridPt int64
@@ -3541,48 +3540,113 @@ func TestTheGapBetweenTwoStepsIsNarrowBehindAFill(t *testing.T) {
 }
 
 // Own tokens behind a lender's read are charged that lender's read where the next larger size that takes a step names it:
-// it first pays back a loan or frees a pledge there. Before a first loan, and past the last step, nothing names it, and
-// the least of the pool's lenders counts.
+// it first pays back a loan or frees a pledge there, or it takes a loan there, is within 1/128, and no other lender of
+// that pair lends. Else, and past the last step, nothing names it, and the least of the pool's lenders counts.
 func TestOwnTokensBehindAReadAreChargedByTheLenderThatWasRead(t *testing.T) {
 	const morpho, aave = lenderMorphoBlue, lenderAaveV3 // 0 and 1, and so are their places in the pool
-	read := ownCoinsWord(false, true, 2, stepPathOwnSwapRead)
 	step := func(op, kind uint8) *big.Int { return oneStepWord(false, true, 2, stepDesc{op, kind, kind}) }
+	read := ownCoinsWord(false, true, 2, stepPathOwnSwapRead)
+	first, more, part := step(stepOpBorrowFirst, aave), step(stepOpBorrowOwing, aave), step(stepOpRepayPartial, aave)
 	crossing := twoStepWord(false, true, 2, stepDesc{stepOpRepayFullAndFree, aave, 1},
 		stepDesc{stepOpBorrowFirst, morpho, 0}, big.NewInt(1))
-	for _, c := range []struct {
-		name  string
-		words []*big.Int // nil: the pool refuses the size
-		want  int64      // of the first size
-	}{
-		{"a payback at Aave V3", []*big.Int{read, step(stepOpRepayPartial, aave)}, gasAaveOwnRead},
-		{"a payback at Morpho Blue", []*big.Int{read, step(stepOpRepayFullAndFree, morpho)}, gasOwnRoute},
-		{"a pledge freed at Aave V3", []*big.Int{read, step(stepOpFreeZeroDebtPledge, aave)}, gasAaveOwnRead},
-		{"a payback at Aave V3, then a loan", []*big.Int{read, crossing}, gasAaveOwnRead},
-		{"a first loan at Aave V3", []*big.Int{read, step(stepOpBorrowFirst, aave)}, gasOwnRoute},
-		{"more on a loan at Aave V3", []*big.Int{read, step(stepOpBorrowOwing, aave)}, gasOwnRoute},
-		{"the nearest step counts", []*big.Int{read, step(stepOpBorrowFirst, aave), step(stepOpRepayPartial, aave)}, gasOwnRoute},
-		{"and the nearest that answered", []*big.Int{read, nil, step(stepOpRepayPartial, aave)}, gasAaveOwnRead},
-		{"another size of the same", []*big.Int{read, read, step(stepOpRepayPartial, aave)}, gasAaveOwnRead},
-		{"no larger size", []*big.Int{read}, gasOwnRoute},
-	} {
-		views := lendersOf("M", "A")
-		sr := &stepRead{pool: testPoolA, caps: stepCaps{valid: [2]bool{true, true}, maxPoolSteps: [2]uint8{2, 2},
-			twoWayCross: [2]bool{true, true}}}
-		_, kinds, _ := defaultStepGasTable.routableLenders(views, 0, 1, sr, 0)
-		var points [2][]*big.Int
-		var rets [][]byte
-		for i, w := range c.words {
-			points[0] = append(points[0], big.NewInt(int64(i+1)))
-			var ret []byte
-			if w != nil {
-				ret = common.LeftPadBytes(w.Bytes(), 32)
-			}
-			rets = append(rets, ret)
-		}
-		plans, ok := sr.readStepPlans(&defaultStepGasTable, rets, points)
-		require.True(t, ok[0][0], c.name)
-		assert.Equal(t, c.want, defaultStepGasTable.gasForPlan(plans[0][0], kinds), c.name)
+	type ask struct {
+		size int64
+		word *big.Int // nil: the pool refuses the size
 	}
+	for _, c := range []struct {
+		name string
+		asks []ask
+		want int64 // of the first size
+	}{
+		{"a payback at Aave V3", []ask{{1000, read}, {2000, part}}, gasAaveOwnRead},
+		{"a payback at Morpho Blue", []ask{{1000, read}, {2000, step(stepOpRepayFullAndFree, morpho)}}, gasMorphoOwnRead},
+		{"a pledge freed at Aave V3", []ask{{1000, read}, {2000, step(stepOpFreeZeroDebtPledge, aave)}}, gasAaveOwnRead},
+		{"a payback at Aave V3, then a loan", []ask{{1000, read}, {2000, crossing}}, gasAaveOwnRead},
+		{"a first loan at Aave V3", []ask{{1000, read}, {1007, first}}, gasAaveOwnRead},
+		{"more on a loan at Aave V3", []ask{{1000, read}, {1007, more}}, gasAaveOwnRead},
+		{"smaller sizes behind the same read", []ask{{500, read}, {1000, read}, {1007, first}}, gasAaveOwnRead},
+		{"a loan with room for a pledge freed before it", []ask{{1000, read}, {1009, first}}, gasMorphoOwnRead},
+		{"the pledge itself", []ask{{1000, read}, {1003, step(stepOpFreeZeroDebtPledge, morpho)}, {1007, first}}, gasMorphoOwnRead},
+		{"a refused size beside the loan", []ask{{1000, read}, {1500, nil}, {1504, first}}, gasMorphoOwnRead},
+		{"the nearest step counts", []ask{{1000, read}, {1500, first}, {2000, part}}, gasMorphoOwnRead},
+		{"and the nearest that answered", []ask{{1000, read}, {1500, nil}, {2000, part}}, gasAaveOwnRead},
+		{"another size of the same", []ask{{1000, read}, {1500, read}, {2000, part}}, gasAaveOwnRead},
+		{"no larger size", []ask{{1000, read}}, gasMorphoOwnRead},
+	} {
+		for _, but := range []string{"", "two lenders of the pair lend", "a pool with safety hooks"} {
+			sr := &stepRead{pool: testPoolA, caps: stepCaps{valid: [2]bool{true, true}, maxPoolSteps: [2]uint8{2, 2},
+				twoWayCross: [2]bool{true, true}}, hooks: but == "a pool with safety hooks"}
+			_, kinds, _ := defaultStepGasTable.routableLenders(lendersOf("M", "A"), 0, 1, sr, 0)
+			sr.twoLend[0] = but == "two lenders of the pair lend"
+			want := c.want
+			if next := c.asks[len(c.asks)-1].word; but != "" && (next == first || next == more) {
+				want = gasMorphoOwnRead
+			}
+			var points [2][]*big.Int
+			var rets [][]byte
+			for _, a := range c.asks {
+				points[0] = append(points[0], big.NewInt(a.size))
+				var ret []byte
+				if a.word != nil {
+					ret = common.LeftPadBytes(a.word.Bytes(), 32)
+				}
+				rets = append(rets, ret)
+			}
+			plans, ok := sr.readStepPlans(&defaultStepGasTable, rets, points)
+			require.True(t, ok[0][0], c.name)
+			assert.Equal(t, want, defaultStepGasTable.gasForPlan(plans[0][0], kinds), "%s, %s", c.name, but)
+		}
+	}
+}
+
+// Of a listing whose pool lends one way at Aave V3 and holds a lender at Morpho Blue for the other, the own tokens behind
+// a read are charged Morpho Blue's, the lesser, until the gap to the loan is narrow, and Aave V3's from there on.
+func TestOwnTokensBeforeALoanAreChargedItsLendersReadOnceTheGapIsNarrow(t *testing.T) {
+	const plainCap, readCap int64 = 1e18, 2e18
+	ch := trackedChain()
+	lentBy(ch, fakeLender{0, 1, lenderAaveV3}, fakeLender{1, 0, lenderMorphoBlue})
+	giveLoans(ch)
+	ch.listings[1].route[0] = &fakeRoute{custodyTo: 0} // the front routes every size
+	ch.balances[[2]common.Address{testUSDC, testPoolA}] = big.NewInt(6_000e6)
+	ch.swapStepsAt = func(_ common.Address, tokenIn, _ common.Address, amountIn *big.Int, _, _ uint64) (bool, *big.Int) {
+		switch {
+		case amountIn.Sign() == 0:
+			return true, capOnlyWord(false, false, 1)
+		case tokenIn != testWETH:
+			return true, ownCoinsWord(false, false, 1, stepPathCustody)
+		case amountIn.Cmp(big.NewInt(plainCap)) <= 0:
+			return true, ownCoinsWord(false, false, 1, stepPathOwnSwap)
+		case amountIn.Cmp(big.NewInt(readCap)) <= 0:
+			return true, ownCoinsWord(false, false, 1, stepPathOwnSwapRead)
+		}
+		return true, oneStepWord(false, false, 1, stepDesc{op: stepOpBorrowFirst, kind: lenderAaveV3, venueID: 0})
+	}
+	n := ch.node(t, 900)
+	tr, err := NewPoolTracker(testConfig(), n.client())
+	require.NoError(t, err)
+	p := listed(t, n)
+	wide, narrow := 0, 0
+	for range settled {
+		p, err = tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		c := extraOf(t, p).Credit
+		require.NotNil(t, c)
+		for k, x := range c.Ladders[0] {
+			if size := x[0].ToBig().Int64(); size <= plainCap || size > readCap || k+1 < c.From[0] {
+				continue
+			}
+			want := gasMorphoOwnRead
+			if within(x[0].ToBig(), c.Ladders[0][k+1][0].ToBig(), 7) {
+				want = gasAaveOwnRead
+				narrow++
+			} else {
+				wide++
+			}
+			assert.Equal(t, want, c.StepGas[0][k])
+		}
+	}
+	assert.Positive(t, wide)
+	assert.Positive(t, narrow)
 }
 
 // What was priced under a head and an answer stands for the next refresh that finds both, unless the node left out one of

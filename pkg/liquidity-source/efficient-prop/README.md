@@ -274,8 +274,8 @@ that block:
   every size found nothing new, a refresh of a listing whose samples ask the ends of the runs asks those alone, and the
   next size over each ladder's top, as no word says what a lender holds. A side without a ladder is asked at every size.
   All are asked again after 10 s, or as soon as one of those answers differently or is paid by another lender. A price
-  source's entry, which the front writes once, is one more request, a read of storage, until it has stood for half an
-  hour.
+  source's entry, which the front writes once, is one more request, a read of storage, until two reads half an hour
+  apart answer it alike.
 - **What a node must allow.** A listing's head read holds 13 calls of its own in one `eth_call`, and one for each lender
   of its pool and the next that it may add. The first one of a pool asks for all 64 that a pool can have, and one past
   the pool's own count reverts at once. The sizes of both directions go in `eth_call`s of at most 48 of their calls
@@ -369,17 +369,21 @@ the second step's part.
 | straight, on a listing without a credit mode | 111,500 (measured on Ethereum) |
 | straight, on one with | 131,450 (Ethereum 138,167; Base 154,699, from a test pool on Base's state) |
 | by its own swap: a size its balance covers, on a side the front routes whole, as where its cheap fill is off | 232,749 (Ethereum 276,288) |
-| the same, reading its lenders first | the same at Morpho Blue, 461,928 at Aave V3 or V4, 441,688 at Lista, 814,876 at Venus or a lender that isn't known |
+| the same, reading its lenders first | 291,621 at Morpho Blue (Ethereum 276,288: the read wasn't measured there), 391,240 at Aave V3 or V4, 441,688 at Lista, 814,876 at Venus or a lender that isn't known |
 
 The pool reads its lenders first where the output at the upper edge of its price band would pass its own tokens.
 `swapSteps` says so for each size (path 2), so the tracker holds no width of the band. It doesn't say which lender. The
 next larger size that takes a step does: where that one first pays back a loan or frees a pledge, it does so at the
-lender that was read, and that lender's figure is charged. **Some sizes stay charged too low there:** where the next
-larger size first takes a loan, the pool may have read another lender, and the least of their figures is charged
-(Venus's where one of them can't be read or isn't known). That can be up to 230,000 too little at a pool with Morpho
-Blue and Aave V3, and up to 583,000 with Venus beside Morpho Blue. Where the pool can use no lender on that side
-(`maxPoolSteps` 0) it reads none. At Morpho Blue the read isn't charged: such a swap cost 291,621 on Base. A pool with
-safety hooks is charged as one that reads its lender.
+lender that was read, and that lender's figure is charged. Where it first takes a loan, its lender's figure is charged
+too, as soon as the two sizes are within 1/128, if no other lender of that pair lends. **Some sizes stay charged too low
+there:** until the two are that near, where two lenders of a pair lend, and before a loan at a pool with safety hooks,
+the least of the lenders' figures is charged (Venus's where one of them can't be read or isn't known). That can be up to
+186,000 too little at a pool with Morpho Blue and Aave V3, and up to 539,000 with Venus beside Morpho Blue. Nor is a
+second lender in the figure that the pool reads beside the first. Where the pool can use no lender on that side
+(`maxPoolSteps` 0) it reads none. A pool with safety hooks is charged as one that reads its lender.
+
+Behind Aave V3's read two kinds of fill were measured: 391,240 with a payback as the next larger size, and 461,928 with
+a small rest of a pledge left and new loans shut. No answer of the pool tells them apart, so the lesser is charged.
 
 **What one lender step costs**, by its operation and its lender:
 

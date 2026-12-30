@@ -405,6 +405,38 @@ func TestAListingThatStandsIsReadAtTheEndsOfItsRuns(t *testing.T) {
 		assert.Equal(t, since, e.FullAt)
 	}
 	assert.Equal(t, 2, whole)
+	_, calls, _ := r.refresh(time.Second)
+	require.False(t, full(calls))
+	_, calls, _ = r.refresh(-time.Minute)
+	assert.True(t, full(calls), "a state that a clock ahead of this one wrote")
+}
+
+// A pool with two lenders on one pair can pay a few sizes at the other one, and later no more: a gap whose two sides are paid
+// alike. The refreshes that ask the ends of the runs alone ask both sides later too, though they look like the inside of one.
+func TestAListingThatStandsIsAskedOnBothSidesOfAGapLater(t *testing.T) {
+	state := func(low string) lentState {
+		return lentState{Own: [2]string{"2000000000000000000", "2000000000"},
+			Now:   [2][][2]string{{{"4360000000000000000", "5:0:0"}, {"4380000000000000000", "5:1:1"}, {"", "5:0:0"}}, nil},
+			Later: &[2][][2]string{{{low, "5:0:0"}, {"4360000000000000000", "none"}, {"", "5:0:0"}}, nil}}
+	}
+	c := lentCase{States: []lentState{state("4360000000000000000"), state("4200000000000000000")}}
+	require.NoError(t, json.Unmarshal([]byte(`[{"pair": 0, "in": 0, "out": 1, "kind": 0, "flags": 5},
+		{"pair": 0, "in": 0, "out": 1, "kind": 1, "flags": 5}]`), &c.Lenders))
+	r, set := c.rig(t)
+	refused := func(e Extra) bool { // in the second state, a moment later
+		return slices.ContainsFunc(e.Credit.Ladders[0], func(p Point) bool { return c.States[1].paid(0, p[0].ToBig(), true) == "none" })
+	}
+	var e Extra
+	for k := 0; k < settled || e.FullAt != r.now.Unix(); k++ {
+		require.Less(t, k, 4*settled, "it stands")
+		e, _, _ = r.refresh(time.Second)
+	}
+	require.Len(t, e.Credit.gaps(0), 2, "past its own tokens, and where the other lender pays")
+	require.True(t, refused(e), "the low side of the second")
+	set(1)
+	e, _, _ = r.refresh(time.Second) // at the ends alone, and so whole
+	assert.NotEmpty(t, e.Credit.gaps(0))
+	assert.False(t, refused(e))
 }
 
 // What the head answers doesn't say how much a lender still holds. Where it holds less, an end of a run is refused, and the
@@ -448,7 +480,6 @@ func TestAListingThatStandsIsReadWholeWhereAnEndMoved(t *testing.T) {
 
 // Every answer of the head read is compared: a listing whose maker, pool or lender moved is read at every size.
 func TestAnotherHeadAnswerReadsEverySize(t *testing.T) {
-	test.SkipCI(t)
 	for name, move := range map[string]func(*fakeChain){
 		"a new word":            func(ch *fakeChain) { ch.listings[1].view.Word.SetBit(ch.listings[1].view.Word, 200, 1) },
 		"another balance":       func(ch *fakeChain) { ch.balances[[2]common.Address{testUSDC, testPoolA}] = big.NewInt(7_100e6) },
@@ -478,7 +509,7 @@ func TestAnotherHeadAnswerReadsEverySize(t *testing.T) {
 
 // A listing on a front read at the head is read in two requests from its second refresh on: the head, then its sizes with
 // every moment of its window beside them. One that reads a price print takes four, and its sources' entries are read from
-// storage until they have stood for half an hour.
+// storage until two reads half an hour apart agree.
 func TestTheRequestsOfARefreshAtTheHead(t *testing.T) {
 	plain := trackedChain()
 	r := newStandRig(t, plain, plain.node(t, 900))
