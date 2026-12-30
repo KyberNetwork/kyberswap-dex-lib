@@ -72,6 +72,7 @@ import (
 	dododsp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/dsp"
 	dododvm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/dvm"
 	dodogsp "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dodo/gsp"
+	dollarstore "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/dollarstore"
 	doppleramm "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/doppler-amm"
 	efficientprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/efficient-prop"
 	efraprop "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/efra-prop"
@@ -542,6 +543,7 @@ type Types struct {
 	AltFun                     string
 	FlywheelFun                string
 	ForteAMM                   string
+	DollarStore                string
 	FxSave                     string
 	Prop1010                   string
 	OneInchAqua                string
@@ -831,6 +833,7 @@ var (
 		AltFun:                     altfun.DexType,
 		FlywheelFun:                flywheelfun.DexType,
 		ForteAMM:                   forteamm.DexType,
+		DollarStore:                dollarstore.DexType,
 		FxSave:                     fxsave.DexType,
 		Prop1010:                   prop1010.DexType,
 		OneInchAqua:                oneinchaqua.DexType,

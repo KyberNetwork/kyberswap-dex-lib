@@ -59,6 +59,7 @@ const (
 	ExchangeDopplerAMM                  = "doppler-amm"
 	ExchangeDopplerFun                  = "doppler-fun"
 	ExchangeForteAMM                    = "forte-amm"
+	ExchangeDollarStore                 = "dollarstore"
 	ExchangeBeetsSS                     = "beets-ss"
 	ExchangeBeracaine                   = "beracaine"
 	ExchangeBeraSwapComposableStable    = "beraswap-composable-stable"

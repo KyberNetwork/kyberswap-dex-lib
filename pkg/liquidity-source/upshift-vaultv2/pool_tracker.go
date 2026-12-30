@@ -87,11 +87,13 @@ func (t *PoolTracker) fetchExtra(
 		paused                                                   bool
 		sendersWL, assetsWL                                      common.Address
 		externalAssets, maxDeposit, depositCap, sup, totalAssets *big.Int
+		withdrawalsPaused, keepFee                               bool
+		redeemFee, maxWithdrawal, idle                           *big.Int
 	)
 	vaultCall := func(method string) *ethrpc.Call {
 		return &ethrpc.Call{ABI: vaultABI, Target: p.Address, Method: method}
 	}
-	resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
+	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
 		AddCall(vaultCall(vaultMethodDepositsPaused), []any{&paused}).
 		AddCall(vaultCall(vaultMethodSendersWL), []any{&sendersWL}).
 		AddCall(vaultCall(vaultMethodAssetsWL), []any{&assetsWL}).
@@ -99,8 +101,18 @@ func (t *PoolTracker) fetchExtra(
 		AddCall(vaultCall(vaultMethodMaxDeposit), []any{&maxDeposit}).
 		AddCall(vaultCall(vaultMethodDepositCap), []any{&depositCap}).
 		AddCall(vaultCall(vaultMethodTotalAssets), []any{&totalAssets}).
-		AddCall(&ethrpc.Call{ABI: erc20ABI, Target: p.Tokens[1].Address, Method: erc20MethodTotalSupply}, []any{&sup}).
-		Aggregate()
+		AddCall(&ethrpc.Call{ABI: erc20ABI, Target: p.Tokens[1].Address, Method: erc20MethodTotalSupply}, []any{&sup})
+	if t.config.InstantRedeem {
+		req.AddCall(vaultCall(vaultMethodWithdrawalsPaused), []any{&withdrawalsPaused}).
+			AddCall(vaultCall(vaultMethodKeepFee), []any{&keepFee}).
+			AddCall(vaultCall(vaultMethodRedemptionFee), []any{&redeemFee}).
+			AddCall(vaultCall(vaultMethodMaxWithdrawal), []any{&maxWithdrawal}).
+			AddCall(&ethrpc.Call{
+				ABI: erc20ABI, Target: p.Tokens[0].Address, Method: erc20MethodBalanceOf,
+				Params: []any{common.HexToAddress(p.Address)},
+			}, []any{&idle})
+	}
+	resp, err := req.Aggregate()
 	if err != nil {
 		return Extra{}, 0, err
 	}
@@ -118,13 +130,38 @@ func (t *PoolTracker) fetchExtra(
 		return Extra{}, 0, err
 	}
 
-	return Extra{
+	gated := sendersWL != (common.Address{})
+	if gated && t.config.Executor != "" {
+		var listed bool
+		if _, err = t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).
+			SetBlockNumber(resp.BlockNumber).
+			AddCall(&ethrpc.Call{
+				ABI: sendersWhitelistABI, Target: hexutil.Encode(sendersWL[:]), Method: wlMethodIsWhitelisted,
+				Params: []any{common.HexToAddress(t.config.Executor)},
+			}, []any{&listed}).
+			Call(); err != nil {
+			return Extra{}, 0, err
+		}
+		gated = !listed
+	}
+
+	extra := Extra{
 		DepositsPaused: paused,
-		SenderGated:    sendersWL != (common.Address{}),
+		SenderGated:    gated,
 		Supply:         big256.FromBig(sup),
 		Valuation:      big256.FromBig(valuation),
 		TotalAssets:    big256.FromBig(totalAssets),
 		MaxDeposit:     big256.FromBig(maxDeposit),
 		DepositCap:     big256.FromBig(depositCap),
-	}, resp.BlockNumber.Uint64(), nil
+	}
+	if t.config.InstantRedeem {
+		extra.Redeem = &Redeem{
+			Paused:    withdrawalsPaused,
+			KeepFee:   keepFee,
+			FeeBps:    big256.FromBig(redeemFee),
+			MaxAmount: big256.FromBig(maxWithdrawal),
+			Idle:      big256.FromBig(idle),
+		}
+	}
+	return extra, resp.BlockNumber.Uint64(), nil
 }
