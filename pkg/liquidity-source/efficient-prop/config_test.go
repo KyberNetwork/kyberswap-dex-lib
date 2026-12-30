@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,8 +28,8 @@ func TestConfigValidate(t *testing.T) {
 
 	for name, bad := range map[string]Config{
 		"no chain":   {Fronts: cfg.Fronts},
-		"no fronts":  {ChainID: valueobject.ChainIDBase},
-		"no factory": {ChainID: valueobject.ChainIDBase, Fronts: []Front{{Address: cfg.Fronts[0].Address}}},
+		"no fronts":  {ChainID: valueobject.ChainIDPolygon},
+		"no factory": {ChainID: valueobject.ChainIDBase, Fronts: []Front{{Address: hexutil.Encode(testFactory[:])}}},
 		"zero front": {ChainID: valueobject.ChainIDBase, Fronts: []Front{{
 			Address: "0x0000000000000000000000000000000000000000", DoorFactory: cfg.Fronts[0].DoorFactory}}},
 		"malformed": {ChainID: valueobject.ChainIDBase, Fronts: []Front{{Address: "front",
@@ -122,10 +123,14 @@ func withBaseTime(f Front, bt string) Front {
 	return f
 }
 
-// A front's millisecond-time address is optional where its clock reads no block count, and lowercased where set.
+// A front's millisecond-time address is Base's own where unset there, none on any other chain, and lowercased where set.
 func TestConfigBaseTime(t *testing.T) {
+	arb := Config{ChainID: valueobject.ChainIDArbitrumOne, Fronts: []Front{withBaseTime(testConfig().Fronts[0], "")}}
+	require.NoError(t, arb.validate(), "not required by the config alone")
+	assert.Empty(t, arb.Fronts[0].BaseTime)
 	cfg := Config{ChainID: valueobject.ChainIDBase, Fronts: []Front{withBaseTime(testConfig().Fronts[0], "")}}
-	require.NoError(t, cfg.validate(), "not required by the config alone")
+	require.NoError(t, cfg.validate())
+	assert.Equal(t, defaultBaseTime, cfg.Fronts[0].BaseTime)
 	cfg.Fronts[0].BaseTime = "0x420000000000000000000000000000000000003A"
 	require.NoError(t, cfg.validate())
 	assert.Equal(t, "0x420000000000000000000000000000000000003a", cfg.Fronts[0].BaseTime)
@@ -216,29 +221,25 @@ func TestConfigOnABuilderChain(t *testing.T) {
 	plain := Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("http://127.0.0.1:8545")}}
 	assert.NoError(t, plain.validate(), "a plain http url")
 
-	noTitan := ethFront()
-	noTitan.Titan = nil
 	baseTitan := testConfig().Fronts[0]
 	baseTitan.Titan = &titan.Config{URLs: []string{"https://state.example/v1/8453/state"}}
 	at := func(url string) Config {
 		return Config{ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront(url)}}
 	}
 	for name, bad := range map[string]Config{
-		"no titan block on Ethereum": {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{noTitan}},
-		"no url":                     {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront()}},
-		"an empty url":               {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("")}},
-		"a websocket url":            {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("ws://state.example")}},
-		"a file path":                {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("/tmp/state.ipc")}},
-		"a url with no scheme":       {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("state.example/v1")}},
-		"a titan block on Base":      {ChainID: valueobject.ChainIDBase, Fronts: []Front{baseTitan}},
-		"a url that does not parse":  at("http://127.0.0.1:port/v1/1/state?key=SECRETKEY"),
-		"no host":                    at("http://"),
-		"a query and no host":        at("http://?key=SECRETKEY"),
-		"a path and no host":         at("https:///v1/1/state?key=SECRETKEY"),
-		"an opaque url":              at("http:opaque?key=SECRETKEY"),
-		"a space before":             at(" https://state.example/v1/1/state?key=SECRETKEY"),
-		"a space after":              at("https://state.example/v1/1/state?key=SECRETKEY "),
-		"a newline after":            at("https://state.example/v1/1/state?key=SECRETKEY\n"),
+		"an empty url":              {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("")}},
+		"a websocket url":           {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("ws://state.example")}},
+		"a file path":               {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("/tmp/state.ipc")}},
+		"a url with no scheme":      {ChainID: valueobject.ChainIDEthereum, Fronts: []Front{ethFront("state.example/v1")}},
+		"a titan block on Base":     {ChainID: valueobject.ChainIDBase, Fronts: []Front{baseTitan}},
+		"a url that does not parse": at("http://127.0.0.1:port/v1/1/state?key=SECRETKEY"),
+		"no host":                   at("http://"),
+		"a query and no host":       at("http://?key=SECRETKEY"),
+		"a path and no host":        at("https:///v1/1/state?key=SECRETKEY"),
+		"an opaque url":             at("http:opaque?key=SECRETKEY"),
+		"a space before":            at(" https://state.example/v1/1/state?key=SECRETKEY"),
+		"a space after":             at("https://state.example/v1/1/state?key=SECRETKEY "),
+		"a newline after":           at("https://state.example/v1/1/state?key=SECRETKEY\n"),
 	} {
 		err := bad.validate()
 		if assert.ErrorIs(t, err, ErrInvalidConfig, name) {
@@ -335,7 +336,7 @@ func bnbFront(urls ...string) Front {
 }
 
 // BNB Chain's front is a builder build, read through /state as Ethereum's is: a front there names its /state urls, and
-// one read at the head (none) is refused. Its chain's tip floor is 0.1
+// one that names none reads the protocol's own. Its chain's tip floor is 0.1
 // gwei, and its /state read runs on its 450 ms blocks: one fetch shared for 100 ms, a 100 ms merge window and a
 // 400 ms timeout where the config sets none, and no configured timeout past one block. 48club's subscription is BNB
 // Chain's alone, over a websocket url.
@@ -386,15 +387,110 @@ func TestConfigOnBNBChain(t *testing.T) {
 	f.Titan.Timeout = 0
 	assert.Equal(t, defaultStateTimeout, te.stateTimeout(&f), "Ethereum's timeout stands")
 
-	for name, fr := range map[string]Front{"read at the head": testConfig().Fronts[0],
-		"no titan block": withTitan(ethFront(), nil)} {
-		bad := Config{ChainID: valueobject.ChainIDBSC, Fronts: []Front{fr}}
-		require.ErrorIs(t, bad.validate(), ErrInvalidConfig, name)
-		_, terr := NewPoolTracker(&bad, nil)
-		assert.ErrorIs(t, terr, ErrInvalidConfig, name)
-		_, lerr := NewPoolsListUpdater(&bad, nil)
-		assert.ErrorIs(t, lerr, ErrInvalidConfig, name)
+	bad := Config{ChainID: valueobject.ChainIDBSC, Fronts: []Front{withTitan(ethFront(), nil)}}
+	bad.Fronts[0].StateMethod = methodStream
+	require.ErrorIs(t, bad.validate(), ErrInvalidConfig, "48club's stream has no url of the protocol's")
+	_, terr := NewPoolTracker(&bad, nil)
+	assert.ErrorIs(t, terr, ErrInvalidConfig)
+	_, lerr := NewPoolsListUpdater(&bad, nil)
+	assert.ErrorIs(t, lerr, ErrInvalidConfig)
+}
+
+// On each of the protocol's five chains the chain id alone is a whole config, for the lister, the tracker and the event
+// parser: the protocol's front and door factory, its list of approved desks, ruling a day, 0.1 gwei as the least tip cap
+// (Ethereum's 2 gwei), Base's millisecond-time predeploy on Base alone, and the protocol's /state on the two builder
+// chains alone. On any other chain nothing is filled.
+func TestConfigOfTheChainAlone(t *testing.T) {
+	const api = "https://api.efficientdex.com/v1/"
+	for id, c := range map[valueobject.ChainID]struct {
+		path, baseTime string
+		state          bool
+		tip            uint64
+	}{
+		valueobject.ChainIDEthereum:    {path: "1", state: true, tip: 2_000_000_000},
+		valueobject.ChainIDBSC:         {path: "56", state: true, tip: 100_000_000},
+		valueobject.ChainIDBase:        {path: "8453", baseTime: "0x4200000000000000000000000000000000000030", tip: 100_000_000},
+		valueobject.ChainIDArbitrumOne: {path: "42161", tip: 100_000_000},
+		valueobject.ChainIDRobinhood:   {path: "4663", tip: 100_000_000},
+	} {
+		for name, load := range map[string]func(*Config) (*approvedDesks, error){
+			"lister": func(cfg *Config) (*approvedDesks, error) {
+				u, err := NewPoolsListUpdater(cfg, nil)
+				require.NoError(t, err)
+				return u.desks, err
+			},
+			"tracker": func(cfg *Config) (*approvedDesks, error) {
+				tr, err := NewPoolTracker(cfg, nil)
+				require.NoError(t, err)
+				return tr.desks, err
+			},
+			"event parser": func(cfg *Config) (*approvedDesks, error) {
+				p := NewPoolFactory(cfg, nil)
+				assert.Len(t, p.fronts, 1)
+				return p.desks, p.cfgErr
+			},
+		} {
+			cfg := &Config{ChainID: id}
+			desks, err := load(cfg)
+			require.NoError(t, err, "chain %d, %s", id, name)
+			assert.Equal(t, api+c.path+"/approved-desks", desks.url, "chain %d, %s", id, name)
+			assert.Equal(t, 24*time.Hour, desks.maxAge, "chain %d, %s", id, name)
+			assert.Equal(t, c.tip, cfg.minTipCapWei(), "chain %d, %s", id, name)
+			require.Len(t, cfg.Fronts, 1, "chain %d, %s", id, name)
+			f := cfg.Fronts[0]
+			assert.Equal(t, "0x0000000000aa12e24c43369a03a4b916d3cd7ced", f.Address, "chain %d, %s", id, name)
+			assert.Equal(t, "0x96aff8335b2ad024557885e76338a519de788e95", f.DoorFactory, "chain %d, %s", id, name)
+			assert.Equal(t, c.baseTime, f.BaseTime, "chain %d, %s", id, name)
+			if !c.state {
+				assert.Nil(t, f.Titan, "chain %d, %s", id, name)
+				continue
+			}
+			assert.Equal(t, &titan.Config{URLs: []string{api + c.path + "/state"}}, f.Titan, "chain %d, %s", id, name)
+		}
 	}
+	other := Config{ChainID: valueobject.ChainIDPolygon}
+	assert.ErrorIs(t, other.validate(), ErrInvalidConfig)
+	assert.Empty(t, other.ApprovedDesksURL)
+}
+
+// What a config sets stands beside the defaults, and a titan block another source may share is never written.
+func TestConfigDefaultsLeaveWhatIsSet(t *testing.T) {
+	const front, factory = "0x6000000000000000000000000000000000000abc", "0x6000000000000000000000000000000000000def"
+	own := &titan.Config{URLs: []string{"https://state.example"}, Timeout: time.Second}
+	cfg := Config{ChainID: valueobject.ChainIDEthereum, ApprovedDesksURL: "https://desks.example/list",
+		ApprovedDesksMaxAge: 600, MinTipCapWei: 7,
+		Fronts: []Front{{Address: front, DoorFactory: factory, Titan: own}}}
+	require.NoError(t, cfg.validate())
+	assert.Equal(t, front, cfg.Fronts[0].Address)
+	assert.Equal(t, factory, cfg.Fronts[0].DoorFactory)
+	assert.Same(t, own, cfg.Fronts[0].Titan)
+	assert.Equal(t, uint64(7), cfg.minTipCapWei())
+	desks := newApprovedDesks(&cfg)
+	assert.Equal(t, "https://desks.example/list", desks.url)
+	assert.Equal(t, 10*time.Minute, desks.maxAge)
+
+	shared := &titan.Config{Timeout: 300 * time.Millisecond}
+	bnb := Config{ChainID: valueobject.ChainIDBSC, Fronts: []Front{{Titan: shared}}}
+	require.NoError(t, bnb.validate())
+	assert.Empty(t, shared.URLs)
+	assert.Equal(t, 300*time.Millisecond, bnb.Fronts[0].Titan.Timeout)
+	assert.Equal(t, []string{"https://api.efficientdex.com/v1/56/state"}, bnb.Fronts[0].Titan.URLs)
+
+	// "none" leaves the config's own desks alone, however often the config is loaded
+	alone := testConfig()
+	for range 2 {
+		require.NoError(t, alone.validate())
+		assert.Empty(t, newApprovedDesks(alone).url)
+	}
+	assert.ElementsMatch(t, storageTestDesks(), approvedHex(newApprovedDesks(alone)))
+}
+
+// approvedHex is the desks d approves, in hex.
+func approvedHex(d *approvedDesks) (out []string) {
+	for _, a := range d.list() {
+		out = append(out, hexutil.Encode(a[:]))
+	}
+	return out
 }
 
 func withTitan(f Front, c *titan.Config) Front {

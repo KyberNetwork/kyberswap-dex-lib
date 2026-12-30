@@ -22,6 +22,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // trackedChain is listing 1 of a WETH/USDC front at about 3,000 USDC, levels widening with size: selling up to
@@ -250,6 +251,8 @@ func TestTrackerSkipsAListingUnderTheTipCapFloor(t *testing.T) {
 	assert.Empty(t, e.Ladders[1])
 	assert.Equal(t, uint64(5e7), e.TipCapWei)
 	assert.Equal(t, entity.PoolReserves{"0", "0"}, p.Reserves)
+	_, logged := capsLogged.Load(doorKey(cfg.ChainID, cfg.Fronts[0].Address, 1))
+	assert.True(t, logged, "the log says why")
 }
 
 // The configured inclusion allowance goes into the state, for route finding.
@@ -373,7 +376,6 @@ func TestTrackerQuotesAnUnsampledWindowNoLaterThanItsBlock(t *testing.T) {
 func TestTrackerFailsARefreshTheNodeRefusesAReadOf(t *testing.T) {
 	plain := func(t *testing.T) *node { return trackedChain().node(t, 1234) }
 	printing := func(t *testing.T) *node { _, n := printListing(t, 0, 30_000); return n }
-	session := func(t *testing.T) *node { _, n := printListing(t, 6, 30_000); return n }
 	guarded := func(t *testing.T) *node { _, n := guardedListing(t, 400); return n }
 	for _, c := range []struct {
 		name   string
@@ -382,9 +384,7 @@ func TestTrackerFailsARefreshTheNodeRefusesAReadOf(t *testing.T) {
 	}{
 		{"the window's sample", plain, func(n *node) { n.refuseOverridesAfter = n.time }},
 		{"the print's life", printing, func(n *node) { n.refuseOverridesAfter = n.time + 3 }},
-		{"the source ids", printing, func(n *node) { n.refuseSlot = recordSlot(1, 10) }},
 		{"a source's entry", printing, func(n *node) { n.refuseSlot = sourceEntrySlot(1) }},
-		{"the session word", session, func(n *node) { n.refuseSlot = recordSlot(1, 13) }},
 		// 200 ms after the state's block, in its second: no print-life probe asks it
 		{"a hold's first block", guarded, func(n *node) { n.refuseNumber = n.block + 1 }},
 		{"every override", printing, func(n *node) { n.refuseOverrides = true }},
@@ -412,8 +412,8 @@ func TestTrackerValidUntilIsTheSampledWindowsEnd(t *testing.T) {
 	assert.Equal(t, end, e.ValidUntil)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	assert.True(t, sim.validAt(end-e.Allowance), "a fill landing at the window's end")
-	assert.False(t, sim.validAt(end-e.Allowance+1), "a fill landing after the window's end")
+	assert.True(t, sim.validAtMs((end-e.Allowance)*1000), "a fill landing at the window's end")
+	assert.False(t, sim.validAtMs((end-e.Allowance+1)*1000), "a fill landing after the window's end")
 }
 
 // printListing is listing 1 of the tracked chain reading a price print (scopes, its fence kind PRINT 0 or SESSION 6),
@@ -454,18 +454,6 @@ func TestTrackerQuotesASessionListingAsFarAsItsPrintLives(t *testing.T) {
 // sessionWord is a session word (record word 13): its closedAfter (bits 0-15, s) and offBase (bits 16-31, 0.1 bp).
 func sessionWord(closedAfterS, offBase uint64) *big.Int {
 	return new(big.Int).SetUint64(closedAfterS | offBase<<16)
-}
-
-// sessionReads is the tracker's reads of listing 1's session word (record word 13) from the front's storage, by
-// block tag.
-func sessionReads(chain *fakeChain, n *node) (tags []string) {
-	slot := recordSlot(1, 13)
-	for _, c := range n.calls() {
-		if c.to == chain.front && common.BytesToHash(c.data) == slot && len(c.data) == common.HashLength {
-			tags = append(tags, c.tag)
-		}
-	}
-	return tags
 }
 
 // closingListing is printListing's listing bound SESSION with a closed phase: its max age in its settings word too, as
@@ -510,11 +498,7 @@ func TestTrackerQuotesASessionListingInEitherPhase(t *testing.T) {
 		require.NotEmpty(t, e.Ladders[1], name+"open phase")
 		assert.Equal(t, printEndSecond(chain, chain.listings[1].printMs+maxAgeMs), e.ValidUntil, name+"open phase")
 		checkWindow(t, chain, p)
-		tags := sessionReads(chain, n)
-		assert.NotEmpty(t, tags, "%s: the session word is read", name)
-		for _, tag := range tags {
-			assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: at the state's block", name)
-		}
+		assert.NotEmpty(t, sloadReads(chain, n, recordSlot(1, 13)), "%s: the session word is in the head read", name)
 
 		_, n = closingListing(t, closedAfter, maxAgeMs, closedAfter*1000-1_000)
 		unquoted(t, track(t, n, track(t, n, listed(t, n))), name+"a second before the closed phase")
@@ -616,7 +600,6 @@ func TestTrackerQuotesAPrintListingWhateverItsSessionWord(t *testing.T) {
 	require.NotEmpty(t, e.Ladders[1])
 	assert.Equal(t, printEndSecond(chain, l.printMs+l.printMaxAgeMs), e.ValidUntil)
 	checkWindow(t, chain, p)
-	assert.Empty(t, sessionReads(chain, n), "no session word read for a PRINT listing")
 
 	l.printMs = n.time*1000 + chain.subMs - 70_000
 	p = track(t, n, p)
@@ -909,18 +892,18 @@ func TestCollectRun(t *testing.T) {
 	outs := []*big.Int{big.NewInt(0), big.NewInt(20), big.NewInt(30), big.NewInt(0), big.NewInt(50), big.NewInt(60)}
 
 	// under the minimum, then a run, then a refusal: the run ends there, though a larger size passes again
-	run := collectRun(sizes, outs, []bool{false, true, true, false, true, true})
+	run, _ := collectClassedRun(sizes, outs, []bool{false, true, true, false, true, true}, nil)
 	assert.Equal(t, []Point{
 		{uint256.NewInt(2), uint256.NewInt(20)}, {uint256.NewInt(3), uint256.NewInt(30)},
 	}, run)
 
 	// a falling output ends the run
 	outs[3] = big.NewInt(25)
-	run = collectRun(sizes, outs, []bool{false, true, true, true, true, true})
+	run, _ = collectClassedRun(sizes, outs, []bool{false, true, true, true, true, true}, nil)
 	assert.Len(t, run, 2)
 
 	// a success that paid nothing is no point
-	run = collectRun(sizes[:1], []*big.Int{big.NewInt(0)}, []bool{true})
+	run, _ = collectClassedRun(sizes[:1], []*big.Int{big.NewInt(0)}, []bool{true}, nil)
 	assert.Empty(t, run)
 }
 
@@ -1047,11 +1030,7 @@ func TestTrackerServesAPrintListingOnlyOnTheSourcesNamed(t *testing.T) {
 		} else {
 			unserved(t, p, c.name)
 		}
-		reads := storageReads(chain, n, recordSlot(1, 10))
-		assert.NotEmpty(t, reads, "%s: the binding is read", c.name)
-		for _, tag := range reads {
-			assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: at the state's block", c.name)
-		}
+		assert.NotEmpty(t, sloadReads(chain, n, recordSlot(1, 10)), "%s: the binding is in the head read", c.name)
 		if c.ids != nil {
 			for _, tag := range storageReads(chain, n, sourceEntrySlot(uint32(c.ids.Uint64()&0xffffffff))) {
 				assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: the entry at the state's block", c.name)
@@ -1528,10 +1507,11 @@ func TestTrackerOnACountOnBaseTimeSamplesOnTheCount(t *testing.T) {
 }
 
 // The chain's millisecond-time contract is the front's config field, required where the front's clock counts blocks:
-// a block-count front with none named fails the refresh, and one with another named reads and overrides that one. A
-// seconds clock needs none.
+// a block-count front with none named, on a chain without a default, fails the refresh, and one with another named reads
+// and overrides that one. A seconds clock needs none.
 func TestTrackerReadsTheConfiguredBaseTime(t *testing.T) {
 	none := testConfig()
+	none.ChainID = valueobject.ChainIDArbitrumOne
 	none.Fronts[0].BaseTime = ""
 	chain := trackedChain()
 	n := chain.node(t, 1234)

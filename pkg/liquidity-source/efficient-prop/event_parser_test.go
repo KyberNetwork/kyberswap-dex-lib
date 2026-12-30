@@ -124,6 +124,40 @@ func TestEventParserMapsTheFrontsLogsToTheDoor(t *testing.T) {
 	assert.Len(t, got[door(7)], 2)
 }
 
+// A fill moves the tokens and the loans that every listing of its pool is quoted from: once the parser has learned them, a
+// PoolFill maps to each of their doors, the filled listing's own first. No other log of the front does, and a fill never
+// makes the parser learn.
+func TestEventParserMapsAFillToEveryListingOfItsPool(t *testing.T) {
+	chain := testChain()
+	chain.listings[4].view.Pool = testPoolA
+	chain.listings[4].view.Desk = chain.listings[1].view.Desk
+	n := chain.node(t, 900)
+	p := NewPoolFactory(testConfig(), n.client())
+	log := func(event string, topics ...common.Hash) types.Log {
+		return types.Log{Address: testFront, Topics: append([]common.Hash{frontABI.Events[event].ID}, topics...)}
+	}
+	fill, post := log("PoolFill", id(1), id(1)), log("DepthPosted", id(1))
+	got, err := p.Decode(context.Background(), []types.Log{fill})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]types.Log{door(1): {fill}}, got, "none learned yet")
+
+	_, err = p.Decode(context.Background(), []types.Log{{Address: storageCellOf(chain.listings[1].view.Desk),
+		Topics: []common.Hash{cellABI.Events["DeskPush"].ID}}})
+	require.NoError(t, err)
+	before := len(n.calls())
+	got, err = p.Decode(context.Background(), []types.Log{fill, post})
+	require.NoError(t, err)
+	want := map[string][]types.Log{door(1): {fill, post}}
+	for k, l := range chain.listings {
+		if k != 1 && l.view.Pool == testPoolA {
+			want[door(k)] = []types.Log{fill}
+		}
+	}
+	require.Contains(t, want, door(4))
+	assert.Equal(t, want, got)
+	assert.Equal(t, before, len(n.calls()))
+}
+
 // On a storage build the door called logs the fill's Swapped, which maps to the door itself. (On a builder build the
 // listing's quote contract logs it: TestEventParserMapsADesksSwappedOnABuilderChain.)
 func TestEventParserMapsADoorsSwapped(t *testing.T) {

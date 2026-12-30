@@ -150,7 +150,7 @@ func trackedBoth(t *testing.T, chain *fakeChain, entries map[string]map[common.H
 
 // Two listings of one desk, at pair slots 0 and 7: an answer covers a listing only where it holds that pair's quote
 // word at 0x100 + its slot, so an update of pair A is not taken for pair B's, whose door is not even asked. Each
-// listing's read carries the desk contract whole from its answer, the other pair's words in it included.
+// listing's read carries its own words of the desk contract alone.
 func TestBuilderDeskServesOnlyTheListingWhoseQuoteWordIsWritten(t *testing.T) {
 	a, b := wordsOf(slotA, 1235, 0, false, false), wordsOf(slotB, 1235, 0, false, false)
 	for _, c := range []struct {
@@ -169,8 +169,8 @@ func TestBuilderDeskServesOnlyTheListingWhoseQuoteWordIsWritten(t *testing.T) {
 				served(t, chain, id, got[id], target, c.name)
 				for _, call := range calls[id] {
 					if call.number == 1235 && call.state != nil {
-						assert.Equal(t, joined(c.entries["a"], c.entries["b"]), call.state[cellOf(7)],
-							"%s: listing %d: the desk contract whole", c.name, id)
+						assert.Equal(t, map[uint32]map[common.Hash]common.Hash{1: a, 4: b}[id], call.state[cellOf(7)],
+							"%s: listing %d: its own words alone", c.name, id)
 					}
 				}
 			} else {
@@ -178,6 +178,90 @@ func TestBuilderDeskServesOnlyTheListingWhoseQuoteWordIsWritten(t *testing.T) {
 				assert.Empty(t, quotes(calls[id]), "%s: listing %d's door is not asked", c.name, id)
 			}
 		}
+	}
+}
+
+// Another listing's new word on the same desk contract changes nothing of ours: at the same head what was priced stands,
+// and the door is asked for no size again. Our own new word is priced at once, and a slot no answer may write still
+// darkens us.
+func TestBuilderAnotherListingsWordCostsNoRead(t *testing.T) {
+	chain := sharedChain()
+	n := builderNode(t, chain, 1234)
+	st := newStateServer(t)
+	slot := slotAfter(n.time)
+	set := func(ms ...map[common.Hash]common.Hash) {
+		st.setEntries(slot, 1235, map[string]stateEntry{"desk": {cellOf(7): joined(ms...)}})
+	}
+	worth := func(i uint8, quote uint64) map[common.Hash]common.Hash {
+		w := quoteWordAt(1235, 0, false, false)
+		return map[common.Hash]common.Hash{quoteKey(i): common.BigToHash(w.Or(w,
+			new(big.Int).Lsh(new(big.Int).SetUint64(quote), 64)))}
+	}
+	set(worth(slotA, 1), worth(slotB, 1))
+	cfg := ethConfig(st.URL)
+	p := ethListedAt(t, n, cfg, 1)
+	now := time.Now()
+	tr := ethTracker(t, n, cfg, now)
+	tr.now = func() time.Time { return now }
+	refresh := func() (Extra, int) {
+		before := n.requestCounts()["eth_call"]
+		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
+		require.NoError(t, err)
+		now = now.Add(stateShareWindow)
+		return extraOf(t, got), n.requestCounts()["eth_call"] - before
+	}
+	e, calls := refresh()
+	require.NotEmpty(t, e.Ladders[0])
+	require.Positive(t, calls)
+	set(worth(slotA, 1), worth(slotB, 2))
+	e, calls = refresh()
+	assert.NotEmpty(t, e.Ladders[0])
+	assert.Zero(t, calls, "the other listing's new word")
+	set(worth(slotA, 2), worth(slotB, 2))
+	e, calls = refresh()
+	assert.NotEmpty(t, e.Ladders[0])
+	assert.Positive(t, calls, "our own new word")
+	set(worth(slotA, 2), map[common.Hash]common.Hash{id(deskWordSlot): id(1)})
+	e, _ = refresh()
+	assert.Empty(t, e.Ladders[0], "the desk word is no answer's to write")
+}
+
+// Of the answers for the head's next block the word that would stand on chain is priced: inside one block the desk
+// contract keeps the largest version, then the latest maker time, as plain numbers. A word the block before stamped
+// loses to any for the block itself, and equal words fall to the url order.
+func TestTheWordThatWouldStandIsPriced(t *testing.T) {
+	word := func(stamp, version, makerMs uint64) common.Hash {
+		w := quoteWordAt(stamp, 0, false, false)
+		w.Or(w, new(big.Int).Lsh(new(big.Int).SetUint64(version), 192))
+		return common.BigToHash(w.Or(w, new(big.Int).Lsh(new(big.Int).SetUint64(makerMs), 208)))
+	}
+	carried := word(1234, 32767, 9_000)
+	for name, c := range map[string]struct {
+		words []common.Hash // the urls' in their order
+		want  int
+	}{
+		"the later version":           {[]common.Hash{word(1235, 7, 5_000), word(1235, 8, 4_000)}, 1},
+		"the later version first":     {[]common.Hash{word(1235, 8, 4_000), word(1235, 7, 5_000)}, 0},
+		"no wrap":                     {[]common.Hash{word(1235, 0, 5_000), word(1235, 32767, 4_000)}, 1},
+		"one version, the later time": {[]common.Hash{word(1235, 7, 4_000), word(1235, 7, 5_000)}, 1},
+		"equal":                       {[]common.Hash{word(1235, 7, 5_000), word(1235, 7, 5_000)}, 0},
+		"a carried word":              {[]common.Hash{carried, word(1235, 1, 1_000)}, 1},
+		"a carried word alone":        {[]common.Hash{carried}, 0},
+	} {
+		holder := cellOf(7)
+		l, ok := deskRule{cellHash: testCellHash}.slots(testFront, binding{listing: 1, desk: 7}, &holder)
+		require.True(t, ok)
+		l.deskKnown, l.headKnown, l.headQuote = true, true, carried
+		var answers []answer
+		for rank, w := range c.words {
+			answers = append(answers, answer{rank: rank, number: big.NewInt(1235),
+				accounts: map[common.Address]gethclient.OverrideAccount{holder: {StateDiff: map[common.Hash]common.Hash{
+					l.stampAt: w}}}})
+		}
+		a, isCarried := pick(answers, l, true, nextBlock{number: 1235})
+		require.NotNil(t, a, name)
+		assert.Equal(t, c.want, a.rank, name)
+		assert.Equal(t, c.words[c.want] == carried, isCarried, name)
 	}
 }
 
@@ -590,9 +674,9 @@ func TestParseAnswerSplitsBySlot(t *testing.T) {
 	assert.True(t, a.whole(cell), "two entries that agree")
 }
 
-// Each listing is read from the first answer in the url order that covers it, the desk contract whole from that
-// answer: where the first url's answer holds pair A's update alone and the second's both, pair A is read from the
-// first and pair B from the second, and pair B's read carries none of the first answer's slots.
+// Each listing is read from one answer that covers it, the first in the url order where their words are equal, with its
+// own words of the desk contract alone: where the first url's answer holds pair A's update alone and the second's both,
+// pair A is read from the first and pair B from the second, and pair B's read carries none of the first answer's slots.
 func TestBuilderDeskTakesEachListingFromOneAnswer(t *testing.T) {
 	chain := sharedChain()
 	n := builderNode(t, chain, 1234)
@@ -608,7 +692,7 @@ func TestBuilderDeskTakesEachListingFromOneAnswer(t *testing.T) {
 	cfg := ethConfig(first.URL)
 	cfg.Fronts[0].Titan.URLs = []string{first.URL, second.URL}
 
-	for id, want := range map[uint32]map[common.Hash]common.Hash{1: onlyA, 4: both} {
+	for id, want := range map[uint32]map[common.Hash]common.Hash{1: onlyA, 4: wordsOf(slotB, 1235, 0, false, false)} {
 		got, calls := ruledTrack(t, n, cfg, id)
 		served(t, chain, id, got, slotTime(slot), "listing")
 		read := 0

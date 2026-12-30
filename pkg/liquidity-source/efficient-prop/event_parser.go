@@ -22,7 +22,8 @@ import (
 
 // EventParser maps the logs that move a listing's price or fill to its door, the pool, so the pool is refreshed at
 // once rather than at its next scheduled refresh (PoolTracker.NextUpdateAt):
-//   - the front's logs naming a listing: its fills (PoolFill, through any door or entry), its book and controls posts
+//   - the front's logs naming a listing: its fills (PoolFill, through any door or entry; with it the other listings of
+//     its pool that the parser has learned, as they are quoted from the same tokens and loans), its book and controls posts
 //     (DepthPosted, ControlsPosted), its status, settings, key, binding and asset module (PoolStatus, SettingsSet,
 //     MakerKeySet, ListingBound, SourceDarkened, LeaseSet, AssetModuleSet), and its birth and end (PoolReserved,
 //     PoolRegistered, PoolRetired, ListingDelisted, ListingRelisted). The door is the factory's CREATE2 address of the
@@ -106,6 +107,9 @@ type learned struct {
 	lanes    map[common.Address][]string
 	all      map[common.Address][]string
 	makers   map[string]common.Address
+	// pools are the doors of each pool's listings, and poolOf each door's pool
+	pools  map[common.Address][]string
+	poolOf map[string]common.Address
 	// gate are the desk contracts approved when the learning began, whose slot maps it read: a desk approved since is
 	// in none of the above
 	gate map[common.Address]bool
@@ -128,6 +132,7 @@ func (l *learned) keep(old learned, front common.Address) {
 		if maker, ok := old.makers[door]; ok {
 			l.makers[door] = maker
 		}
+		l.fills(old.poolOf[door], door)
 	}
 	for k, bound := range old.desks {
 		if k.front == front {
@@ -136,6 +141,13 @@ func (l *learned) keep(old learned, front common.Address) {
 	}
 	addDoors(l.accounts, old.accounts, doors)
 	addDoors(l.lanes, old.lanes, doors)
+}
+
+// fills adds door to pool's.
+func (l *learned) fills(pool common.Address, door string) {
+	if pool != (common.Address{}) {
+		l.pools[pool], l.poolOf[door] = append(l.pools[pool], door), pool
+	}
 }
 
 // addDoors adds to each contract in to its doors in from, those of doors alone.
@@ -182,6 +194,7 @@ var (
 	topicLaneFill = cellABI.Events["LaneFill"].ID
 	topicSwapped  = cellABI.Events["Swapped"].ID // the door's on a storage build: one event, IPropAMM's
 	topicPosted   = laneABI.Events["Posted"].ID
+	topicPoolFill = frontABI.Events["PoolFill"].ID
 
 	topicSettingsSet  = frontABI.Events["SettingsSet"].ID
 	topicListingBound = frontABI.Events["ListingBound"].ID
@@ -213,10 +226,11 @@ var (
 )
 
 func NewPoolFactory(cfg *Config, ethrpcClient *ethrpc.Client) *EventParser {
-	p := &EventParser{cfg: cfg, ethrpcClient: ethrpcClient, fronts: map[common.Address]Front{},
+	cfgErr := cfg.validate() // first: it sets the config's defaults
+	p := &EventParser{cfg: cfg, cfgErr: cfgErr, ethrpcClient: ethrpcClient, fronts: map[common.Address]Front{},
 		builder: builderChains[cfg.ChainID], hashes: newCodeHashes(cfg, ethrpcClient), desks: newApprovedDesks(cfg),
 		ids: newDeskIDs(), alone: map[aloneLogs]uint{}}
-	if p.cfgErr = cfg.validate(); p.cfgErr == nil {
+	if cfgErr == nil {
 		for _, f := range cfg.Fronts {
 			p.fronts[common.HexToAddress(f.Address)] = f
 		}
@@ -403,7 +417,11 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 			p.skipFront(f, err)
 			return nil, nil
 		}
-		return []string{doorOf(f, hash, uint32(id.Uint64()))}, nil
+		door := doorOf(f, hash, uint32(id.Uint64()))
+		if topic != topicPoolFill {
+			return []string{door}, nil
+		}
+		return append([]string{door}, p.siblings(ctx, door)...), nil
 	}
 	switch topic {
 	case topicSwapped:
@@ -447,6 +465,17 @@ func (p *EventParser) doorsOf(ctx context.Context, log types.Log) ([]string, err
 		}), nil
 	}
 	return nil, nil
+}
+
+// siblings are the other doors of door's pool as the parser last learned them: a fill moves the tokens and the loans that
+// each of them is quoted from. It never waits for a learning, nor asks for one: the filled listing's door goes first.
+func (p *EventParser) siblings(ctx context.Context, door string) []string {
+	if !p.mu.TryLock() {
+		return nil
+	}
+	defer p.mu.Unlock()
+	return slices.DeleteFunc(p.approvedDoors(ctx, p.known, p.known.pools[p.known.poolOf[door]]),
+		func(d string) bool { return d == door })
 }
 
 // sourceChange is whether a front's log is a listing's source change: setSource logs SettingsSet(listing, kind,
@@ -517,6 +546,7 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 	approved := p.desks.list()
 	l := learned{accounts: map[common.Address][]string{}, desks: map[deskKey][]string{},
 		lanes: map[common.Address][]string{}, all: map[common.Address][]string{}, makers: map[string]common.Address{},
+		pools: map[common.Address][]string{}, poolOf: map[string]common.Address{},
 		gate: make(map[common.Address]bool, len(approved))}
 	for _, a := range approved {
 		l.gate[a] = true
@@ -567,6 +597,7 @@ func (p *EventParser) learn(ctx context.Context) (learned, error) {
 		for _, li := range listings {
 			door := doorOf(f, doorHash, li.id)
 			all = append(all, door)
+			l.fills(li.view.Pool, door)
 			if li.view.Desk == 0 {
 				continue
 			}

@@ -299,7 +299,7 @@ func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	res, err = calcIn(onceSim, simWETH, simUSDC, big.NewInt(10000e6), onceInv)
 	require.NoError(t, err)
 	requirePartialLeavesRoom(t, onceSim, res, big.NewInt(10000e6), big.NewInt(2e18), onceInv)
-	assert.Equal(t, SwapInfo{}, res.SwapInfo)
+	assert.Equal(t, SwapInfo{GasLimit: gasLimitMax}, res.SwapInfo)
 
 	// Depleted custody (100e6 < 300e6 first point) falls through to routed x[2]=2e18.
 	pLow := creditPool(t, 2, nil)
@@ -309,7 +309,7 @@ func TestCalcAmountInCreditListingAndSharedLimit(t *testing.T) {
 	res, err = calcIn(lowSim, simWETH, simUSDC, big.NewInt(200e6), sharedLimit(lowSim))
 	require.NoError(t, err)
 	assert.Equal(t, big.NewInt(2e18), res.TokenAmountIn.Amount)
-	assert.Equal(t, SwapInfo{Routed: true}, res.SwapInfo)
+	assert.Equal(t, SwapInfo{Routed: true, GasLimit: gasLimitMax}, res.SwapInfo)
 
 	// Full testutil round-trip on the mixed credit listing.
 	testutil.TestCalcAmountIn(t, sim, 16)

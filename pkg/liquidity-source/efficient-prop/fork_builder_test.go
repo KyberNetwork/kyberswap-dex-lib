@@ -298,7 +298,7 @@ func (b *builderFork) config(front, factory string, urls []string) *Config {
 		id, _ := strconv.ParseUint(s, 10, 64)
 		chain = valueobject.ChainID(id)
 	}
-	cfg := &Config{ChainID: chain, ApprovedDesks: forkDesks(), Fronts: []Front{f}}
+	cfg := &Config{ChainID: chain, ApprovedDesks: forkDesks(), ApprovedDesksURL: noDeskList, Fronts: []Front{f}}
 	require.NoError(b.t, cfg.validate())
 	return cfg
 }

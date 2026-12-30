@@ -12,9 +12,9 @@ import (
 // The layout of a desk contract (the builder code of Ethereum and BNB Chain). Slot 1 is the desk word: [0-159] the
 // pusher, [160-190] the desk epoch D, [224] stopped, [225-255] the block of the stop; slot 2 the registry and slot 3
 // the word key. Only the front's ops write slots 1-3. Pair slot i (the listing's word index, 0-255) has a quote word
-// at quoteWordBase + i, which has the stamp at bits 0-31, the desk epoch at 32-62, the 128-bit quote at 64-191 and its
-// version at 192-206, and a firm word at firmWordBase + i, which counts only where the quote word's bit 252 is set
-// (PropAMMDesk).
+// at quoteWordBase + i, which has the stamp at bits 0-31, the desk epoch at 32-62, the 128-bit quote at 64-191, its
+// version at 192-206 and the maker's time at 208-249, ms, and a firm word at firmWordBase + i, which counts only where
+// the quote word's bit 252 is set (PropAMMDesk).
 const (
 	deskWordSlot  = 1
 	quoteWordBase = 0x100
@@ -26,7 +26,17 @@ const (
 	// the quote word's bits: the desk epoch it was written under, and the firm state
 	quoteEpochLo, quoteEpochBits = 32, 31
 	quoteFirmBit                 = 252
+	// the version and the maker's time, by which the desk contract orders the words of one block (standing)
+	quoteVersionLo, quoteVersionBits = 192, 15
+	quoteMakerMsLo, quoteMakerMsBits = 208, 42
 )
+
+// standing orders the quote words of one block as the desk contract does: the larger version stands, at one version the
+// later maker time, both as plain numbers.
+func standing(w common.Hash) uint64 {
+	n := new(big.Int).SetBytes(w[:])
+	return bits(n, quoteVersionLo, quoteVersionBits)<<quoteMakerMsBits | bits(n, quoteMakerMsLo, quoteMakerMsBits)
+}
 
 // binding is where a listing sits in its front: its id and, from its doorView, the desk it is bound to (0: none) and
 // its pair slot in that desk's contract.

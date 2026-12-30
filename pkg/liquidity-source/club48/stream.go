@@ -1,12 +1,12 @@
 // Package club48 reads the live maker quotes of the 48club builder (BSC) as conditional state.
 // 48club only pushes: a WebSocket subscription sends a full snapshot every ~100ms (the one-shot
-// pamm_getPammStateOverrides is not served), so one Stream per URL and key keeps the last frame.
-// Docs: github.com/asiawildboar/48club-pamm-integration-guide, docs/api-guide.md section 3.
+// pamm_getPammStateOverrides is not served), so one Stream per URL and key keeps the last frames.
 package club48
 
 import (
 	"context"
 	"math/big"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -40,10 +40,14 @@ type snapshot struct {
 	at    time.Time
 }
 
-// Stream keeps the latest frame of one subscription.
+// keptBlocks is how many block numbers a Stream keeps the last frame of: a node that shows its head late still finds
+// the frame for the block after it.
+const keptBlocks = 3
+
+// Stream keeps the latest frame of each of the last keptBlocks block numbers of one subscription, the newest first.
 type Stream struct {
 	cfg  Config
-	last atomic.Pointer[snapshot]
+	last atomic.Pointer[[]snapshot]
 }
 
 var (
@@ -71,14 +75,41 @@ func Shared(cfg Config) *Stream {
 // State returns the latest frame, or an empty State when none arrived within maxAge. Overrides of
 // all routers are merged; the freshest quote per slot is already resolved by the builder.
 func (s *Stream) State(maxAge time.Duration) conditional.State {
+	if frames := s.Frames(maxAge); len(frames) > 0 {
+		return frames[0]
+	}
+	return conditional.State{}
+}
+
+// Frames returns the latest frame of each block number kept that arrived within maxAge, the newest first.
+func (s *Stream) Frames(maxAge time.Duration) (frames []conditional.State) {
 	if s == nil {
-		return conditional.State{}
+		return nil
 	}
-	snap := s.last.Load()
-	if snap == nil || time.Since(snap.at) > maxAge {
-		return conditional.State{}
+	if kept := s.last.Load(); kept != nil {
+		for _, snap := range *kept {
+			if time.Since(snap.at) <= maxAge {
+				frames = append(frames, snap.state)
+			}
+		}
 	}
-	return snap.state
+	return frames
+}
+
+// keep takes f in place of the frame kept for its block number. A late frame of an older block goes behind the newer
+// ones, and one past DefaultMaxAge holds no place. Only serve calls it.
+func (s *Stream) keep(f frame) {
+	kept := []snapshot{{state: toState(f), at: time.Now()}}
+	if last := s.last.Load(); last != nil {
+		for _, snap := range *last {
+			if snap.state.BlockNumber.Uint64() != f.BlockNumber && time.Since(snap.at) <= DefaultMaxAge {
+				kept = append(kept, snap)
+			}
+		}
+	}
+	slices.SortFunc(kept, func(a, b snapshot) int { return b.state.BlockNumber.Cmp(a.state.BlockNumber) })
+	kept = kept[:min(len(kept), keptBlocks)]
+	s.last.Store(&kept)
 }
 
 func (s *Stream) run() {
@@ -119,7 +150,7 @@ func (s *Stream) serve() (gotFrame bool) {
 	for {
 		select {
 		case f := <-ch:
-			s.last.Store(&snapshot{state: toState(f), at: time.Now()})
+			s.keep(f)
 			gotFrame = true
 		case err := <-sub.Err():
 			if err != nil {

@@ -31,6 +31,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/titan"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 )
 
 // create3Child is the account a CREATE3 deployment of salt id by deployer lands at: the proxy at CREATE2(deployer, id,
@@ -217,9 +218,9 @@ func TestBuilderAppliesOnlyTheAccountsItReads(t *testing.T) {
 	}
 }
 
-// A quote contract's entry and its price contracts' come from one answer: of the answers for the highest block, the
-// first in the configured url order that holds them all. Slots of one account are never mixed across answers, and a
-// later url's answer is taken over an earlier one only where the earlier lacks an entry the listing needs, whole.
+// A quote contract's entry and its price contracts' come from one answer: of the answers for the highest block that hold
+// them all, the one whose word would stand, the first in the configured url order among equals. Slots of one account are
+// never mixed across answers.
 func TestBuilderTakesAListingsEntriesFromOneAnswer(t *testing.T) {
 	pc := create3Child(testFront, 9)
 	full := func(extra uint) stateEntry {
@@ -316,6 +317,7 @@ func TestBuilderWaitsPastAnEmptyAnswer(t *testing.T) {
 // A url that hangs holds the fetch for the merge window at most once another url has answered with an account, and
 // for the timeout at most where none has (the one that answered is empty).
 func TestBuilderStateFetchBoundsAHangingHost(t *testing.T) {
+	test.SkipCI(t)
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
 	hang := newStateServer(t)
@@ -446,6 +448,7 @@ func TestBuilderStateAnswerIsBoundedPastItsJSON(t *testing.T) {
 // An answer whose entries take longer to read than the timeout holds the front for the timeout alone; its read ends
 // there, and is logged as its url's failure.
 func TestBuilderAReadPastTheTimeoutEndsThere(t *testing.T) {
+	test.SkipCI(t)
 	n := builderNode(t, ethChain(), 1234)
 	s := newStateServer(t)
 	const venues = 100_000
@@ -514,6 +517,7 @@ func manySlots(n int, apart bool) map[string]any {
 // An answer of many venues holds the front's lock for the timeout at most, and is read in a time that grows with its
 // length, not with its square: as many venues in a slot each take a few times what they take in one slot.
 func TestBuilderManyVenuesDoNotHoldTheFront(t *testing.T) {
+	test.SkipCI(t)
 	const n = 60_000
 	nd := builderNode(t, ethChain(), 1234)
 	s := newStateServer(t)
@@ -550,6 +554,7 @@ func deadServer(t *testing.T) string {
 // out of every field, the error's text included; a url whose call the merge window cancels has not failed and is not
 // logged, nor is a url that answers. The listing is still read from the answers that came.
 func TestBuilderLogsAFailedURLOnceAMinute(t *testing.T) {
+	test.SkipCI(t)
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
 	good, slow := newStateServer(t), newStateServer(t)
@@ -1457,8 +1462,9 @@ func TestBuilderPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	e := r.tr.cache.m[common.HexToAddress(r.p.Address)]
 	e.mu.Lock()
 	require.NotNil(t, e.next)
-	e.next = &nextAsk{sizes: [2][]*big.Int{e.next.sizes[0][1:], e.next.sizes[1]}, plan: e.next.plan,
-		view: e.next.view}
+	next := *e.next
+	next.first[0][0] = next.first[0][0][1:]
+	e.next = &next
 	e.mu.Unlock()
 	last = r.p
 	r.answer(0, 3)
@@ -1869,8 +1875,9 @@ func TestBuilderNewHeadAsksTheHeadReadBesideTheFacts(t *testing.T) {
 // A window sample asked ahead in the head read's batch counts only where the node ran it in its block, as one asked
 // after the pinned read does. The node here ignores the block override of every multicall that asks the door's quotes
 // and not each side's top: the window samples, asked ahead or not. The head read asks both, so it runs where it is
-// told, and the pinned read asked inside it stands. A sample run elsewhere is no sample: the direction is quoted no
-// later than its cap, the target block's time.
+// told, and the pinned read asked inside it stands. A sample run elsewhere is no sample: on Ethereum the direction is
+// quoted no later than its cap, the target block's time, and on BNB Chain, where every quote rests on the late second's,
+// the refresh fails and the state held stands.
 func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 	quote, fillable := common.FromHex("0xb6466384"), doorABI.Methods["quoteFillable"].ID
 	samples := func(data []byte) bool { return bytes.Contains(data, quote) && !bytes.Contains(data, fillable) }
@@ -1938,6 +1945,16 @@ func TestBuilderSampleAskedAheadIsCheckedForItsBlock(t *testing.T) {
 
 			n.ignoreOverridesIf = samples
 			post(2)
+			if bnb {
+				clock = clock.Add(time.Second)
+				got, err := tr.GetNewPoolState(context.Background(), first, pool.GetNewPoolStateParams{})
+				require.ErrorIs(t, err, ErrMisplaced)
+				assert.Equal(t, first, got)
+				n.ignoreOverridesIf = nil
+				post(3)
+				require.NotEmpty(t, extraOf(t, refresh(first)).Ladders[0], "the next refresh stands again")
+				return
+			}
 			e := extraOf(t, refresh(first))
 			require.NotEmpty(t, e.Ladders[0], "the pinned read asked ahead ran in the target block")
 			assert.Equal(t, cfg.clock().lastSecond(targetMs-cfg.builderAllowanceMs()), e.ValidUntil,

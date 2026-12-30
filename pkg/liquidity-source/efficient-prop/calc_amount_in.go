@@ -3,6 +3,7 @@ package efficientprop
 import (
 	"errors"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/holiman/uint256"
@@ -345,67 +346,75 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return buildResult(&xMin, rMin, &yMin), nil
 	}
 
-	// Regime 1: custody points [0, c.from-1].
+	// Regime 1: custody points [0, c.from-1], split at any marked step gap.
+	type partialCandidate struct {
+		startIdx int
+		xTop     uint256.Int
+		yTop     uint256.Int
+	}
 	var (
-		hasCustody bool
-		custHiIdx  int
-		custXMax   uint256.Int
-		custResMax *pool.CalcAmountOutResult
-		custYMax   uint256.Int
-		custErr    error
+		hasCustody     bool
+		custCandidates []partialCandidate
+		custYMax       uint256.Int
+		custErr        error
 	)
 	if c.from > 0 {
-		r0, y0, err := quote(&c.x[0])
-		if err != nil {
-			if isFatal(err) {
-				return nil, err
+		for _, reg := range c.regimes(0, c.from-1) {
+			rStart, rEnd := reg[0], reg[1]
+			r0, y0, err := quote(&c.x[rStart])
+			if err != nil {
+				if isFatal(err) {
+					return nil, err
+				}
+				if custErr == nil {
+					custErr = err
+				}
+				continue
 			}
-			custErr = err
-		} else {
-			hasCustody = true
 			if covers(&y0) {
-				return buildResult(&c.x[0], r0, &y0), nil
+				return buildResult(&c.x[rStart], r0, &y0), nil
 			}
-			custHiIdx = 0
-			custResMax, custYMax = r0, y0
-			if lastIdx := c.from - 1; lastIdx > 0 {
-				rEnd, yEnd, err := quote(&c.x[lastIdx])
+			hiIdx := rStart
+			resMax, yMax := r0, y0
+			if rEnd > rStart {
+				rTop, yTop, err := quote(&c.x[rEnd])
 				if err == nil {
-					custHiIdx = lastIdx
-					custResMax, custYMax = rEnd, yEnd
+					hiIdx = rEnd
+					resMax, yMax = rTop, yTop
 				} else if isFatal(err) {
 					return nil, err
 				} else {
-					loS, hiS := 0, lastIdx-1
+					loS, hiS := rStart, rEnd-1
 					for loS < hiS {
 						mid := loS + (hiS-loS+1)/2
 						rm, ym, err := quote(&c.x[mid])
 						if err == nil {
 							loS = mid
-							custResMax, custYMax = rm, ym
+							resMax, yMax = rm, ym
 						} else if isFatal(err) {
 							return nil, err
 						} else {
 							hiS = mid - 1
 						}
 					}
-					custHiIdx = loS
+					hiIdx = loS
 				}
 			}
-			custXMax.Set(&c.x[custHiIdx])
-			if covers(&custYMax) {
-				xMin, rMin, yMin, err := minInputInRange(0, custHiIdx, &custXMax, custResMax, &custYMax, wantU)
+			var xMax uint256.Int
+			xMax.Set(&c.x[hiIdx])
+			if covers(&yMax) {
+				xMin, rMin, yMin, err := minInputInRange(rStart, hiIdx, &xMax, resMax, &yMax, wantU)
 				if err != nil {
 					return nil, err
 				}
 				return buildResult(&xMin, rMin, &yMin), nil
 			}
-			// Custody or Limit may cap strictly inside (c.x[custHiIdx], c.x[custHiIdx+1]).
-			if custHiIdx+1 < c.from {
+			// Custody or Limit may cap strictly inside (c.x[hiIdx], c.x[hiIdx+1]).
+			if hiIdx+1 <= rEnd {
 				var loX, hiX, one, diff, mid uint256.Int
 				one.SetOne()
-				loX.Set(&c.x[custHiIdx])
-				hiX.Set(&c.x[custHiIdx+1])
+				loX.Set(&c.x[hiIdx])
+				hiX.Set(&c.x[hiIdx+1])
 				for {
 					diff.Sub(&hiX, &loX)
 					if !diff.Gt(&one) {
@@ -416,10 +425,10 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 					rm, ym, err := quote(&mid)
 					if err == nil {
 						loX.Set(&mid)
-						custResMax, custYMax = rm, ym
+						resMax, yMax = rm, ym
 						if covers(&ym) {
-							custXMax.Set(&loX)
-							xMin, rMin, yMin, err := minInputInRange(0, custHiIdx, &custXMax, custResMax, &custYMax, wantU)
+							xMax.Set(&loX)
+							xMin, rMin, yMin, err := minInputInRange(rStart, hiIdx, &xMax, resMax, &yMax, wantU)
 							if err != nil {
 								return nil, err
 							}
@@ -431,58 +440,88 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 						hiX.Set(&mid)
 					}
 				}
-				custXMax.Set(&loX)
-				if covers(&custYMax) {
-					xMin, rMin, yMin, err := minInputInRange(0, custHiIdx, &custXMax, custResMax, &custYMax, wantU)
+				xMax.Set(&loX)
+				if covers(&yMax) {
+					xMin, rMin, yMin, err := minInputInRange(rStart, hiIdx, &xMax, resMax, &yMax, wantU)
 					if err != nil {
 						return nil, err
 					}
 					return buildResult(&xMin, rMin, &yMin), nil
 				}
 			}
+			custCandidates = append(custCandidates, partialCandidate{startIdx: rStart, xTop: xMax, yTop: yMax})
+			if !hasCustody || yMax.Gt(&custYMax) {
+				hasCustody = true
+				custYMax.Set(&yMax)
+			}
 		}
 	}
 
-	// Regime 2: routed points [c.from, m-1] on a credit listing.
+	// Regime 2: routed points [c.from, m-1] on a credit listing, split at any marked step gap.
 	var routeErr error
 	if s.credit && c.from < m {
-		rStart, yStart, err := quote(&c.x[c.from])
-		if err != nil {
-			if isFatal(err) {
-				return nil, err
+		var routeCandidates []partialCandidate
+		for _, reg := range c.regimes(c.from, m-1) {
+			rStart, rEnd := reg[0], reg[1]
+			resStart, yStart, err := quote(&c.x[rStart])
+			if err != nil {
+				if isFatal(err) {
+					return nil, err
+				}
+				if routeErr == nil {
+					routeErr = err
+				}
+				continue
 			}
-			routeErr = err
-		} else {
 			if covers(&yStart) {
-				return buildResult(&c.x[c.from], rStart, &yStart), nil
+				return buildResult(&c.x[rStart], resStart, &yStart), nil
 			}
-			rTop, yTop := rStart, yStart
-			if c.from < m-1 {
-				rTop, yTop, err = quote(&c.x[m-1])
+			rTop, yTop := resStart, yStart
+			if rStart < rEnd {
+				rTop, yTop, err = quote(&c.x[rEnd])
 				if err != nil {
 					return nil, err
 				}
 			}
 			if covers(&yTop) {
-				xMin, rMin, yMin, err := minInputInRange(c.from, m-1, &c.x[m-1], rTop, &yTop, wantU)
+				xMin, rMin, yMin, err := minInputInRange(rStart, rEnd, &c.x[rEnd], rTop, &yTop, wantU)
 				if err != nil {
 					return nil, err
 				}
 				return buildResult(&xMin, rMin, &yMin), nil
 			}
-			// Partial fill under the routed ladder's top (if it delivers more than custody).
-			if !hasCustody || yTop.Gt(&custYMax) {
-				if res, err := partial(c.from, &c.x[m-1]); res != nil || err != nil {
-					return res, err
-				}
+			routeCandidates = append(routeCandidates, partialCandidate{
+				startIdx: rStart,
+				xTop:     c.x[rEnd],
+				yTop:     yTop,
+			})
+		}
+		// Partial fill: try routed regimes in descending yTop order, returning the first non-nil result
+		// above custody's ceiling (so a narrow top regime does not shadow a valid lower routed regime).
+		slices.SortStableFunc(routeCandidates, func(a, b partialCandidate) int {
+			return b.yTop.Cmp(&a.yTop)
+		})
+		for i := range routeCandidates {
+			cand := &routeCandidates[i]
+			if hasCustody && !cand.yTop.Gt(&custYMax) {
+				break
+			}
+			if res, err := partial(cand.startIdx, &cand.xTop); res != nil || err != nil {
+				return res, err
 			}
 		}
 	}
 
-	// Partial fill under the custody ceiling.
+	// Partial fill under the custody ceiling (descending yTop order across any own-coins sub-regimes).
 	if hasCustody {
-		if res, err := partial(0, &custXMax); res != nil || err != nil {
-			return res, err
+		slices.SortStableFunc(custCandidates, func(a, b partialCandidate) int {
+			return b.yTop.Cmp(&a.yTop)
+		})
+		for i := range custCandidates {
+			cand := &custCandidates[i]
+			if res, err := partial(cand.startIdx, &cand.xTop); res != nil || err != nil {
+				return res, err
+			}
 		}
 		return nil, ladder.ErrNoQuote
 	}

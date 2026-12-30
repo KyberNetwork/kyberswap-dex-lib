@@ -78,6 +78,9 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 	u.desks.settle(ctx)
 	// the desks that rule now, after the wait: theirs are the slot maps this poll reads
 	approved := u.desks.list()
+	if len(approved) == 0 && !u.desks.read() {
+		return nil, metadataBytes, ErrNoDeskList
+	}
 	listed := make(map[string][]string, len(u.cfg.Fronts))
 	var pools []entity.Pool
 	var errs []error
@@ -212,16 +215,17 @@ func (u *PoolsListUpdater) scanListings(ctx context.Context, f Front, doorHash, 
 	}
 	// retired or delisted, a tip cap under the configured floor, or a desk not approved (the listing left the slot
 	// that names it for another desk, or for none): it is left out, and the others are read
-	return u.scan(ctx, f, doorHash, block, ids, func(v DoorView) bool {
-		return v.Flags&flagLive != 0 && u.cfg.tipCapOK(tipCapWei(v.TipCap)) && v.Desk != 0 &&
-			u.desks.approved(ctx, deskContractOf(front, cellHash, v.Desk))
+	return u.scan(ctx, f, doorHash, block, ids, func(id uint32, v DoorView) bool {
+		return v.Flags&flagLive != 0 && v.Desk != 0 &&
+			u.desks.approved(ctx, deskContractOf(front, cellHash, v.Desk)) &&
+			u.cfg.listingCapOK(f.Address, id, tipCapWei(v.TipCap))
 	})
 }
 
 // scan reads doorView and doorOf of the listings ids at block, scanBatch a multicall, and keeps those keep answers
 // true for, in the order of ids. A read that fails is the front's failed read: no listing is dropped for it.
 func (u *PoolsListUpdater) scan(ctx context.Context, f Front, doorHash common.Hash, block *big.Int, ids []uint32,
-	keep func(DoorView) bool) ([]listing, error) {
+	keep func(uint32, DoorView) bool) ([]listing, error) {
 	var out []listing
 	for lo := 0; lo < len(ids); lo += scanBatch {
 		batch := ids[lo:min(lo+scanBatch, len(ids))]
@@ -254,7 +258,7 @@ func (u *PoolsListUpdater) scan(ctx context.Context, f Front, doorHash common.Ha
 			if !resp.Result[2*k+1] || doors[k] == (common.Address{}) {
 				return nil, fmt.Errorf("efficient-prop: doorOf(%d) failed", id)
 			}
-			if !keep(v) {
+			if !keep(id, v) {
 				continue
 			}
 			// the factory's door is the CREATE2 child of the listing id under its door code hash, which is what the

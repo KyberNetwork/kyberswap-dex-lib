@@ -176,7 +176,7 @@ func forkConfig(t *testing.T, fronts ...Front) *Config {
 		require.NoError(t, err)
 		chain = valueobject.ChainID(id)
 	}
-	return &Config{ChainID: chain, ApprovedDesks: forkDesks(), Fronts: fronts}
+	return &Config{ChainID: chain, ApprovedDesks: forkDesks(), ApprovedDesksURL: noDeskList, Fronts: fronts}
 }
 
 // forkMulticall is the fork's Multicall3: EFFICIENT_PROP_MULTICALL's, the usual address where that is unset.
@@ -428,7 +428,7 @@ func (f *forkRun) expire(tr *PoolTracker, p entity.Pool) {
 	require.True(t, ok, "%s: the door refuses at the state's last valid second %d", p.Address, e.ValidUntil)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
-	require.False(t, sim.validAt(e.ValidUntil-e.Allowance+1), "route finding quotes a fill landing past the state")
+	require.False(t, sim.validAtMs((e.ValidUntil-e.Allowance+1)*1000), "route finding quotes a fill landing past the state")
 
 	// on to the word's end, within the front's cap on a word's life
 	end := e.ValidUntil + 1
