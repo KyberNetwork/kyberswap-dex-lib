@@ -2,6 +2,7 @@ package nftstrat
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -24,7 +25,14 @@ type Hook struct {
 	uniswapv4.Hook `json:"-"`
 	DeploymentTime int64 `json:"dT,omitempty"`
 	Fee            int64 `json:"f,omitempty"`
+	// Factory is the strategy token's factory when that factory can restrict routers, the zero address when it
+	// can't, and nil until it is read. Which of these it is never changes.
+	Factory *common.Address `json:"fa,omitempty"`
+	// RouterRestrict is the factory's routerRestrict(), which its owner can switch at any time.
+	RouterRestrict bool `json:"rR,omitempty"`
 }
+
+var ErrRouterRestricted = errors.New("nftstrat: token transfers are restricted to listed routers")
 
 var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv4.Hook {
 	hook := &Hook{Hook: &uniswapv4.BaseHook{Exchange: valueobject.ExchangeUniswapV4NftStrategy}}
@@ -33,10 +41,19 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 }, HookAddresses...)
 
 func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawMessage, error) {
-	if param.HookExtra != nil || param.HookAddress == PunkHookAddress {
+	if param.HookAddress == PunkHookAddress {
 		return json.RawMessage(param.HookExtra), nil
 	}
+	if param.HookExtra == nil {
+		h.trackFee(ctx, param)
+	}
+	if err := h.trackRouterRestrict(ctx, param); err != nil {
+		return nil, err
+	}
+	return json.Marshal(h)
+}
 
+func (h *Hook) trackFee(ctx context.Context, param *uniswapv4.HookParam) {
 	var deploymentBlock int64
 	hookAddr := hexutil.Encode(param.HookAddress[:])
 	resp, err := param.RpcClient.NewRequest().SetContext(ctx).SetOverrides(param.Overrides).AddCall(&ethrpc.Call{
@@ -55,16 +72,59 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 		Params: []any{true},
 	}, []any{&h.Fee}).TryBlockAndAggregate()
 	if err != nil {
-		return json.RawMessage("{}"), nil
+		return
 	}
 
 	if resp.BlockNumber != nil && deploymentBlock > 0 {
 		h.DeploymentTime = time.Now().Unix() - BlockTime*(resp.BlockNumber.Int64()-deploymentBlock)
 	}
-	return json.Marshal(h)
 }
 
+// trackRouterRestrict reads the token factory's routerRestrict() on every refresh. Tokens whose factory has no such
+// switch are asked once.
+func (h *Hook) trackRouterRestrict(ctx context.Context, param *uniswapv4.HookParam) error {
+	read := func(target, method string, out any) (bool, error) {
+		resp, err := param.RpcClient.NewRequest().SetContext(ctx).SetBlockNumber(param.BlockNumber).
+			SetOverrides(param.Overrides).AddCall(&ethrpc.Call{
+			ABI:    strategyABI,
+			Target: target,
+			Method: method,
+		}, []any{out}).TryAggregate()
+		if err != nil {
+			return false, err
+		}
+		return resp.Result[0], nil
+	}
+
+	var factory common.Address
+	if h.Factory != nil {
+		factory = *h.Factory
+	} else if _, err := read(param.Pool.Tokens[1].Address, "factory", &factory); err != nil {
+		return err
+	}
+
+	if factory != (common.Address{}) {
+		var restrict bool
+		if ok, err := read(hexutil.Encode(factory[:]), "routerRestrict", &restrict); err != nil {
+			return err
+		} else if ok {
+			h.RouterRestrict = restrict
+		} else if h.Factory == nil {
+			factory = common.Address{}
+		}
+	}
+	h.Factory = &factory
+	return nil
+}
+
+// AfterSwap also refuses both directions while the factory restricts routers: the token then reverts with
+// NotValidRouter on any transfer between two addresses the factory hasn't listed, except out of the PoolManager. A
+// contract that swaps for a user can neither pull the token from them nor send it to them. A swapping contract that
+// the factory did list is refused too, as the simulator doesn't know which contract will swap.
 func (h *Hook) AfterSwap(params *uniswapv4.AfterSwapParams) (*uniswapv4.AfterSwapResult, error) {
+	if h.RouterRestrict {
+		return nil, ErrRouterRestricted
+	}
 	fee := uint256.NewInt(uint64(h.calculateFee(params.ZeroForOne)))
 	return &uniswapv4.AfterSwapResult{
 		HookFee: big256.MulDivDown(new(uint256.Int),

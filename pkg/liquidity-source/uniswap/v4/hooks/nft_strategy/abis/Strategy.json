@@ -1,0 +1,26 @@
+[
+  {
+    "name": "factory",
+    "type": "function",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "internalType": "address",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "name": "routerRestrict",
+    "type": "function",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "internalType": "bool",
+        "type": "bool"
+      }
+    ]
+  }
+]
