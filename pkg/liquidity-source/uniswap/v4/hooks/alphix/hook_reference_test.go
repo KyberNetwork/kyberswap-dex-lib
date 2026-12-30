@@ -55,6 +55,8 @@ func TestInvariant_JitCloneMonotonicBounded(t *testing.T) {
 		for _, zfo := range []bool{true, false} {
 			res, err := beforeSwap(h, zfo, true, big.NewInt(1_000_000))
 			require.NoError(t, err, name)
+			// BeforeSwap negates the output in place, even when the price is outside the JIT range.
+			assert.NotSame(t, big256.U0, res.DeltaUnspecified, "%s zfo=%v: shared output delta", name, zfo)
 			clone := h.CloneState()
 			clone.UpdateBalance(res.SwapInfo)
 			assert.Equal(t, before, *h, "%s: UpdateBalance on the clone moved the original", name)

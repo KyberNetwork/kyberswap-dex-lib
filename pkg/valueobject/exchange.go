@@ -117,6 +117,7 @@ const (
 	ExchangeDodoVendingMachine          = "dodo-dvm"
 	ExchangeDystopia                    = "dystopia"
 	ExchangeEkubo                       = "ekubo"
+	ExchangeEkuboOB                     = "ekubo-ob"
 	ExchangeEkuboV3                     = "ekubo-v3"
 	ExchangeElfomofi                    = "elfomofi"
 	ExchangeEllipsis                    = "ellipsis"

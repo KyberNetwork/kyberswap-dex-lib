@@ -120,7 +120,11 @@ func (u *FilterLogsBackfiller) Backfill(ctx context.Context, metadataBytes []byt
 
 	pools := make([]entity.Pool, 0, len(logs))
 	for _, l := range logs {
-		if len(l.Topics) == 0 || !u.decoder.IsEventSupported(l.Topics[0]) {
+		var topic0 common.Hash
+		if len(l.Topics) > 0 {
+			topic0 = l.Topics[0]
+		}
+		if !u.decoder.IsEventSupported(topic0) {
 			continue
 		}
 		p, err := u.decoder.DecodePoolCreated(l)
