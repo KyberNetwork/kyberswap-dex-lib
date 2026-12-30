@@ -164,6 +164,9 @@ type PoolMetaInfo struct {
 	// is the output net of it, while the pool pays out the gross. An encoder must not read the
 	// difference as positive slippage.
 	BuyTaxed bool `json:"buyTaxed,omitempty"`
+	// InputTaxed marks a swap whose input token has a transfer tax on either side. An encoder then
+	// settles before swapping; otherwise it swaps first, which venue-gated tokens require.
+	InputTaxed bool `json:"inputTaxed,omitempty"`
 
 	tickspkg.TicksBasedStateBlock
 }

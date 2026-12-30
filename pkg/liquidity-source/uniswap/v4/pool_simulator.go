@@ -767,6 +767,7 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 		PriceLimit:        priceLimit,
 		PoolManager:       poolManagerOf(p.staticExtra, p.chainID),
 		BuyTaxed:          p.taxHandler.HasBuyTax(tokenOut),
+		InputTaxed:        p.taxHandler.HasSellTax(tokenIn) || p.taxHandler.HasBuyTax(tokenIn),
 		TokenWrapMetadata: wrapMetadata,
 
 		TicksBasedStateBlock: p.StateBlockMeta(),

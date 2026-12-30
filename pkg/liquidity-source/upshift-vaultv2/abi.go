@@ -8,4 +8,6 @@ var (
 	vaultABI           = abiutil.MustParseABI(vaultABIJson)
 	assetsWhitelistABI = abiutil.MustParseABI(assetsWhitelistABIJson)
 	erc20ABI           = abiutil.MustParseABI(erc20ABIJson)
+
+	sendersWhitelistABI = abiutil.MustParseABI(sendersWhitelistABIJson)
 )
