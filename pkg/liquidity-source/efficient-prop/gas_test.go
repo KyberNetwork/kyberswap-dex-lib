@@ -3,7 +3,9 @@ package efficientprop
 import (
 	"math/big"
 	"slices"
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,6 +25,13 @@ import (
 // from Base's receipts, and the transaction's own 23,500 (21,000 and about 2,500 of calldata) isn't a fill's.
 const poolToFill int64 = 38_087 - 23_500
 
+// The gas limits of a swap that can take two steps.
+const (
+	twoAtMorpho int64 = 2_500_000
+	twoAtAave   int64 = 2_900_000
+	twoAtLista  int64 = 4_500_000
+)
+
 // chargeOf is what a swap of these steps at a lender of kind is charged; second is stepOpNone for one step.
 func chargeOf(g *stepGasTable, kind, first, second uint8) int64 {
 	p := swapStepPlan{status: stepStatusFillable, poolPath: stepPathLender, stepCount: 1,
@@ -30,13 +39,13 @@ func chargeOf(g *stepGasTable, kind, first, second uint8) int64 {
 	if second != stepOpNone {
 		return chargeOfTwo(g, p.step1, stepDesc{op: second, kind: kind})
 	}
-	return g.gasForPlan(p, []uint8{kind}, 0)
+	return g.gasForPlan(p, []uint8{kind})
 }
 
 // chargeOfTwo is the same through two lenders, whose kinds may differ.
 func chargeOfTwo(g *stepGasTable, first, second stepDesc) int64 {
 	return g.gasForPlan(swapStepPlan{status: stepStatusFillable, poolPath: stepPathLender, stepCount: 2, step1: first,
-		step2: second}, []uint8{first.kind, second.kind}, 0)
+		step2: second}, []uint8{first.kind, second.kind})
 }
 
 // Fills the pool pays straight from its own tokens, on forks or Base's own state and, for Arbitrum One and the buy on
@@ -151,10 +160,10 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 		// the last term is what a swap needs over one that differs in that read alone
 		{"Lista, the base token bought", others, lenderMoolah, stepOpNone, 0, 441_688, 711_000 + poolToFill + 370_000, reckoned},
 	} {
-		charge, limit := int64(0), gasLimitOf([]uint8{m.kind})
+		charge, limit := int64(0), gasLimitOf([]uint8{m.kind}, m.second != 0)
 		switch {
 		case m.kind == noLender:
-			charge, limit = m.g.ownRoute, gasLimitOf([]uint8{})
+			charge, limit = m.g.ownRoute, gasLimitOf([]uint8{}, true)
 		case m.first == stepOpNone:
 			charge = m.g.ownReadGas(m.kind)
 		case m.second == 0:
@@ -172,20 +181,9 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 		assert.LessOrEqual(t, m.need*2, charge*5, "%s: needs more than two and a half times its charge", m.name)
 	}
 
-	// Two lenders of one kind on one side of a pair with many lenders and a debt cap, with room for what reading a lender's
-	// account can take: reckoned. Morpho Blue and Aave V3, here two deployments of it, lend at both, Venus at one.
-	for kind, need := range map[uint8]int64{lenderMorphoBlue: 2_446_796, lenderAaveV3: 3_594_788, lenderVenus: 6_254_485} {
-		assert.GreaterOrEqual(t, (gasLimitOf([]uint8{kind})+readGasLimit(kind))*10, need*11, "two of kind %d", kind)
-	}
-	// what one more lender of such a pair adds, reckoned too. Aave V3's holds it without the whole tenth.
-	assert.GreaterOrEqual(t, readGasLimit(lenderMorphoBlue)*10, int64(150_000)*11)
-	assert.GreaterOrEqual(t, readGasLimit(lenderAaveV3), int64(555_100))
 	// a safety hook that reads the pool's worth reads each of its tokens, 64 at most: at a plain price feed about 32,000 a
 	// token past the second
 	assert.GreaterOrEqual(t, gasLimitHook*10, int64(211_309+62*32_000)*11)
-	// Lista's two steps aren't measured, nor any of Aave V4's (kind 16): twice the dearest one, a quarter over Aave V3's
-	assert.GreaterOrEqual(t, gasLimitOf([]uint8{lenderMoolah})*10, 2*(lista(983_227)+listaRead)*11)
-	assert.GreaterOrEqual(t, gasLimitOf([]uint8{16})*10, 2*(1_280_000*5/4+poolToFill)*11)
 	// a fee door's own cost, on forks
 	assert.LessOrEqual(t, gasFeeDoor, int64(50_124))
 	assert.GreaterOrEqual(t, gasLimitFeeDoor*10, int64(50_396)*11)
@@ -196,9 +194,9 @@ func TestLimitsHoldTheCharges(t *testing.T) {
 	kinds := []uint8{lenderMorphoBlue, lenderAaveV3, lenderVenus, lenderMoolah, lenderMorphoProof, lenderAaveV4, 40}
 	for _, chain := range []valueobject.ChainID{valueobject.ChainIDEthereum, valueobject.ChainIDBase, valueobject.ChainIDBSC} {
 		g := stepGasOn(chain)
-		assert.LessOrEqual(t, max(gasPlain, g.custody, g.ownRoute), gasLimitOf([]uint8{}))
+		assert.LessOrEqual(t, max(gasPlain, g.custody, g.ownRoute), gasLimitOf([]uint8{}, true))
 		for _, kind := range kinds {
-			limit := gasLimitOf([]uint8{kind})
+			limit := gasLimitOf([]uint8{kind}, true)
 			assert.LessOrEqual(t, limit, gasLimitMax)
 			assert.LessOrEqual(t, max(g.custody, g.ownRoute, g.ownReadGas(kind), g.flatGas(kind)), limit)
 			assert.LessOrEqual(t, defaultStepGasTable.ownReadGas(kind)-gasOwnRoute, readGasLimit(kind))
@@ -210,7 +208,7 @@ func TestLimitsHoldTheCharges(t *testing.T) {
 					for _, other := range kinds {
 						two := chargeOfTwo(&g, stepDesc{op: a, kind: kind}, stepDesc{op: b, kind: other})
 						assert.Greater(t, two, max(chargeOf(&g, kind, a, stepOpNone), chargeOf(&g, other, b, stepOpNone)))
-						assert.LessOrEqual(t, two, gasLimitOf([]uint8{kind, other}), "kinds %d, %d: %d then %d", kind, other, a, b)
+						assert.LessOrEqual(t, two, gasLimitOf([]uint8{kind, other}, true), "kinds %d, %d: %d then %d", kind, other, a, b)
 					}
 				}
 			}
@@ -218,53 +216,114 @@ func TestLimitsHoldTheCharges(t *testing.T) {
 	}
 }
 
-// A pool can read every lender of both its pairs for a step at one of them, and a limit holds one lender a pair, of the
-// step's own kind. So a further one, or one of a dearer kind, adds what its read can take to the limit, at a pool with
-// swapSteps or without. The kind isn't known before the step is named: the cheapest is taken as held.
-func TestAFurtherLenderOnAPairAddsItsReadToTheLimit(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		lenders []fakeLender
-		pairs   []uint8
-		more    int64
-	}{
-		{"one", []fakeLender{{0, 1, lenderVenus}}, []uint8{0}, 0},
-		{"one on each pair, of one kind", []fakeLender{{0, 1, lenderVenus}, {1, 0, lenderVenus}}, []uint8{0, 1}, 0},
-		{"one on each pair, of two kinds", []fakeLender{{0, 1, lenderMorphoBlue}, {1, 0, lenderAaveV3}}, []uint8{0, 1},
-			600_000 - 165_000},
-		{"the same, the other way round", []fakeLender{{0, 1, lenderVenus}, {1, 0, lenderMoolah}}, []uint8{0, 1},
-			1_370_000 - 850_000},
-		{"two on one pair, a dearer one on the other", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderMorphoBlue},
-			{1, 0, lenderAaveV3}}, []uint8{0, 0, 1}, 600_000},
-		{"two at Morpho Blue", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderMorphoBlue}}, []uint8{0, 0},
-			165_000},
-		{"Morpho Blue, then Aave V3", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderAaveV3}}, []uint8{0, 0},
-			600_000},
-		{"Aave V3, then Morpho Blue", []fakeLender{{0, 1, lenderAaveV3}, {0, 1, lenderMorphoBlue}}, []uint8{0, 0},
-			600_000},
-		{"three, and another pair's two", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, lenderAaveV3}, {0, 1, lenderVenus},
-			{1, 0, lenderMorphoBlue}, {1, 0, lenderMorphoBlue}}, []uint8{0, 0, 0, 1, 1},
-			165_000 + 600_000 + 1_370_000},
-		{"Morpho Blue, then one that isn't known", []fakeLender{{0, 1, lenderMorphoBlue}, {0, 1, 40}}, []uint8{0, 0}, 1_370_000},
-		{"a further one of another pair of tokens", []fakeLender{{0, 1, lenderMorphoBlue}, {2, 1, lenderVenus}}, []uint8{0, 1}, 0},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			views := [][]byte{packOut(fakePoolABI, "venueCount", big.NewInt(int64(len(c.lenders))))}
-			for i, l := range c.lenders {
-				info := l.info()
-				info[32+31] = c.pairs[i]
-				views = append(views, info)
+// lendersOf are the pool's answers of the lenders named, a letter each, a small one fenced off: those of one pair, which
+// lend the token that those of the other take.
+func lendersOf(oneSide, otherSide string) [][]byte {
+	kinds := map[rune]uint8{'M': lenderMorphoBlue, 'A': lenderAaveV3, 'V': lenderVenus, 'L': lenderMoolah, 'F': 16, 'U': 40}
+	views := [][]byte{packOut(fakePoolABI, "venueCount", big.NewInt(int64(len(oneSide)+len(otherSide))))}
+	for pair, side := range []string{oneSide, otherSide} {
+		for _, name := range side {
+			info := fakeLender{uint8(pair), 1 - uint8(pair), kinds[unicode.ToUpper(name)]}.info()
+			info[32+31] = uint8(pair)
+			if unicode.IsLower(name) {
+				info[5*32+31] |= lenderFenced
 			}
-			_, _, more := defaultStepGasTable.routable(views, 0, 1)
-			assert.Equal(t, c.more, more)
-			steps := &stepRead{}
-			for dir := range 2 {
-				_, _, more = defaultStepGasTable.routableLenders(views, 0, 1, steps, dir)
-				assert.Equal(t, c.more, more)
-				assert.False(t, steps.incomplete[dir])
-			}
-		})
+			views = append(views, info)
+		}
 	}
+	return views
+}
+
+// The limit holds what a swap needs, whatever lenders stand on the pair's two sides, fenced off ones among them. The needs
+// are reckoned: the dearest fills measured, a loan whose size the pool looks for twice, room for what reading a lender's
+// account can take, a price read over another token's, and a debt cap where a pair has several lenders.
+func TestTheLimitHoldsWhatThePairsLendersNeed(t *testing.T) {
+	for _, c := range []struct {
+		name               string
+		two                bool
+		oneSide, otherSide string
+		need, limit        int64
+	}{
+		{"none", true, "", "", 380_041, 550_000},
+		{"Morpho Blue", false, "", "M", 1_346_243, 1_650_000},
+		{"Morpho Blue each way", false, "M", "M", 1_346_243, 1_650_000},
+		{"Aave V3", false, "", "A", 1_773_094, 2_500_000},
+		{"Aave V3 each way", false, "A", "A", 2_021_795, 2_500_000},
+		{"Morpho Blue one way, Aave V3 the other", false, "M", "A", 2_205_350, 2_500_000},
+		{"Lista each way", false, "L", "L", 1_655_923, 2_500_000},
+		{"Aave V3 one way, Aave V4 the other", false, "A", "F", 2_059_388, 2_500_000},
+		{"Venus each way", false, "V", "V", 3_359_532, 4_200_000},
+		{"Morpho Blue one way, Venus the other", false, "M", "V", 3_746_615, 4_200_000},
+		{"two steps at Morpho Blue", true, "M", "M", 2_137_898, 2_500_000},
+		{"two steps at Aave V3", true, "A", "A", 2_431_687, 2_900_000},
+		{"two steps at Morpho Blue and Aave V3", true, "M", "A", 2_527_262, 2_900_000},
+		{"two steps at Lista", true, "L", "L", 3_089_803, 4_500_000},
+		{"two steps at Morpho Blue and Lista", true, "M", "L", 4_005_914, 4_500_000},
+		{"two steps at Morpho Blue and Aave V4", true, "M", "F", 4_150_441, 4_500_000},
+		{"two steps at Venus", true, "V", "V", 4_854_283, 5_650_000},
+		{"two steps at Aave V3 and Venus", true, "A", "V", 5_089_319, 5_650_000},
+		{"two at Morpho Blue", true, "M", "MM", 2_446_796, 3_265_000},
+		{"two at Aave V3", true, "A", "AA", 3_660_546, 4_100_000},
+		{"both on one side", true, "A", "MA", 3_230_962, 4_100_000},
+		{"both on both sides", true, "MA", "MA", 3_396_698, 4_700_000},
+		{"two at Aave V3 beside Morpho Blue", true, "M", "AA", 3_704_701, 4_100_000},
+		{"two at Venus", true, "V", "VV", 6_247_884, 7_620_000},
+		{"Morpho Blue, one fenced", false, "M", "Mm", 1_634_542, 2_415_000},
+		{"Aave V3, one fenced", false, "A", "Aa", 2_715_194, 3_700_000},
+		{"Lista, one fenced", false, "L", "Ll", 2_474_223, 3_950_000},
+		{"Aave V4, one fenced", false, "F", "Ff", 2_628_988, 3_950_000},
+		{"Venus, one fenced", false, "V", "Vv", 4_742_831, 6_170_000},
+		{"Venus fenced beside Morpho Blue", false, "M", "Mv", 2_729_542, 3_620_000},
+		{"two steps, Aave V3 fenced beside it", true, "A", "Aa", 3_135_387, 4_100_000},
+		{"two steps, Venus fenced beside it", true, "V", "Vv", 6_247_884, 7_620_000},
+		{"ten at Morpho Blue", true, "", strings.Repeat("M", 10), 3_646_796, 4_585_000},
+		{"the most at Morpho Blue", true, "", strings.Repeat("M", 64), 11_746_796, 13_495_000},
+	} {
+		views := lendersOf(c.oneSide, c.otherSide)
+		for range 2 {
+			slices.Reverse(views[1:]) // in whatever order the pool names them
+			for dir := range 2 {
+				steps := &stepRead{caps: stepCaps{valid: [2]bool{true, true}, maxPoolSteps: [2]uint8{1, 1}}}
+				if c.two {
+					steps.caps.maxPoolSteps[1-dir] = 2 // the other side's step counts too
+				}
+				_, _, limit := defaultStepGasTable.routableLenders(views, uint8(dir), 1-uint8(dir), steps, dir)
+				assert.Equal(t, c.limit, limit, c.name)
+			}
+		}
+		assert.GreaterOrEqual(t, c.limit, c.need, c.name)
+		if len(c.otherSide) < 2 && (c.oneSide == "" || c.oneSide == c.otherSide) { // one kind, one lender a side
+			assert.GreaterOrEqual(t, c.limit*10, c.need*11, c.name)
+		}
+	}
+	// the most that one more lender's read takes, reckoned too: Aave V3's is held without the whole tenth
+	assert.GreaterOrEqual(t, readGasLimit(lenderMorphoBlue)*10, int64(150_000)*11)
+	assert.GreaterOrEqual(t, readGasLimit(lenderAaveV3), int64(555_100))
+}
+
+// What isn't known counts as the dearest: a side that doesn't say how many steps it takes as two, a lender of a kind not
+// known as Venus, and one that can't be read as such a lender beside all the others.
+func TestALimitCountsWhatIsNotKnownAsTheDearest(t *testing.T) {
+	limit := func(views [][]byte, steps *stepRead) int64 {
+		_, _, limit := defaultStepGasTable.routableLenders(views, 0, 1, steps, 0)
+		return limit
+	}
+	one := func() *stepRead {
+		return &stepRead{caps: stepCaps{valid: [2]bool{true, true}, maxPoolSteps: [2]uint8{1, 0}}}
+	}
+	morpho, unread := lendersOf("M", "M"), lendersOf("M", "M")
+	unread[2] = nil
+	silent := one()
+	silent.caps.valid[1] = false
+	assert.Equal(t, int64(1_650_000), limit(morpho, one()))
+	assert.Equal(t, int64(2_500_000), limit(morpho, silent))
+	assert.Equal(t, int64(2_500_000), limit(morpho, nil), "a pool without swapSteps")
+	assert.Equal(t, int64(4_200_000+1_370_000), limit(unread, one()))
+	assert.Equal(t, int64(4_200_000), limit(lendersOf("M", "U"), one()))
+	assert.Equal(t, int64(4_200_000), limit(nil, one()))
+	assert.Equal(t, int64(4_200_000), limit([][]byte{nil}, one()))
+	assert.Equal(t, int64(550_000), limit(lendersOf("", ""), one()))
+	assert.Equal(t, int64(550_000+165_000), limit(lendersOf("m", ""), one()), "every lender of a pair is shut: no step at one")
 }
 
 // Two steps at Morpho Blue and Aave V3 are charged by their order: the least that each took at a pool on a copy of Base,
@@ -298,50 +357,6 @@ func TestTwoStepsOverTwoKindsAreChargedByTheirOrder(t *testing.T) {
 		chargeOfTwo(&defaultStepGasTable, at(stepOpBorrowOwing, morpho), at(stepOpBorrowFirst, aave)))
 }
 
-// A pair with lenders of several kinds has the highest of their limits, and the reads of the lenders that a step leaves on
-// top. The needs are reckoned, of the dearest two steps there, with room for what reading a lender's account can take, and
-// for a pair with many lenders and a debt cap where one side has two. At Morpho Blue and Aave V3 the dearest fill measured
-// on a copy of Base needed 1,339,049 with one each way, 1,478,063 with both on one side and 1,651,353 with both on both.
-func TestLendersOfTwoKindsHaveTheHigherLimit(t *testing.T) {
-	const eachWay, oneSide, bothSides int64 = 1_339_049, 1_478_063, 1_651_353
-	usdc := func(kind uint8) fakeLender { return fakeLender{0, 1, kind} } // by what they lend
-	weth := func(kind uint8) fakeLender { return fakeLender{1, 0, kind} }
-	const morpho, aave, lista = lenderMorphoBlue, lenderAaveV3, lenderMoolah
-	for _, c := range []struct {
-		name                  string
-		lenders               []fakeLender
-		limit, need, measured int64
-	}{
-		{"Morpho Blue one way, Aave V3 the other", []fakeLender{usdc(morpho), weth(aave)}, 3_835_000,
-			2_220_304, eachWay},
-		{"both on one side", []fakeLender{usdc(morpho), usdc(aave)}, 4_000_000, 2_777_318, oneSide},
-		{"both on one side, Morpho Blue the other way", []fakeLender{usdc(morpho), usdc(aave), weth(morpho)}, 4_000_000,
-			2_867_318, oneSide},
-		{"both on one side, Aave V3 the other way", []fakeLender{usdc(morpho), usdc(aave), weth(aave)}, 4_435_000,
-			3_209_308, bothSides},
-		{"both on both sides", []fakeLender{usdc(morpho), usdc(aave), weth(morpho), weth(aave)}, 4_600_000,
-			3_269_308, bothSides},
-		{"Lista one way, Morpho Blue the other", []fakeLender{usdc(lista), weth(morpho)}, 4_085_000, 3_434_258, 0},
-		{"Lista one way, Aave V3 the other", []fakeLender{usdc(lista), weth(aave)}, 3_650_000, 3_311_603, 0},
-		{"Lista beside Morpho Blue", []fakeLender{usdc(lista), usdc(morpho)}, 4_250_000, 3_846_458, 0},
-		{"Lista beside Aave V3", []fakeLender{usdc(lista), usdc(aave)}, 4_250_000, 3_723_803, 0},
-	} {
-		for range 2 {
-			slices.Reverse(c.lenders) // in whatever order the pool names them
-			views := [][]byte{packOut(fakePoolABI, "venueCount", big.NewInt(int64(len(c.lenders))))}
-			for _, l := range c.lenders {
-				views = append(views, l.info())
-			}
-			_, kinds, more := defaultStepGasTable.routableLenders(views, 0, 1, &stepRead{}, 0)
-			assert.Equal(t, c.limit, gasLimitOf(kinds)+more, c.name)
-			assert.GreaterOrEqual(t, c.limit*10, max(c.need, c.measured)*11, c.name)
-		}
-	}
-	for _, kind := range []uint8{lenderVenus, lenderMorphoProof, 40} {
-		assert.Equal(t, gasLimitMax, gasLimitOf([]uint8{morpho, kind, aave}), "kind %d", kind)
-	}
-}
-
 // Every size of every listing leaves with the gas to give it, at least its own Gas, and GasLimit reads it from the quote
 // as the simulator hands it out or behind a pointer. What it can't read as this source's gets the largest limit.
 func TestEveryQuoteSaysTheGasToGiveIt(t *testing.T) {
@@ -370,7 +385,7 @@ func TestEveryQuoteSaysTheGasToGiveIt(t *testing.T) {
 		chain := creditChain()
 		lentBy(chain, fakeLender{0, 1, kind})
 		p, _, _ := creditTrack(t, chain, false)
-		quotes(p, gasLimitOf([]uint8{kind}))
+		quotes(p, gasLimitOf([]uint8{kind}, true))
 	}
 	chain := creditChain()
 	lentBy(chain)

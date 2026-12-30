@@ -234,7 +234,7 @@ func TestARouteThePoolsOwnTokensPayIsChargedLessThanALenders(t *testing.T) {
 						pt[0].ToBig(), nil)
 					require.NoError(t, err)
 					assert.Equal(t, want, res.Gas, "%s out, %s held", pt[1], held)
-					assert.Equal(t, SwapInfo{Routed: !covered, GasLimit: gasLimitOf([]uint8{c.kind})}, res.SwapInfo)
+					assert.Equal(t, SwapInfo{Routed: !covered, GasLimit: gasLimitOf([]uint8{c.kind}, true)}, res.SwapInfo)
 					assert.Equal(t, covered, k < credit.From[c.dir])
 				}
 			}

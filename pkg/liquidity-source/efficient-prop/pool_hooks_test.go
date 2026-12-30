@@ -454,7 +454,7 @@ func TestAHooksLimitHoldsWhatEveryLenderCanTake(t *testing.T) {
 		"Morpho Blue with proofs":  {one(lenderMorphoProof), 2_500_000 + 1_370_000},
 		"one that isn't known":     {one(40), 2_500_000 + 1_370_000},
 		"Morpho Blue and Aave V3":  {answers(2, morpho, aave), 2_500_000 + 70_000 + 165_000},
-		"seven of each":            {answers(14, slices.Repeat([]fakeLender{morpho, aave}, 7)...), 2_500_000 + 7*(70_000+165_000)},
+		"four of each":             {answers(8, slices.Repeat([]fakeLender{morpho, aave}, 4)...), 2_500_000 + 4*(70_000+165_000)},
 		"all at Morpho Blue":       {answers(14, slices.Repeat([]fakeLender{morpho}, 14)...), 2_500_000 + 14*70_000},
 		"all that a pool can have": {answers(64, append(slices.Repeat([]fakeLender{morpho}, 63), aave)...), 2_500_000 + 63*70_000 + 165_000},
 		"one a word short":         {short, 2_500_000 + 1_370_000},

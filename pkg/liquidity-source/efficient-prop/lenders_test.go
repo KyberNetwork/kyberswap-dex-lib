@@ -100,24 +100,27 @@ func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 	}{
 		{"Venus", []fakeLender{venus}, as, byVenus, 0},
 		{"Morpho Blue", []fakeLender{morpho}, as, byDefault, 0},
-		{"both", []fakeLender{venus, morpho}, as, byVenus, gasLimitMax + 1_370_000},
-		{"two at Morpho Blue, neither of which lends", []fakeLender{morpho, morpho}, as, byDefault, gasLimitMorpho + 165_000},
+		{"both", []fakeLender{venus, morpho}, as, byVenus, gasLimitMax + 1_370_000 + gasLimitSecond},
+		{"two at Morpho Blue, neither of which lends", []fakeLender{morpho, morpho}, as, byDefault,
+			twoAtMorpho + 165_000 + gasLimitSecond},
 		{"a kind nobody knows", []fakeLender{{0, 1, 40}}, as, byOther, 0},
 		{"a fenced Venus beside Morpho Blue", []fakeLender{venus, morpho}, answer("venueInfo0", flagged(venus, 1|2)),
-			byDefault, 0},
+			byDefault, twoAtMorpho + 1_370_000 + gasLimitSecond},
 		{"a retired Morpho Blue beside Venus", []fakeLender{venus, morpho}, answer("venueInfo1", flagged(morpho, 0)),
 			byVenus, 0},
 		{"one that takes the quote and lends the base", []fakeLender{{1, 0, 2}}, as, byVenus, 0},
-		{"Morpho Blue and Aave V3", []fakeLender{morpho, {0, 1, lenderAaveV3}}, as, lenderAaveV3, gasLimitAave + 600_000},
-		{"nine", slices.Repeat([]fakeLender{venus}, 9), as, byVenus, gasLimitMax + 8*1_370_000},
+		{"Morpho Blue and Aave V3", []fakeLender{morpho, {0, 1, lenderAaveV3}}, as, lenderAaveV3,
+			twoAtAave + 600_000 + gasLimitSecond},
+		{"nine", slices.Repeat([]fakeLender{venus}, 9), as, byVenus,
+			gasLimitMax + 8*1_370_000 + gasLimitSecond},
 		{"as many as a pool can have, the last the pair's own", append(slices.Repeat([]fakeLender{{0, 2, 2}}, 63), morpho),
 			as, byDefault, 0},
 		{"another pair's beside it", []fakeLender{{0, 2, lenderMoolah}, venus, {2, 1, 0}}, as, byVenus, 0},
 		{"a retired Moolah one beside it", []fakeLender{venus, moolah}, answer("venueInfo1", flagged(moolah, 0)), byVenus, 0},
 		{"a fenced Moolah one beside it", []fakeLender{venus, moolah}, answer("venueInfo1", flagged(moolah, 1|2)),
-			byVenus, 0},
+			byVenus, gasLimitMax + 1_370_000 + gasLimitSecond},
 		{"a Moolah one in bad debt beside it", []fakeLender{venus, moolah}, answer("venueInfo1", flagged(moolah, 1|64)),
-			byVenus, 0},
+			byVenus, gasLimitMax + 1_370_000 + gasLimitSecond},
 		{"credit mode 1", []fakeLender{venus}, view(func(v *DoorView) { v.CreditMode = 1 }), byVenus, 0},
 		{"a pair past the pool's first two tokens", []fakeLender{{0, 2, 2}}, view(func(v *DoorView) { v.QuoteIndex = 2 }),
 			byVenus, 0},
@@ -125,17 +128,22 @@ func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 			view(func(v *DoorView) { v.PairWord = big.NewInt(1<<8 | 1<<15) }), byVenus, 0},
 
 		{"Moolah alone", []fakeLender{moolah}, as, custody, gasLimitMax},
-		{"Moolah beside another", []fakeLender{venus, moolah}, as, custody, gasLimitMax + 1_370_000},
+		{"Moolah beside another", []fakeLender{venus, moolah}, as, custody, gasLimitMax + 1_370_000 + gasLimitSecond},
 		{"another pair's alone", []fakeLender{{0, 2, 2}}, as, custody, gasLimitOwn},
 		{"none", nil, as, custody, gasLimitOwn},
-		{"a fenced one alone", []fakeLender{venus}, answer("venueInfo0", flagged(venus, 1|2)), custody, gasLimitOwn},
+		{"a fenced one alone", []fakeLender{venus}, answer("venueInfo0", flagged(venus, 1|2)), custody,
+			gasLimitOwn + 1_370_000},
 		{"more than a pool can have", slices.Repeat([]fakeLender{venus}, 65), as, custody, gasLimitMax},
 		{"venueCount reverts", []fakeLender{venus}, answer("venueCount", nil), custody, gasLimitMax},
 		{"venueCount answers a word too many", []fakeLender{venus}, answer("venueCount", longer(count)), custody, gasLimitMax},
-		{"venueInfo reverts", []fakeLender{venus, venus}, answer("venueInfo1", nil), custody, gasLimitMax},
-		{"venueInfo answers a word short", []fakeLender{venus}, answer("venueInfo0", whole[:9*32]), custody, gasLimitMax},
-		{"venueInfo answers a word too many", []fakeLender{venus}, answer("venueInfo0", longer(whole)), custody, gasLimitMax},
-		{"venueInfo answers an index past a byte", []fakeLender{venus}, answer("venueInfo0", wide), custody, gasLimitMax},
+		{"venueInfo reverts", []fakeLender{venus, venus}, answer("venueInfo1", nil), custody,
+			gasLimitMax + 1_370_000},
+		{"venueInfo answers a word short", []fakeLender{venus}, answer("venueInfo0", whole[:9*32]), custody,
+			gasLimitMax + 1_370_000},
+		{"venueInfo answers a word too many", []fakeLender{venus}, answer("venueInfo0", longer(whole)), custody,
+			gasLimitMax + 1_370_000},
+		{"venueInfo answers an index past a byte", []fakeLender{venus}, answer("venueInfo0", wide), custody,
+			gasLimitMax + 1_370_000},
 
 		{"credit mode 3", []fakeLender{venus}, view(func(v *DoorView) { v.CreditMode = 3 }), unquoted, 0},
 	} {
@@ -151,7 +159,7 @@ func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
 					return
 				}
 				if c.limit == 0 {
-					c.limit = gasLimitOf([]uint8{c.want})
+					c.limit = gasLimitOf([]uint8{c.want}, true)
 				}
 				lent(t, p, c.want, c.limit)
 			})
@@ -181,13 +189,13 @@ func TestLendersOfLaunchedPools(t *testing.T) {
 	onEthereum, onBNB := stepGasOn(valueobject.ChainIDEthereum), stepGasOn(valueobject.ChainIDBSC)
 	gas, kinds, _ := onEthereum.routable(ethereum, 0, 1)
 	assert.Equal(t, int64(440_000), gas)
-	assert.Equal(t, gasLimitMorpho, gasLimitOf(kinds))
+	assert.Equal(t, twoAtMorpho, gasLimitOf(kinds, true))
 	gas, kinds, _ = onBNB.routable(bnb, 0, 1)
 	assert.Equal(t, gasVenus, gas)
-	assert.Equal(t, gasLimitMax, gasLimitOf(kinds))
+	assert.Equal(t, gasLimitMax, gasLimitOf(kinds, true))
 	gas, kinds, _ = onBNB.routable(bnb, 0, 2)
 	assert.Zero(t, gas, "no lender of a pair the pool does not borrow for")
-	assert.Equal(t, gasLimitOwn, gasLimitOf(kinds))
+	assert.Equal(t, gasLimitOwn, gasLimitOf(kinds, true))
 }
 
 // Where two lenders on one of the pool's pair ids may both give new loans, the front changes lender between two sizes it
@@ -225,7 +233,7 @@ func TestALenderAddedIsSeenAtTheNextRefresh(t *testing.T) {
 			lentBy(r.chain, fakeLender{0, 1, 2})
 			lent(t, r.refresh(1), lenderVenus, gasLimitMax)
 			lentBy(r.chain, fakeLender{0, 1, 2}, fakeLender{0, 1, lenderMoolah})
-			lent(t, r.refresh(1), noLender, gasLimitMax+readGasLimit(lenderVenus))
+			lent(t, r.refresh(1), noLender, gasLimitMax+readGasLimit(lenderVenus)+gasLimitSecond)
 		})
 	}
 }

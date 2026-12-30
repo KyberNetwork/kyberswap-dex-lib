@@ -5,8 +5,11 @@ import (
 	"math/big"
 	"slices"
 
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/goccy/go-json"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // Bit layout of pool.swapSteps(address tokenIn, address tokenOut, uint256 amountIn) -> uint256.
@@ -151,6 +154,8 @@ type swapStepPlan struct {
 	step1           stepDesc
 	step2           stepDesc
 	step1BoundIn    *big.Int // nil when 0
+	// ownRead is what the size costs where the pool pays it from its own tokens behind a lender's read (readStepPlans).
+	ownRead int64
 }
 
 // decodeSwapSteps strictly decodes a 32-byte swapSteps return word; returns ok == false on revert,
@@ -291,6 +296,24 @@ func readStepCaps(views [2][]byte) (c stepCaps) {
 		}
 	}
 	return c
+}
+
+// bound is the input at which the first of p's two steps ends, nil where it takes fewer.
+func (p swapStepPlan) bound() *big.Int {
+	if p.stepCount < 2 {
+		return nil
+	}
+	return p.step1BoundIn
+}
+
+// two is whether a swap can take two lender steps, one way or the other. A side that doesn't say can.
+func (c stepCaps) two() bool {
+	for dir, steps := range c.maxPoolSteps {
+		if !c.valid[dir] || steps > 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func (c stepCaps) matches(dir int, p swapStepPlan) bool {
@@ -495,9 +518,8 @@ func (g *stepGasTable) ownReadGas(kind uint8) int64 {
 }
 
 // gasForPlan prices a size the front routes through pool.swap. The tracker
-// prices direct custody before consulting the pool's step plan. ownRead is what a swap from the pool's own tokens costs
-// where it reads its lenders first (stepRead.ownRead).
-func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8, ownRead int64) int64 {
+// prices direct custody before consulting the pool's step plan.
+func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8) int64 {
 	if p.status != stepStatusFillable {
 		return 0
 	}
@@ -508,7 +530,7 @@ func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8, ownRead int64) 
 		if p.maxPoolSteps == 0 {
 			return g.ownRoute // no lender this side can use, so none is read
 		}
-		return ownRead
+		return p.ownRead
 	case stepPathLender:
 		// Use only lenders included in the limit for this pair.
 		if !slices.Contains(kinds, p.step1.kind) || (p.stepCount == 2 && !slices.Contains(kinds, p.step2.kind)) {
@@ -529,30 +551,36 @@ func (g *stepGasTable) gasForPlan(p swapStepPlan, kinds []uint8, ownRead int64) 
 	return 0
 }
 
-// gasLimitOf is a gas limit that holds any fill of a pair whose open lenders are of kinds, the highest of theirs. nil
-// where they aren't known.
+// gasLimitOf is a gas limit that holds any fill of a pair whose open lenders are of kinds, the highest of theirs, on a
+// pool whose swaps take one lender step at most, or two. nil where the lenders aren't known.
 // Every size of the side carries it: the front picks how it fills as the fill lands, and a loan, a payback or a second
 // step can come in between.
-func gasLimitOf(kinds []uint8) int64 {
+func gasLimitOf(kinds []uint8, two bool) int64 {
 	if kinds == nil {
-		return gasLimitMax
+		kinds = []uint8{lenderVenus}
 	}
 	limit := gasLimitOwn
 	for _, kind := range kinds {
-		of := gasLimitMax
-		switch _, as := lenderAs(kind); as {
-		case lenderMorphoBlue:
-			of = gasLimitMorpho
-		case lenderAaveV3:
-			of = gasLimitAave
-		case lenderMoolah:
-			of = gasLimitLista
-		case lenderAaveV4:
-			of = gasLimitOther
+		of := stepGasLimits(kind)
+		if two {
+			of[0] = of[1]
 		}
-		limit = max(limit, of)
+		limit = max(limit, of[0])
 	}
 	return limit
+}
+
+// stepGasLimits is that limit at a lender of kind, for one step and for two.
+func stepGasLimits(kind uint8) [2]int64 {
+	switch _, as := lenderAs(kind); as {
+	case lenderMorphoBlue:
+		return [2]int64{1_650_000, 2_500_000}
+	case lenderAaveV3:
+		return [2]int64{2_500_000, 2_900_000}
+	case lenderMoolah, lenderAaveV4:
+		return [2]int64{2_500_000, 4_500_000}
+	}
+	return [2]int64{4_200_000, gasLimitMax}
 }
 
 // readGasLimit is the most that reading a lender of kind which a fill doesn't use takes.
@@ -575,15 +603,14 @@ type stepRead struct {
 	venues     [2][maxLenders]stepVenue
 	incomplete [2]bool
 	twoLend    [2]bool // two lenders of one pair lend
-	// ownRead is what a swap from the pool's own tokens costs where it reads a lender first. It doesn't say which: the
-	// least of theirs counts, and the dearest there is where one can't be read or isn't known.
+	// ownRead is what a swap from the pool's own tokens costs where it reads a lender first and nothing tells which
+	// (readStepPlans): the least of theirs, and the dearest there is where one can't be read or isn't known.
 	ownRead [2]int64
 	// hooks is whether the pool has safety hooks. It is then charged as one that reads its lender: hookReads is whether its
 	// own swap in that direction is, though its plan names no read.
 	hooks     bool
 	hookReads [2]bool
-	// moreReads goes on top of the limit (routableLenders)
-	moreReads [2]int64
+	limit     [2]int64 // routableLenders
 	route     [2]int64
 	kinds     [2][]uint8
 }
@@ -614,8 +641,12 @@ func (sr *stepRead) calls(tokens [2]common.Address, points [2][]*big.Int) []call
 	return calls
 }
 
-// readStepPlans decodes stepRead.calls' answers by direction and size.
-func (sr *stepRead) readStepPlans(rets [][]byte, points [2][]*big.Int) (plans [2][]swapStepPlan, ok [2][]bool) {
+// readStepPlans decodes stepRead.calls' answers by direction and size. A size that the pool pays from its own tokens
+// behind a lender's read names no lender. The next larger one that takes a step does: where it first pays back a loan or
+// frees a pledge, it does so at the lender that was read. Where it first takes a loan the pool may have read another, and
+// the least of its lenders' reads counts (ownRead).
+func (sr *stepRead) readStepPlans(g *stepGasTable, rets [][]byte, points [2][]*big.Int) (plans [2][]swapStepPlan,
+	ok [2][]bool) {
 	k := 0
 	for dir := range points {
 		plans[dir] = make([]swapStepPlan, len(points[dir]))
@@ -633,6 +664,17 @@ func (sr *stepRead) readStepPlans(rets [][]byte, points [2][]*big.Int) (plans [2
 			}
 			k++
 		}
+		read := sr.ownRead[dir]
+		for i := len(plans[dir]) - 1; i >= 0; i-- {
+			p := &plans[dir][i]
+			if p.poolPath == stepPathLender {
+				read = sr.ownRead[dir]
+				if p.step1.op <= stepOpFreeZeroDebtPledge {
+					read = g.ownReadGas(p.step1.kind)
+				}
+			}
+			p.ownRead = read
+		}
 	}
 	return plans, ok
 }
@@ -641,9 +683,17 @@ func (sr *stepRead) readStepPlans(rets [][]byte, points [2][]*big.Int) (plans [2
 // between, whatever left them: the end of the pool's own tokens (from, Credit.From) and those of stepGaps
 // (Credit.StepGaps). A gap is asked about at its two ends and at two sizes a third apart between them, so the next is a
 // third as wide, or at most three times what the door refuses in it. At 1/128 of its middle it is narrow, and asked about
-// 1/256 to either side of that, which holds both ends. A refresh asks for maxGapSizes at most, whole gaps from the
-// smallest on.
-func gapSizes(run []Point, from int, stepGaps []int) (sizes []*big.Int) {
+// 1/256 to either side of that, which holds both ends. So is bound, where the pool now says that the first of two steps
+// ends (stepBounds, nil: it didn't), which finds that gap at once after a fill has moved it. A refresh asks for
+// maxGapSizes at most, bound's first and then whole gaps from the smallest on.
+func gapSizes(run []Point, from int, stepGaps []int, bound *big.Int) (sizes []*big.Int) {
+	beside := func(at *big.Int) []*big.Int {
+		off := new(big.Int).Rsh(at, 8)
+		return []*big.Int{new(big.Int).Sub(at, off), new(big.Int).Add(at, off)}
+	}
+	if bound != nil {
+		sizes = beside(bound)
+	}
 	for _, k := range append([]int{from}, stepGaps...) {
 		if k < 1 || k >= len(run) || run[k-1][0] == nil || run[k][0] == nil {
 			continue
@@ -651,9 +701,8 @@ func gapSizes(run []Point, from int, stepGaps []int) (sizes []*big.Int) {
 		lo, hi := run[k-1][0].ToBig(), run[k][0].ToBig()
 		width := new(big.Int).Sub(hi, lo)
 		mid := new(big.Int).Add(lo, new(big.Int).Rsh(width, 1))
-		off := new(big.Int).Rsh(mid, 8)
-		about := []*big.Int{new(big.Int).Sub(mid, off), new(big.Int).Add(mid, off)}
-		if width.Cmp(off.Lsh(off, 1)) > 0 {
+		about := beside(mid)
+		if width.Cmp(new(big.Int).Sub(about[1], about[0])) > 0 {
 			third := new(big.Int).Quo(width.Add(width, big.NewInt(2)), big.NewInt(3))
 			about = []*big.Int{lo, new(big.Int).Add(lo, third), new(big.Int).Sub(hi, third), hi}
 		}
@@ -662,4 +711,55 @@ func gapSizes(run []Point, from int, stepGaps []int) (sizes []*big.Int) {
 		}
 	}
 	return sizes
+}
+
+// stepsAt are the sizes at which a refresh's head read asks the pool's steps, by p's last state: at a pool whose swaps
+// take two, one in each direction, half way from the end of the ladder's last gap to its top. There the answer names where
+// the first step ends now, unless a fill since took more than half of that part.
+func stepsAt(p entity.Pool) (at [2]*big.Int) {
+	var last Extra
+	if p.Extra != "" {
+		_ = json.Unmarshal([]byte(p.Extra), &last)
+	}
+	c := last.Credit
+	if c == nil || !c.TwoSteps {
+		return at
+	}
+	for dir, run := range c.Ladders {
+		k := c.From[dir]
+		if c.StepGaps != nil {
+			k = max(k, slices.Max(append([]int{0}, c.StepGaps[dir]...)))
+		}
+		if k < 0 || k >= len(run) || run[k][0] == nil || run[len(run)-1][0] == nil {
+			continue
+		}
+		sum := new(big.Int).Add(run[k][0].ToBig(), run[len(run)-1][0].ToBig())
+		at[dir] = sum.Rsh(sum, 1)
+	}
+	return at
+}
+
+// stepAsks are the calls that ask the pool's steps at sizes at (stepsAt), and stepBounds what their answers name: the
+// input at which the first of two steps ends in each direction, nil where none does.
+func stepAsks(custody common.Address, tokens [2]common.Address, at [2]*big.Int) (calls []call) {
+	for dir, size := range at {
+		if size != nil {
+			calls = append(calls, call{abi: &poolABI, target: custody, method: "swapSteps",
+				params: []any{tokens[dir], tokens[1-dir], size}})
+		}
+	}
+	return calls
+}
+
+func stepBounds(rets [][]byte, at [2]*big.Int) (bounds [2]*big.Int) {
+	for dir, size := range at {
+		if size == nil || len(rets) == 0 {
+			continue
+		}
+		if p, ok := decodeSwapSteps(rets[0]); ok {
+			bounds[dir] = p.bound()
+		}
+		rets = rets[1:]
+	}
+	return bounds
 }

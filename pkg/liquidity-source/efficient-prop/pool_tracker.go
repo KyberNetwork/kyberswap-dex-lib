@@ -370,7 +370,7 @@ func (t *PoolTracker) GetNewPoolState(
 		}
 	}
 	view, balances, clock, tops := h.view, h.balances, h.clock, h.tops
-	if len(h.result) != headReads || !h.result[0] || !h.result[3] || !clock.valid() {
+	if len(h.result) < headReads || !h.result[0] || !h.result[3] || !clock.valid() {
 		return p, ErrInvalidState
 	}
 	block := h.block
@@ -481,7 +481,7 @@ func (t *PoolTracker) GetNewPoolState(
 					in, out = out, in
 				}
 				var charge int64
-				charge, steps.kinds[dir], steps.moreReads[dir] = t.stepGas.routableLenders(h.lenderViews, in, out, steps, dir)
+				charge, steps.kinds[dir], steps.limit[dir] = t.stepGas.routableLenders(h.lenderViews, in, out, steps, dir)
 				if caps.valid[dir] {
 					steps.route[dir] = charge
 				}
@@ -497,7 +497,7 @@ func (t *PoolTracker) GetNewPoolState(
 	var ask *askInputs
 	if quoted {
 		ask = &askInputs{view: v, tops: tops, rungs: h.rungs, reserves: reserves, credit: plan != nil, layout: layout,
-			lefts: lefts}
+			lefts: lefts, bounds: h.bounds}
 		ask.topsOK[0], ask.topsOK[1] = h.result[4], h.result[5]
 		points = h.prefetch.near(ask.sizes(t, sizingPool(p, h.ce.getGuide())))
 	}
@@ -551,16 +551,10 @@ func (t *PoolTracker) GetNewPoolState(
 		var from [2]int
 		if steps != nil {
 			gas := [2][2]int64{{t.stepGas.custody, steps.route[0]}, {t.stepGas.custody, steps.route[1]}}
-			var limit [2]int64
 			var stepGas [2][]int64
 			var stepGaps [2][]int
 			for dir := range points {
 				route, kinds := steps.route[dir], steps.kinds[dir]
-				limitKinds := kinds
-				if steps.incomplete[dir] {
-					limitKinds = nil
-				}
-				limit[dir] = gasLimitOf(limitKinds) + steps.moreReads[dir]
 				n := len(points[dir])
 				ok := make([]bool, n)
 				tiers := make([]uint8, n)
@@ -585,7 +579,7 @@ func (t *PoolTracker) GetNewPoolState(
 					} else if (route == 0 || steps.incomplete[dir]) && out.Cmp(reserves[1-dir]) > 0 {
 						continue
 					}
-					g := t.stepGas.gasForPlan(sp, kinds, steps.ownRead[dir])
+					g := t.stepGas.gasForPlan(sp, kinds)
 					if g <= 0 {
 						continue
 					}
@@ -651,10 +645,11 @@ func (t *PoolTracker) GetNewPoolState(
 			extra.Credit = &Credit{
 				Ladders:  extra.Ladders,
 				From:     from,
-				Limit:    &limit,
+				Limit:    &steps.limit,
 				Gas:      gas,
 				StepGas:  sgPtr,
 				StepGaps: gapsPtr,
+				TwoSteps: caps.two(),
 			}
 			extra.Ladders = [2][]Point{}
 		} else {
@@ -674,7 +669,7 @@ func (t *PoolTracker) GetNewPoolState(
 				}
 			}
 			if plan != nil {
-				route, kinds, more := t.stepGas.routable(h.lenderViews, v.BaseIndex, v.QuoteIndex)
+				route, _, limit := t.stepGas.routable(h.lenderViews, v.BaseIndex, v.QuoteIndex)
 				gas := [2][2]int64{{t.stepGas.custody, route}, {t.stepGas.custody, route}}
 				for dir, l := range extra.Ladders {
 					if route == 0 {
@@ -688,7 +683,6 @@ func (t *PoolTracker) GetNewPoolState(
 						}
 					}
 				}
-				limit := gasLimitOf(kinds) + more
 				extra.Credit = &Credit{Ladders: extra.Ladders, From: from, Limit: &[2]int64{limit, limit}, Gas: gas}
 				// a credit listing's ladders ride in Credit alone: a simulator that predates it quotes none
 				extra.Ladders = [2][]Point{}
@@ -739,9 +733,10 @@ func (t *PoolTracker) GetNewPoolState(
 	if v.Flags&flagLive != 0 {
 		p.Timestamp = int64(s.time)
 	}
-	// kept under the head's hash and the override's bytes, for a refresh that finds both again
+	// kept under the head's hash and the override's bytes, for a refresh that finds both again, but not where the node
+	// left out an answer of the pool or the front, which the next refresh asks for anew
 	if builder && h.ce != nil {
-		if approved, err := t.deskApproved(ctx, f, v.Desk); err == nil {
+		if approved, err := t.deskApproved(ctx, f, v.Desk); err == nil && (extra.Idle || poolKnown && h.rungs.ok) {
 			h.ce.setPriced(h.key, &pricedOut{extra: p.Extra, reserves: slices.Clone(p.Reserves),
 				blockNumber: p.BlockNumber, timestamp: p.Timestamp, desk: v.Desk, approved: approved})
 		}
@@ -758,6 +753,14 @@ func (t *PoolTracker) GetNewPoolState(
 			g := guide
 			if g == nil {
 				g = h.ce.getGuide()
+			}
+			// where the first of two steps ends, as this refresh found it at its own sizes
+			for dir, plans := range s.stepPlans {
+				for _, plan := range plans {
+					if bound := plan.bound(); bound != nil {
+						ask.bounds[dir] = bound
+					}
+				}
 			}
 			h.ce.setAsked(&nextAsk{sizes: ask.sizes(t, sizingPool(p, g)), plan: ask.credit, steps: steps != nil, view: v}, guide)
 		case mapped:
@@ -876,6 +879,10 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 		req.AddCall(&ethrpc.Call{ABI: poolABI, Target: custody.Hex(), Method: "swapSteps",
 			Params: []any{tokens[dir], tokens[1-dir], new(big.Int)}}, []any{new(*big.Int)})
 	}
+	at := stepsAt(p)
+	for _, c := range stepAsks(custody, tokens, at) {
+		req.AddCall(&ethrpc.Call{ABI: *c.abi, Target: c.target.Hex(), Method: c.method, Params: c.params}, []any{new(*big.Int)})
+	}
 	resp, err := t.cfg.tryHead(req)
 	if err != nil {
 		return h, err
@@ -888,6 +895,7 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 	if rets, bad := unpackResults("tryBlockAndAggregate", resp.RawResponse, len(req.Calls)); bad == nil {
 		h.poolViews, h.lenderViews = [3][]byte(rets[7:lendersAt]), rets[lendersAt:stepCapsAt]
 		h.stepCapViews = [2][]byte(rets[stepCapsAt:headReads])
+		h.bounds = stepBounds(rets[headReads:], at)
 	}
 	// a view of another layout refuses the front: it is never read as a listing never reserved
 	if len(h.result) > 0 && h.result[0] {
@@ -895,7 +903,7 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 			return h, err
 		}
 	}
-	if len(h.result) == headReads && h.result[6] {
+	if len(h.result) >= headReads && h.result[6] {
 		h.rungs = rungReadOf(words)
 	}
 	if resp.Request != nil && resp.Request.RawCallMsg.To != nil {
@@ -960,8 +968,8 @@ type askInputs struct {
 	reserves [2]*big.Int
 	credit   bool
 	layout   bool
-	// lefts are each direction's "left" (ladderLefts)
-	lefts [2]*big.Int
+	// lefts are each direction's "left" (ladderLefts), and bounds where the first of two lender steps ends (stepBounds)
+	lefts, bounds [2]*big.Int
 }
 
 // sizes are each direction's sizes to ask the door at on p's state: the shared ladder grid (probeSizes) and the
@@ -1015,7 +1023,7 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 					stepGaps = append(stepGaps, k)
 				}
 			}
-			sizes = append(endSizes(l, c.From[dir], a.reserves[1-dir]), gapSizes(l, c.From[dir], stepGaps)...)
+			sizes = append(endSizes(l, c.From[dir], a.reserves[1-dir]), gapSizes(l, c.From[dir], stepGaps, a.bounds[dir])...)
 		}
 		for _, size := range sizes {
 			if size.Sign() > 0 && size.Cmp(maxPointInput) < 0 {
@@ -1198,7 +1206,7 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door, front common.A
 		s.outputs, s.routed = classify(s.outputs, readPlans(rets[planned:stepped], points))
 	}
 	if steps != nil {
-		s.stepPlans, s.stepOK = steps.readStepPlans(rets[stepped:], points)
+		s.stepPlans, s.stepOK = steps.readStepPlans(&t.stepGas, rets[stepped:], points)
 	}
 	return s, nil
 }
@@ -1513,7 +1521,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 				if i < len(s.outputs[dir]) && s.outputs[dir][i] != nil &&
 					i < len(s.routed[dir]) && s.routed[dir][i] &&
 					i < len(s.stepOK[dir]) && s.stepOK[dir][i] {
-					if g := t.stepGas.gasForPlan(s.stepPlans[dir][i], steps.kinds[dir], steps.ownRead[dir]); g > 0 {
+					if g := t.stepGas.gasForPlan(s.stepPlans[dir][i], steps.kinds[dir]); g > 0 {
 						pinnedStepGas[dir][i] = g
 						continue
 					}
@@ -1627,7 +1635,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 		var laterPlans [2][]swapStepPlan
 		var laterOK [2][]bool
 		if steps != nil {
-			laterPlans, laterOK = steps.readStepPlans(rets[plannedEnd:], sized)
+			laterPlans, laterOK = steps.readStepPlans(&t.stepGas, rets[plannedEnd:], sized)
 		}
 		for dir := range 2 {
 			// a kept direction refused every size there: its pinned outputs stand, to its cap
@@ -1646,7 +1654,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 						stepFlipped[dir][i] = false
 						out = nil
 					} else {
-						gLater := t.stepGas.gasForPlan(laterPlans[dir][i], steps.kinds[dir], steps.ownRead[dir])
+						gLater := t.stepGas.gasForPlan(laterPlans[dir][i], steps.kinds[dir])
 						if gLater <= 0 {
 							hardFail[dir][i] = true
 							stepFlipped[dir][i] = false

@@ -756,6 +756,8 @@ type headRead struct {
 	poolViews    [3][]byte
 	lenderViews  [][]byte
 	stepCapViews [2][]byte
+	// bounds is where the first of two lender steps ends in each direction (stepBounds)
+	bounds [2]*big.Int
 	// ce is the listing's cache entry at the head the refresh read (nil: none), key the bytes of its override, and held
 	// what was priced under both before: the refresh then reads nothing more
 	ce   *headEntry
@@ -913,9 +915,9 @@ func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs
 	return at
 }
 
-// headReads is how many calls a head read makes (headCalls), lendersAt the place of the first of them that asks the
-// pool its lenders (count, then each of the first maxLenders), and stepCapsAt the two swapSteps(tokenIn, tokenOut, 0)
-// capability probes.
+// headReads is how many calls a head read makes (headCalls) before those of stepAsks, lendersAt the place of the first of
+// them that asks the pool its lenders (count, then each of the first maxLenders), and stepCapsAt the two
+// swapSteps(tokenIn, tokenOut, 0) capability probes.
 const (
 	lendersAt  = 10
 	stepCapsAt = lendersAt + 1 + maxLenders
@@ -925,7 +927,7 @@ const (
 // headCalls are a listing's head reads, in headRead's order: its pool's hooks, lenders, and swapSteps
 // capability headers are asked with everything else the refresh reads of the listing, in the same block.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
-	maxIn *big.Int) []call {
+	maxIn *big.Int, at [2]*big.Int) []call {
 	calls := []call{{abi: &frontABI, target: front, method: "doorView", params: []any{big.NewInt(int64(listing))}}}
 	for _, token := range tokens {
 		calls = append(calls, call{abi: &abi.Erc20ABI, target: token, method: "balanceOf", params: []any{custody}})
@@ -946,7 +948,7 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 		calls = append(calls, call{abi: &poolABI, target: custody, method: "swapSteps",
 			params: []any{tokens[dir], tokens[1-dir], new(big.Int)}})
 	}
-	return calls
+	return append(calls, stepAsks(custody, tokens, at)...)
 }
 
 // readBuilderHead is the head read of a listing of a front read through /state (f, a builder chain's), in three steps:
@@ -1022,8 +1024,8 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 				guess = planHead(front, se, prev.guessAt(hd), answers, rule, clk)
 				if guess.ahead {
 					var askErr error
-					ask, askErr = t.askHead(front, door, se, tokens, maxIn, mc, hd.number, guess, ce.getNext(), rule,
-						clk)
+					ask, askErr = t.askHead(front, door, se, tokens, maxIn, stepsAt(sizingPool(p, ce.getGuide())), mc, hd.number,
+						guess, ce.getNext(), rule, clk)
 					if askErr == nil {
 						askErr = t.send(ctx, ask.batch)
 					}
@@ -1092,8 +1094,8 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	if ask != nil {
 		hp.o, o = guess.o, guess.o
 	} else {
-		if ask, err = t.askHead(front, door, se, tokens, maxIn, multicall, h.block, hp, ce.getNext(), rule,
-			clk); err != nil {
+		if ask, err = t.askHead(front, door, se, tokens, maxIn, stepsAt(sizingPool(p, ce.getGuide())), multicall, h.block, hp,
+			ce.getNext(), rule, clk); err != nil {
 			return h, o, false, err
 		}
 		if err := t.send(ctx, ask.batch); err != nil {
@@ -1218,6 +1220,7 @@ type headAsk struct {
 	head, slotsAt, asked int
 	again                call
 	againHolder          any
+	stepsAt              [2]*big.Int // the sizes stepAsks asked
 	own                  *multiRead
 	pf                   *prefetch
 	batch                []rpc.BatchElem
@@ -1228,11 +1231,11 @@ type headAsk struct {
 // and where the plan is ahead and the listing's last quoted refresh named its next sizes (next), the door's quotes
 // (and plans) at them in the same read and each window sample at them beside it, in parts of maxCalls calls (askAll).
 func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens [2]common.Address, maxIn *big.Int,
-	multicall common.Address, block *big.Int, hp headPlan, next *nextAsk, rule deskRule,
+	stepsAt [2]*big.Int, multicall common.Address, block *big.Int, hp headPlan, next *nextAsk, rule deskRule,
 	clk builderClock) (*headAsk, error) {
 	o := hp.o
-	ha := &headAsk{multicall: multicall}
-	calls := headCalls(front, door, se.Listing, tokens, common.HexToAddress(se.Custody), maxIn)
+	ha := &headAsk{multicall: multicall, stepsAt: stepsAt}
+	calls := headCalls(front, door, se.Listing, tokens, common.HexToAddress(se.Custody), maxIn, ha.stepsAt)
 	ha.head = len(calls)
 	calls = append(calls, blockCalls(multicall, o)...)
 	ha.slotsAt = len(calls)
@@ -1306,6 +1309,7 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 	h.rungs = unpackRungRead(rets[6])
 	h.poolViews, h.lenderViews = [3][]byte(rets[7:lendersAt]), rets[lendersAt:stepCapsAt]
 	h.stepCapViews = [2][]byte(rets[stepCapsAt:headReads])
+	h.bounds = stepBounds(rets[headReads:head], ha.stepsAt)
 	blockRets := rets[head:ha.slotsAt]
 	h.msOK = hp.msOK && o.precompile && len(blockRets) > 2 &&
 		readsPrecompile(blockRets[2], o.msAnswered, o.precompileMs)

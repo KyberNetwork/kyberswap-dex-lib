@@ -93,6 +93,8 @@ type Credit struct {
 	// StepGaps, when set, lists interior ladder indices k (0 < k < len(Ladders[dir])) whose span (k-1, k) must not be
 	// interpolated: a size between was left out or its output fell, or the lenders' steps change (collectStepRun).
 	StepGaps *[2][]int `json:"stepGaps,omitempty"`
+	// TwoSteps is whether a swap of the pool can take two lender steps: the next refresh then asks where the first ends.
+	TwoSteps bool `json:"twoSteps,omitempty"`
 }
 
 // validAt reports whether route finding quotes the state at unix millisecond now. On a front read through /state
