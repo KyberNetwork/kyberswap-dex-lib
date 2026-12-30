@@ -19,25 +19,29 @@ on:
         type: string
 
 jobs:
-  release:
+  # Only computes the version: the repository rules stop GITHUB_TOKEN from creating tags.
+  version:
     uses: KyberNetwork/public-workflows/.github/workflows/release.yaml@08eacd51b7793a91b8808f3ed1ece9780813ac21 # v1.0.0
     permissions:
-      contents: write
+      contents: write # required by its tag job even though create_tag skips it
     with:
       service: ${{ github.event.repository.name }}
       version_bump: ${{ inputs.version_bump }}
       version: ${{ inputs.version }}
+      create_tag: false
 
-  # Tags created with GITHUB_TOKEN do not trigger pr-bump-go-mod.yaml, so chain it here.
-  bump:
-    needs: release
-    uses: KyberNetwork/public-workflows/.github/workflows/pr-bump-go-mod.yaml@08eacd51b7793a91b8808f3ed1ece9780813ac21 # v1.0.0
-    permissions:
-      contents: read
-    with:
-      repos: '["aggregator-encoding", "pool-service", "router-service", "onchain-price-service", "zap-service", "kyberswap-dex-lib-private"]'
-      version: ${{ needs.release.outputs.version }}
-    secrets:
-      bump-token: ${{ secrets.GH_PAT }}
-      gpg-private-key: ${{ secrets.GPG_PRIVATE }}
-      gpg-fingerprint: ${{ secrets.GPG_PUBLIC }}
+  # A tag created with GH_PAT also triggers pr-bump-go-mod.yaml.
+  release:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
+        with:
+          name: ${{ github.event.repository.name }} ${{ env.VERSION }}
+          tag_name: ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          token: ${{ secrets.GH_PAT }}
+          generate_release_notes: true
