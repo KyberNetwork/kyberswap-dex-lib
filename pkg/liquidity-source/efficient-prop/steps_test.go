@@ -707,7 +707,7 @@ func TestDirectionalHeadersAndLoanSizes(t *testing.T) {
 				for dir := range 2 {
 					require.Positive(t, c.From[dir])
 					require.NotEmpty(t, c.Ladders[dir])
-					assert.Equal(t, gasCustody, c.StepGas[dir][0])
+					assert.Equal(t, onEthereum.custody, c.StepGas[dir][0])
 					wantLoan := dir != special || mode == "independent" || mode == "duplicate lenders"
 					assert.Equal(t, wantLoan, c.From[dir] < len(c.Ladders[dir]))
 					limit := gasLimitMax
@@ -725,7 +725,7 @@ func TestDirectionalHeadersAndLoanSizes(t *testing.T) {
 					case wantLoan:
 						assert.Equal(t, gasVenus1StepBorrowFirst, res.Gas)
 					default:
-						assert.Equal(t, gasCustody, res.Gas)
+						assert.Equal(t, onEthereum.custody, res.Gas)
 					}
 					inverse, err := sim.CalcAmountIn(pool.CalcAmountInParams{
 						TokenIn: tokens[dir], TokenAmountOut: *res.TokenAmountOut,
@@ -1047,7 +1047,7 @@ func TestOneStepGasWithCapabilityBitOnly(t *testing.T) {
 					assert.Equal(t, res.Gas, in.Gas)
 					assert.Equal(t, res.SwapInfo, in.SwapInfo)
 					if k < from {
-						assert.Equal(t, gasCustody, res.Gas)
+						assert.Equal(t, onEthereum.custody, res.Gas)
 						assert.Equal(t, SwapInfo{Routed: false, GasLimit: limit}, res.SwapInfo)
 					} else {
 						assert.Equal(t, wantGas, res.Gas)
@@ -1074,7 +1074,7 @@ func TestOneStepGasWithCapabilityBitOnly(t *testing.T) {
 		from := c.From[0]
 		require.Greater(t, from, 0)
 		require.Less(t, from, len(c.StepGas[0]))
-		assert.Equal(t, gasCustody, c.StepGas[0][from-1])
+		assert.Equal(t, onEthereum.custody, c.StepGas[0][from-1])
 		assert.Equal(t, onEthereum.ownRoute, c.StepGas[0][from])
 	})
 
@@ -1193,7 +1193,7 @@ func TestLoansAboveALendersLeastAreQuoted(t *testing.T) {
 				assert.False(t, x > own && x <= least, "a refused size at %d", x)
 				if k < from {
 					assert.LessOrEqual(t, x, own)
-					assert.Equal(t, map[bool]int64{true: gasCustody, false: onEthereum.ownRoute}[cheapFill], c.StepGas[0][k])
+					assert.Equal(t, map[bool]int64{true: onEthereum.custody, false: onEthereum.ownRoute}[cheapFill], c.StepGas[0][k])
 				} else {
 					assert.Equal(t, gasLista1StepBorrowFirst, c.StepGas[0][k])
 				}
@@ -1528,7 +1528,7 @@ func TestMultiLenderSingleDirectionUnlockStrict(t *testing.T) {
 	assert.ElementsMatch(t, []uint8{0, lenderVenus}, kinds)
 
 	g, kinds = routableLenders([][]byte{count, morphoA, moolahB}, 0, 1, multi, 0)
-	assert.Equal(t, gasOther, g, "the dearest of the two")
+	assert.Equal(t, gasLista1StepFreePledge, g, "the dearest of the two")
 	assert.Equal(t, []uint8{0, lenderMoolah}, kinds)
 	assert.Equal(t, gasOwnRoute, multi.ownRead[0], "the least of the two")
 	assert.False(t, multi.incomplete[0])
@@ -1674,39 +1674,39 @@ func TestEveryChargeByItsLiteral(t *testing.T) {
 		one           [5]int64 // by the step's operation, from 1
 		flat, ownRead int64    // ownRead at Morpho Blue: the pool's own swap, as without a read
 	}
-	aaves := charges{[5]int64{745_000, 710_000, 715_000, 775_000, 695_000}, 695_000, 430_000}
+	aaves := charges{[5]int64{748_033, 712_921, 717_111, 779_838, 698_560}, 698_560, 461_928}
 	kinds := map[uint8]charges{
-		morpho: {[5]int64{440_000, 440_000, 410_000, 480_000, 475_000}, 410_000, 230_000},
+		morpho: {[5]int64{442_935, 441_874, 411_359, 480_357, 479_362}, 411_359, 232_749},
 		aave:   aaves,
 		aaveV4: aaves, // as Aave V3
-		venus:  {[5]int64{1_340_000, 1_270_000, 1_280_000, 1_720_000, 1_495_000}, 1_270_000, 800_000},
-		lista:  {[5]int64{730_000, 690_000, 675_000, 800_000, 750_000}, 695_000, 440_000},
+		venus:  {[5]int64{1_340_042, 1_274_309, 1_283_895, 1_723_784, 1_498_078}, 1_274_309, 814_876},
+		lista:  {[5]int64{731_383, 693_472, 675_801, 802_812, 752_596}, 675_801, 441_688},
 	}
 	two := map[[4]uint8]int64{ // the first lender and its operation, then the second. Any other pair: the dearer and 115,000
-		{venus, 2, venus, 4}: 2_435_000, {venus, 3, venus, 4}: 2_575_000, {venus, 3, venus, 5}: 2_465_000,
-		{venus, 2, venus, 5}: 2_120_000, {aave, 2, aave, 4}: 1_195_000, {aave, 3, aave, 4}: 1_340_000,
-		{morpho, 2, morpho, 4}: 795_000, {morpho, 3, morpho, 4}: 840_000,
-		{morpho, 2, aave, 4}: 1_025_000, {morpho, 3, aave, 4}: 1_115_000, {morpho, 4, aave, 4}: 1_155_000,
-		{aave, 2, morpho, 4}: 945_000, {aave, 3, morpho, 4}: 955_000, {aave, 4, morpho, 4}: 1_215_000,
-		{morpho, 2, aave, 2}: 875_000, {aave, 2, morpho, 2}: 880_000,
+		{venus, 2, venus, 4}: 2_435_470, {venus, 3, venus, 4}: 2_577_008, {venus, 3, venus, 5}: 2_465_807,
+		{venus, 2, venus, 5}: 2_121_266, {aave, 2, aave, 4}: 1_199_092, {aave, 3, aave, 4}: 1_341_941,
+		{morpho, 2, morpho, 4}: 795_631, {morpho, 3, morpho, 4}: 840_251,
+		{morpho, 2, aave, 4}: 1_025_321, {morpho, 3, aave, 4}: 1_115_268, {morpho, 4, aave, 4}: 1_156_735,
+		{aave, 2, morpho, 4}: 949_513, {aave, 3, morpho, 4}: 955_414, {aave, 4, morpho, 4}: 1_218_318,
+		{morpho, 2, aave, 2}: 875_210, {aave, 2, morpho, 2}: 882_028,
 	}
 	ethereum := map[[4]uint8]int64{
-		{morpho, 2, morpho, 1}: 670_000, {morpho, 2, morpho, 2}: 680_000, {morpho, 2, morpho, 3}: 635_000,
-		{morpho, 3, morpho, 3}: 615_000, {morpho, 4, morpho, 4}: 920_000, {morpho, 5, morpho, 5}: 920_000,
-		{morpho, 4, morpho, 5}: 940_000, {morpho, 5, morpho, 4}: 895_000, {morpho, 2, morpho, 4}: 790_000,
-		{morpho, 3, morpho, 4}: 805_000, {morpho, 3, morpho, 5}: 815_000, {morpho, 2, morpho, 5}: 745_000,
+		{morpho, 2, morpho, 1}: 673_559, {morpho, 2, morpho, 2}: 681_092, {morpho, 2, morpho, 3}: 636_970,
+		{morpho, 3, morpho, 3}: 615_511, {morpho, 4, morpho, 4}: 923_167, {morpho, 5, morpho, 5}: 921_332,
+		{morpho, 4, morpho, 5}: 944_915, {morpho, 5, morpho, 4}: 899_903, {morpho, 2, morpho, 4}: 790_698,
+		{morpho, 3, morpho, 4}: 807_716, {morpho, 3, morpho, 5}: 817_680, {morpho, 2, morpho, 5}: 746_968,
 	}
-	assert.Equal(t, [2]int64{110_000, 50_000}, [2]int64{gasPlain, gasFeeDoor}, "no credit mode, and a fee door's part")
+	assert.Equal(t, [2]int64{111_500, 50_260}, [2]int64{gasPlain, gasFeeDoor}, "no credit mode, and a fee door's part")
 	for _, c := range []struct {
 		chain            valueobject.ChainID
 		straight, routed int64 // from the pool's own tokens
 	}{
-		{valueobject.ChainIDBSC, 125_000, 230_000}, {valueobject.ChainIDBase, 150_000, 230_000},
-		{valueobject.ChainIDArbitrumOne, 125_000, 230_000}, {valueobject.ChainIDRobinhood, 125_000, 230_000},
-		{valueobject.ChainIDEthereum, 125_000, 275_000}, // last: its own figures at Morpho Blue
+		{valueobject.ChainIDBSC, 131_450, 232_749}, {valueobject.ChainIDBase, 154_699, 232_749},
+		{valueobject.ChainIDArbitrumOne, 131_450, 232_749}, {valueobject.ChainIDRobinhood, 131_450, 232_749},
+		{valueobject.ChainIDEthereum, 138_167, 276_288}, // last: its own figures at Morpho Blue
 	} {
 		if c.chain == valueobject.ChainIDEthereum {
-			kinds[morpho] = charges{[5]int64{495_000, 495_000, 440_000, 560_000, 570_000}, 440_000, 275_000}
+			kinds[morpho] = charges{[5]int64{495_096, 498_372, 443_173, 563_693, 574_501}, 443_173, 276_288}
 			maps.Copy(two, ethereum)
 		}
 		g := stepGasOn(c.chain)
@@ -1738,15 +1738,15 @@ func TestEveryChargeByItsLiteral(t *testing.T) {
 func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	step := func(op, kind, id uint8) stepDesc { return stepDesc{op, kind, id} }
 	type figures struct{ flat, first, cross, ownRead, oneStep, twoSteps, readLimit int64 }
-	morpho := figures{410_000, 480_000, 795_000, 230_000, 1_650_000, twoAtMorpho, 165_000}
-	aaveV3 := figures{695_000, 775_000, 1_195_000, 430_000, 2_500_000, twoAtAave, 600_000}
-	aaveV4 := figures{695_000, 775_000, 775_000 + 115_000, 430_000, 2_500_000, 4_500_000, 850_000}
-	venus := figures{1_270_000, 1_720_000, 2_435_000, 800_000, 4_200_000, 5_650_000, 1_370_000}
+	morpho := figures{411_359, 480_357, 795_631, 232_749, 1_650_000, twoAtMorpho, 165_000}
+	aaveV3 := figures{698_560, 779_838, 1_199_092, 461_928, 2_500_000, twoAtAave, 600_000}
+	aaveV4 := figures{698_560, 779_838, 779_838 + 115_000, 461_928, 2_500_000, 4_500_000, 850_000}
+	venus := figures{1_274_309, 1_723_784, 2_435_470, 814_876, 4_200_000, 5_650_000, 1_370_000}
 	proof := morpho // Morpho Blue's cost, and the dearest limits
 	proof.oneStep, proof.twoSteps, proof.readLimit = venus.oneStep, venus.twoSteps, venus.readLimit
 	for kind, want := range map[uint8]figures{
 		lenderMorphoBlue: morpho,
-		lenderMoolah:     {695_000, 800_000, 800_000 + 115_000, 440_000, 2_500_000, twoAtLista, 850_000},
+		lenderMoolah:     {675_801, 802_812, 802_812 + 115_000, 441_688, 2_500_000, twoAtLista, 850_000},
 		4:                proof,
 		lenderAaveV3:     aaveV3, 7: aaveV3, 15: aaveV3,
 		16: aaveV4, 23: aaveV4,
@@ -1847,7 +1847,7 @@ func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 	for k, pt := range bid {
 		switch {
 		case pt[0].Uint64() <= 2e18:
-			assert.Equal(t, gasCustody, c.StepGas[0][k])
+			assert.Equal(t, onEthereum.custody, c.StepGas[0][k])
 		case pt[0].Uint64() <= uint64(bound):
 			assert.Equal(t, gasAave1StepRepayFull, c.StepGas[0][k])
 		default:
@@ -1988,7 +1988,7 @@ func TestTwoStepCrossingEndToEnd(t *testing.T) {
 		// Custody point: custody gas, Routed=false, with the same GasLimit, as the front picks the class when it lands.
 		resCust, err := calc(sim, weth, usdc, bid[0][0].ToBig(), nil)
 		require.NoError(t, err)
-		assert.Equal(t, gasCustody, resCust.Gas)
+		assert.Equal(t, onEthereum.custody, resCust.Gas)
 		assert.Equal(t, SwapInfo{Routed: false, GasLimit: twoAtMorpho}, resCust.SwapInfo)
 
 		// 1-step point: 1-step gas, Routed=true.
@@ -2022,7 +2022,7 @@ func TestTwoStepCrossingEndToEnd(t *testing.T) {
 		require.NotEmpty(t, ask)
 		resAsk, err := calc(sim, usdc, weth, ask[0][0].ToBig(), nil)
 		require.NoError(t, err)
-		assert.Equal(t, gasCustody, resAsk.Gas)
+		assert.Equal(t, onEthereum.custody, resAsk.Gas)
 		assert.Equal(t, SwapInfo{Routed: false, GasLimit: twoAtMorpho}, resAsk.SwapInfo)
 
 		// CalcAmountIn across custody, 1-step, step-edge gap, 2-step, and partial fill!
@@ -2190,12 +2190,12 @@ func TestAPairsLendersAreReadWhereverTheyStand(t *testing.T) {
 		backKind, loanKind    uint8
 		wholeBack, first, two int64
 	}{
-		{"14, the pair's past the eighth", 14, 9, 12, morpho, aave, 495_000, 775_000, 1_025_000},
-		{"the same, the other way round", 14, 12, 9, aave, morpho, 710_000, 560_000, 945_000},
-		{"14, the pair's first", 14, 0, 1, morpho, aave, 495_000, 775_000, 1_025_000},
-		{"64, one of the pair's last", 64, 63, 2, aave, morpho, 710_000, 560_000, 945_000},
-		{"no other", 2, 0, 1, morpho, aave, 495_000, 775_000, 1_025_000},
-		{"no other, the other way round", 2, 0, 1, aave, morpho, 710_000, 560_000, 945_000},
+		{"14, the pair's past the eighth", 14, 9, 12, morpho, aave, 498_372, 779_838, 1_025_321},
+		{"the same, the other way round", 14, 12, 9, aave, morpho, 712_921, 563_693, 949_513},
+		{"14, the pair's first", 14, 0, 1, morpho, aave, 498_372, 779_838, 1_025_321},
+		{"64, one of the pair's last", 64, 63, 2, aave, morpho, 712_921, 563_693, 949_513},
+		{"no other", 2, 0, 1, morpho, aave, 498_372, 779_838, 1_025_321},
+		{"no other, the other way round", 2, 0, 1, aave, morpho, 712_921, 563_693, 949_513},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			lenders := make([]fakeLender, c.lenders)
@@ -2229,7 +2229,7 @@ func TestAPairsLendersAreReadWhereverTheyStand(t *testing.T) {
 				want := c.first
 				switch x := p[0].Uint64(); {
 				case x <= 2e18:
-					want = gasCustody
+					want = onEthereum.custody
 				case x <= 3e18:
 					want = c.wholeBack
 				case x <= 4e18:
@@ -2563,7 +2563,7 @@ func TestTheLeastOfSeveralLendersReadsIsCharged(t *testing.T) {
 		"Morpho Blue and Aave V3":     {[]uint8{morpho, aave}, gasOwnRoute},
 		"Aave V3 and Venus":           {[]uint8{aave, lenderVenus}, gasAaveOwnRead},
 		"Aave V3 and Venus's 24":      {[]uint8{aave, 24}, gasAaveOwnRead},
-		"Aave V3's 7 and Lista":       {[]uint8{7, lenderMoolah}, gasAaveOwnRead},
+		"Aave V3's 7 and Lista":       {[]uint8{7, lenderMoolah}, gasListaOwnRead},
 		"Lista and Venus's 31":        {[]uint8{lenderMoolah, 31}, gasListaOwnRead},
 		"Morpho Blue and one unknown": {[]uint8{morpho, 40}, gasVenusOwnRead},
 		"Aave V3 and Euler":           {[]uint8{aave, 32}, gasVenusOwnRead},
@@ -2731,7 +2731,7 @@ func TestVenusTwoStepCrossingDefaultTable(t *testing.T) {
 		assert.Equal(t, gasLimitMax, si.GasLimit)
 		switch {
 		case pt[0].Uint64() <= 2e18:
-			assert.Equal(t, gasCustody, res.Gas)
+			assert.Equal(t, onEthereum.custody, res.Gas)
 			assert.False(t, si.Routed)
 			sawCustody = true
 		case pt[0].Uint64() <= uint64(bound):
@@ -3121,11 +3121,11 @@ func TestCalcAmountInPartialFillFallsBackFromNarrowTwoStepRegime(t *testing.T) {
 
 func TestMorphoTwoStepMeasuredRowsDefaultTable(t *testing.T) {
 	kinds := []uint8{lenderMorphoBlue}
-	one := map[uint8]int64{1: 495_000, 2: 495_000, 3: 440_000, 4: 560_000, 5: 570_000}
+	one := map[uint8]int64{1: 495_096, 2: 498_372, 3: 443_173, 4: 563_693, 5: 574_501}
 	rows := map[[2]uint8]int64{
-		{2, 1}: 670_000, {2, 2}: 680_000, {2, 3}: 635_000, {3, 3}: 615_000,
-		{4, 4}: 920_000, {5, 5}: 920_000, {4, 5}: 940_000, {5, 4}: 895_000,
-		{2, 4}: 790_000, {3, 4}: 805_000, {3, 5}: 815_000, {2, 5}: 745_000,
+		{2, 1}: 673_559, {2, 2}: 681_092, {2, 3}: 636_970, {3, 3}: 615_511,
+		{4, 4}: 923_167, {5, 5}: 921_332, {4, 5}: 944_915, {5, 4}: 899_903,
+		{2, 4}: 790_698, {3, 4}: 807_716, {3, 5}: 817_680, {2, 5}: 746_968,
 	}
 	for first := uint8(1); first <= stepOpMax; first++ {
 		for second := uint8(1); second <= stepOpMax; second++ {
@@ -3209,7 +3209,7 @@ func TestMorphoTwoStepMeasuredRowsDefaultTable(t *testing.T) {
 				assert.Equal(t, twoAtMorpho, si.GasLimit, "dir %d GasLimit", dir)
 				switch {
 				case pt[0].Uint64() <= cfg.cust:
-					assert.Equal(t, gasCustody, res.Gas)
+					assert.Equal(t, onEthereum.custody, res.Gas)
 					assert.False(t, si.Routed)
 					sawCust = true
 				case pt[0].Uint64() <= cfg.bnd:
@@ -3245,14 +3245,14 @@ func TestMorphoTwoStepMeasuredRowsDefaultTable(t *testing.T) {
 			op1, op2 uint8
 			wantGas  int64
 		}{
-			{"borrow first + borrow first", stepOpBorrowFirst, stepOpBorrowFirst, 920_000},
-			{"borrow owing + borrow owing", stepOpBorrowOwing, stepOpBorrowOwing, 920_000},
-			{"repay whole + repay whole", stepOpRepayFullAndFree, stepOpRepayFullAndFree, 680_000},
-			{"repay whole + repay partial", stepOpRepayFullAndFree, stepOpRepayPartial, 670_000},
-			{"first + further", stepOpBorrowFirst, stepOpBorrowOwing, 940_000},
-			{"further + first", stepOpBorrowOwing, stepOpBorrowFirst, 895_000},
-			{"release + repay whole", stepOpFreeZeroDebtPledge, stepOpRepayFullAndFree, 495_000 + 115_000},
-			{"partial + repay whole", stepOpRepayPartial, stepOpRepayFullAndFree, 495_000 + 115_000},
+			{"borrow first + borrow first", stepOpBorrowFirst, stepOpBorrowFirst, 923_167},
+			{"borrow owing + borrow owing", stepOpBorrowOwing, stepOpBorrowOwing, 921_332},
+			{"repay whole + repay whole", stepOpRepayFullAndFree, stepOpRepayFullAndFree, 681_092},
+			{"repay whole + repay partial", stepOpRepayFullAndFree, stepOpRepayPartial, 673_559},
+			{"first + further", stepOpBorrowFirst, stepOpBorrowOwing, 944_915},
+			{"further + first", stepOpBorrowOwing, stepOpBorrowFirst, 899_903},
+			{"release + repay whole", stepOpFreeZeroDebtPledge, stepOpRepayFullAndFree, 498_372 + 115_000},
+			{"partial + repay whole", stepOpRepayPartial, stepOpRepayFullAndFree, 498_372 + 115_000},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ch := creditChain()
@@ -3407,7 +3407,7 @@ func TestFencedLenderSteps(t *testing.T) {
 			limit = gasLimitOwn + readGasLimit(lenderMorphoBlue) + readGasLimit(lenderVenus) + gasLimitSecond
 		}
 		assert.Equal(t, limit, c.Limit[0])
-		assert.Equal(t, gasCustody, c.StepGas[0][0])
+		assert.Equal(t, onEthereum.custody, c.StepGas[0][0])
 		assert.Equal(t, len(c.Ladders[0]), c.From[0])
 		if allFenced {
 			assert.Zero(t, c.Gas[0][1])

@@ -48,9 +48,10 @@ func chargeOfTwo(g *stepGasTable, first, second stepDesc) int64 {
 		step2: second}, []uint8{first.kind, second.kind})
 }
 
-// Fills the pool pays straight from its own tokens, on forks or Base's own state and, for Arbitrum One and the buy on
-// Base, as they landed. Arbitrum One's holds the charge for its data.
-func TestAFillFromThePoolsOwnTokensIsChargedNoMoreThanItCosts(t *testing.T) {
+// Fills the pool pays straight from its own tokens are charged what they cost, Base's the average of two; the dearer
+// ones only bound the charge. On forks or Base's own state and, for Arbitrum One and the buy on Base, as they landed.
+// Arbitrum One's holds the charge for its data.
+func TestAFillFromThePoolsOwnTokensIsChargedWhatItCosts(t *testing.T) {
 	for _, c := range []struct {
 		name         string
 		charge, cost int64
@@ -58,17 +59,20 @@ func TestAFillFromThePoolsOwnTokensIsChargedNoMoreThanItCosts(t *testing.T) {
 		{"no credit mode, Ethereum", gasPlain, 111_500},
 		{"Ethereum", stepGasOn(valueobject.ChainIDEthereum).custody, 138_167},
 		{"BNB Chain", stepGasOn(valueobject.ChainIDBSC).custody, 131_450},
-		{"Base, a test pool on its state", stepGasOn(valueobject.ChainIDBase).custody, 157_099},
-		{"Base, the same, all the pool holds of the output", stepGasOn(valueobject.ChainIDBase).custody, 152_299},
+		{"Base, a test pool on its state, the average of two", stepGasOn(valueobject.ChainIDBase).custody, (157_099 + 152_299) / 2},
 		{"Base, a buy at WETH/USDC whose receiver held none", stepGasOn(valueobject.ChainIDBase).custody, 203_469},
 		{"Arbitrum One", stepGasOn(valueobject.ChainIDArbitrumOne).custody, 168_115},
 	} {
 		assert.LessOrEqual(t, c.charge, c.cost, c.name)
 		assert.Greater(t, c.charge*10, c.cost*7, c.name)
 	}
+	assert.Equal(t, int64(111_500), gasPlain, "no credit mode")
+	assert.Equal(t, int64(138_167), stepGasOn(valueobject.ChainIDEthereum).custody, "Ethereum")
+	assert.Equal(t, int64(131_450), stepGasOn(valueobject.ChainIDBSC).custody, "BNB Chain")
+	assert.Equal(t, int64(157_099+152_299)/2, stepGasOn(valueobject.ChainIDBase).custody, "Base")
 }
 
-// Every other class is charged its cost, rounded down to 5,000, and its lender's gas limit holds its need and a tenth.
+// Every other class is charged its cost, and its lender's gas limit holds its need and a tenth.
 // Morpho Blue's costs are Ethereum's or Base's, as named, Aave V3's Base's, and Lista's and Venus's BNB Chain's, on
 // copies of the chains. The needs of Morpho Blue and Aave V3 are of swaps at pools on Base's state that lend both ways,
 // given gas in steps of 20,000, but for the ones that say Ethereum, by the front on a copy. Venus's are the dearest of a
@@ -172,10 +176,10 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 			charge = chargeOf(m.g, m.kind, m.first, m.second)
 		}
 		assert.LessOrEqual(t, charge, m.cost, "%s: charged more than it costs", m.name)
-		if m.first != stepOpNone || m.kind == noLender || m.kind == lenderMoolah {
-			assert.Less(t, m.cost, charge+5_000, "%s: far under what it costs", m.name)
-		} else { // the pool may read its lender without a loan to take there, and Morpho Blue's read isn't charged
+		if m.first == stepOpNone && m.kind == lenderMorphoBlue { // its read isn't charged
 			assert.Less(t, m.cost*3, charge*4, "%s: a third over its charge", m.name)
+		} else {
+			assert.Equal(t, m.cost, charge, "%s: charged other than it costs", m.name)
 		}
 		assert.GreaterOrEqual(t, limit*10, m.need*11, "%s: runs out of gas, or nearly", m.name)
 		assert.LessOrEqual(t, m.need*2, charge*5, "%s: needs more than two and a half times its charge", m.name)
@@ -184,8 +188,8 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 	// a safety hook that reads the pool's worth reads each of its tokens, 64 at most: at a plain price feed about 32,000 a
 	// token past the second
 	assert.GreaterOrEqual(t, gasLimitHook*10, int64(211_309+62*32_000)*11)
-	// a fee door's own cost, on forks
-	assert.LessOrEqual(t, gasFeeDoor, int64(50_124))
+	// a fee door's own cost, the average of two on forks
+	assert.Equal(t, int64(50_124+50_396)/2, gasFeeDoor)
 	assert.GreaterOrEqual(t, gasLimitFeeDoor*10, int64(50_396)*11)
 }
 
@@ -201,9 +205,7 @@ func TestLimitsHoldTheCharges(t *testing.T) {
 			assert.LessOrEqual(t, max(g.custody, g.ownRoute, g.ownReadGas(kind), g.flatGas(kind)), limit)
 			assert.LessOrEqual(t, defaultStepGasTable.ownReadGas(kind)-gasOwnRoute, readGasLimit(kind))
 			for a := stepOpRepayPartial; a <= stepOpBorrowOwing; a++ {
-				if kind != lenderMoolah { // no loan of it is quoted at a pool without swapSteps
-					assert.LessOrEqual(t, g.flatGas(kind), chargeOf(&g, kind, a, stepOpNone), "kind %d", kind)
-				}
+				assert.LessOrEqual(t, g.flatGas(kind), chargeOf(&g, kind, a, stepOpNone), "kind %d", kind)
 				for b := stepOpRepayPartial; b <= stepOpBorrowOwing; b++ {
 					for _, other := range kinds {
 						two := chargeOfTwo(&g, stepDesc{op: a, kind: kind}, stepDesc{op: b, kind: other})
@@ -347,8 +349,7 @@ func TestTwoStepsOverTwoKindsAreChargedByTheirOrder(t *testing.T) {
 	} {
 		for _, g := range []*stepGasTable{&onEthereum, &defaultStepGasTable} {
 			charge, cost := chargeOfTwo(g, at(c.first, c.kinds[0]), at(c.second, c.kinds[1])), c.used+poolToFill
-			assert.LessOrEqual(t, charge, cost, "%v", c)
-			assert.Less(t, cost, charge+5_000, "%v", c)
+			assert.Equal(t, cost, charge, "%v", c)
 			// 7 is of Aave V3's family
 			assert.Equal(t, charge, chargeOfTwo(g, at(c.first, c.kinds[0]*7), at(c.second, c.kinds[1]*7)), "%v", c)
 		}

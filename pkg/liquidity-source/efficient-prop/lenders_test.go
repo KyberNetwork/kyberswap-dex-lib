@@ -188,7 +188,7 @@ func TestLendersOfLaunchedPools(t *testing.T) {
 			"0xa968163f0a57b400000", "0x0"))
 	onEthereum, onBNB := stepGasOn(valueobject.ChainIDEthereum), stepGasOn(valueobject.ChainIDBSC)
 	gas, kinds, _ := onEthereum.routable(ethereum, 0, 1)
-	assert.Equal(t, int64(440_000), gas)
+	assert.Equal(t, int64(443_173), gas)
 	assert.Equal(t, twoAtMorpho, gasLimitOf(kinds, true))
 	gas, kinds, _ = onBNB.routable(bnb, 0, 1)
 	assert.Equal(t, gasVenus, gas)

@@ -29,12 +29,12 @@ const (
 
 	// What a fill costs (stepGasTable), here from the pool's own tokens and through a lender at a pool without swapSteps;
 	// steps.go has a lender's by operation, and what differs on Ethereum and Base.
-	gasPlain    int64 = 110_000   // straight, on a listing without a credit mode
-	gasCustody  int64 = 125_000   // straight, on one with
-	gasOwnRoute int64 = 230_000   // by the pool's own swap
-	gasRoute    int64 = 410_000   // Morpho Blue
-	gasOther    int64 = 695_000   // Aave V3 and V4, and Lista
-	gasVenus    int64 = 1_270_000 // Venus, and a lender that isn't known (lenderAs)
+	gasPlain    int64 = 111_500   // straight, on a listing without a credit mode
+	gasCustody  int64 = 131_450   // straight, on one with
+	gasOwnRoute int64 = 232_749   // by the pool's own swap
+	gasRoute    int64 = 411_359   // Morpho Blue
+	gasOther    int64 = 698_560   // Aave V3 and V4
+	gasVenus    int64 = 1_274_309 // Venus, and a lender that isn't known (lenderAs)
 
 	// What a fill has to be given (gasLimitOf): what its dearest call needs in hand, and more. steps.go has a lender's by
 	// how many of its steps a swap can take (stepGasLimits), gas_test.go what was measured and what is reckoned.
@@ -43,7 +43,7 @@ const (
 	gasLimitMax    int64 = 5_650_000 // two steps at Venus, or at a lender or a list that isn't known
 
 	// A fee door, in a fill's cost and in its limit.
-	gasFeeDoor      int64 = 50_000
+	gasFeeDoor      int64 = 50_260
 	gasLimitFeeDoor int64 = 60_000
 
 	// On top of the limit alone (limitOver), reckoned on the high side. On a fork a first safety hook took 211,309, and

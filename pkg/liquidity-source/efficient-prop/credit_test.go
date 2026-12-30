@@ -144,7 +144,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	assert.ErrorIs(t, err, ErrCreditStep)
 	res, err := calc(sim, usdc, weth, e.Credit.Ladders[1][0][0].ToBig(), nil)
 	require.NoError(t, err)
-	assert.Equal(t, gasCustody, res.Gas, "the quote in, inside the custody")
+	assert.Equal(t, onEthereum.custody, res.Gas, "the quote in, inside the custody")
 	limits := sim.CalculateLimit()
 	assert.Equal(t, bid[from-1][1].ToBig(), limits[sim.limitKey(1)], "the shared limit is the custody's last point")
 
@@ -194,7 +194,7 @@ func TestCreditModeThreeIsNotQuoted(t *testing.T) {
 // pool pays straight, the routed ones are charged its lender's, whatever the balance covers.
 func TestARouteThePoolsOwnTokensPayIsChargedLessThanALenders(t *testing.T) {
 	g := stepGasOn(valueobject.ChainIDEthereum)
-	const ownRoute int64 = 275_000
+	const ownRoute int64 = 276_288
 	for _, c := range []struct {
 		name   string
 		dir    int
