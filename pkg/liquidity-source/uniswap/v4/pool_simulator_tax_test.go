@@ -287,3 +287,15 @@ func TestTaxedPool_MetaBuyTaxed(t *testing.T) {
 	assert.True(t, sim.GetMetaInfo(taxPoolUSDC, taxPoolMPendle).(PoolMetaInfo).BuyTaxed)
 	assert.False(t, sim.GetMetaInfo(taxPoolMPendle, taxPoolUSDC).(PoolMetaInfo).BuyTaxed)
 }
+
+// The meta marks a taxed input, so the encoder settles before swapping. A buy tax alone counts: the
+// probe may have been unable to run the sell.
+func TestTaxedPool_MetaInputTaxed(t *testing.T) {
+	t.Parallel()
+	for _, taxInfo := range []string{mPendleTaxed, `{"token":"` + taxPoolMPendle + `","buyTax":"100","pv":2}`} {
+		sim := taxPool(t, taxInfo)
+		assert.True(t, sim.GetMetaInfo(taxPoolMPendle, taxPoolUSDC).(PoolMetaInfo).InputTaxed)
+		assert.False(t, sim.GetMetaInfo(taxPoolUSDC, taxPoolMPendle).(PoolMetaInfo).InputTaxed)
+	}
+	assert.False(t, taxPool(t, "").GetMetaInfo(taxPoolMPendle, taxPoolUSDC).(PoolMetaInfo).InputTaxed)
+}
