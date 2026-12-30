@@ -1,6 +1,7 @@
 package efficientprop
 
 import (
+	"fmt"
 	"math/big"
 	"math/rand"
 	"slices"
@@ -249,10 +250,15 @@ func (s contractLadderSpec) asked(t *testing.T) (ask *askInputs, ep entity.Pool,
 // buildCurve runs the real PoolTracker askInputs.sizes grid against s and constructs curve.
 func (s contractLadderSpec) buildCurve(t *testing.T) (curve, []Point, []*big.Int, []*uint256.Int) {
 	t.Helper()
-	edges, rates := s.activeEdges()
 	ask, ep, dir := s.asked(t)
-	fillable := ask.tops[dir].FillableAmountIn
-	sizes := ask.sizes(&PoolTracker{}, ep)[dir]
+	return s.curveOf(t, ask.tops[dir].FillableAmountIn, ask.sizes(&PoolTracker{}, ep)[dir])
+}
+
+// curveOf is the curve of a refresh that asks s at sizes.
+func (s contractLadderSpec) curveOf(t *testing.T, fillable *big.Int, sizes []*big.Int) (curve, []Point, []*big.Int,
+	[]*uint256.Int) {
+	t.Helper()
+	edges, rates := s.activeEdges()
 	var pts []Point
 	for _, sz := range sizes {
 		u, o := s.eval(sz)
@@ -504,6 +510,65 @@ func TestCurveNeverOverquotesContractLadder_Property(t *testing.T) {
 		}
 	}
 	require.Greater(t, totalChecked, 10_000)
+}
+
+// Without a lender every price is a level's, whose ends the front's words say. Once a side has a ladder, its least size, its
+// levels' ends and middles and its depth are asked, without the grid, and the state quotes the walk as closely, with a price
+// band or none.
+func TestASideWithoutALenderIsAskedAtItsLevels(t *testing.T) {
+	rng := rand.New(rand.NewSource(1230))
+	checked, most, grid := 0, 0.0, 0.0
+	for trial := range 60 {
+		side := qhSide{m: uint64(64 + rng.Intn(448)), x: uint64(rng.Intn(3)), tier: uint64(rng.Intn(8)),
+			rungs: uint64(1 + rng.Intn(16)), stepM: uint64(rng.Intn(8)), stepX: uint64(rng.Intn(4))}
+		spec := contractLadderSpec{bid: trial%2 == 0, inDec: 18, outDec: 6, baseExp: 12, quoteExp: 4, unitExp: 15,
+			mantissa: uint64(2_000_000_000_001 + rng.Int63n(2_000_000_000_000)), c: uint64(rng.Intn(500)),
+			stepPpm: []uint8{1, 2, 5, 10}[rng.Intn(4)], high: qhHigh(side, qhSide{m: 100, rungs: 1})}
+		if !spec.bid {
+			spec.inDec, spec.outDec, spec.high = 6, 18, qhHigh(qhSide{m: 100, rungs: 1}, side)
+		}
+		if trial%3 == 0 { // held to a price a little off the levels
+			anchor := new(big.Int).Mul(new(big.Int).SetUint64(spec.mantissa), tenTo(spec.unitExp))
+			ppm := int64(ladderPPM - 50 - rng.Intn(2_000))
+			if !spec.bid {
+				ppm = 2*ladderPPM - ppm
+			}
+			spec.lim = anchor.Mul(anchor, big.NewInt(ppm)).Quo(anchor, big.NewInt(ladderPPM))
+		}
+		swept, pts, edges, rates := spec.buildCurve(t)
+		ask, ep, dir := spec.asked(t)
+		var last Extra
+		last.Ladders[dir] = pts
+		b, err := json.Marshal(last)
+		require.NoError(t, err)
+		ep.Extra = string(b)
+		ask.rungs.settings = new(big.Int).Lsh(big.NewInt(1_000|3<<18), 160)
+		sizes := ask.sizes(&PoolTracker{}, ep)[dir]
+		require.LessOrEqual(t, len(sizes), 2*len(edges)+3, "trial %d", trial)
+		cv, pts, _, _ := spec.curveOf(t, ask.tops[dir].FillableAmountIn, sizes)
+		var inputs []*big.Int
+		for _, e := range edges {
+			inputs = append(inputs, new(big.Int).Sub(e, big.NewInt(1)), e, new(big.Int).Add(e, big.NewInt(1)))
+		}
+		for range 300 {
+			inputs = append(inputs, new(big.Int).Add(new(big.Int).Rand(rng, edges[len(edges)-1]), big.NewInt(1)))
+		}
+		checked += assertNeverOverquotesAndBoundedGap(t, fmt.Sprintf("trial %d", trial), spec, cv, pts, edges, rates, inputs)
+		for _, x := range inputs {
+			var got uint256.Int
+			_, want := spec.eval(x)
+			if cv.quote(uint256.MustFromBig(x), &got) != nil || swept.quote(uint256.MustFromBig(x), new(uint256.Int)) != nil {
+				continue
+			}
+			most = max(most, 1-got.Float64()/uint256.MustFromBig(want).Float64())
+			if swept.quote(uint256.MustFromBig(x), &got) == nil {
+				grid = max(grid, 1-got.Float64()/uint256.MustFromBig(want).Float64())
+			}
+		}
+	}
+	require.Greater(t, checked, 5_000)
+	t.Logf("at most %.3f parts in a million under the walk, %.3f with the grid", most*1e6, grid*1e6)
+	assert.LessOrEqual(t, most, grid*1.1)
 }
 
 // The first span of a routed regime is quoted on its chord: a route takes its fee on the whole amount, so the step

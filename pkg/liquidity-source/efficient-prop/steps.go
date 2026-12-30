@@ -154,7 +154,7 @@ type swapStepPlan struct {
 	step1           stepDesc
 	step2           stepDesc
 	step1BoundIn    *big.Int // nil when 0
-	// ownRead is what the size costs where the pool pays it from its own tokens behind a lender's read (readStepPlans).
+	// ownRead is what the size costs where the pool pays it from its own tokens behind a lender's read (ownReads).
 	ownRead int64
 }
 
@@ -604,7 +604,7 @@ type stepRead struct {
 	incomplete [2]bool
 	twoLend    [2]bool // two lenders of one pair lend
 	// ownRead is what a swap from the pool's own tokens costs where it reads a lender first and nothing tells which
-	// (readStepPlans): the least of theirs, and the dearest there is where one can't be read or isn't known.
+	// (ownReads): the least of theirs, and the dearest there is where one can't be read or isn't known.
 	ownRead [2]int64
 	// hooks is whether the pool has safety hooks. It is then charged as one that reads its lender: hookReads is whether its
 	// own swap in that direction is, though its plan names no read.
@@ -641,10 +641,25 @@ func (sr *stepRead) calls(tokens [2]common.Address, points [2][]*big.Int) []call
 	return calls
 }
 
-// readStepPlans decodes stepRead.calls' answers by direction and size. A size that the pool pays from its own tokens
-// behind a lender's read names no lender. The next larger one that takes a step does: where it first pays back a loan or
-// frees a pledge, it does so at the lender that was read. Where it first takes a loan the pool may have read another, and
-// the least of its lenders' reads counts (ownRead).
+// ownReads gives each of direction dir's plans, by ascending size, its ownRead. A size that the pool pays from its own
+// tokens behind a lender's read names no lender. The next larger one that takes a step does: where it first pays back a
+// loan or frees a pledge, it does so at the lender that was read. Where it first takes a loan the pool may have read
+// another, and the least of its lenders' reads counts.
+func (sr *stepRead) ownReads(g *stepGasTable, dir int, plans []swapStepPlan) {
+	read := sr.ownRead[dir]
+	for i := len(plans) - 1; i >= 0; i-- {
+		p := &plans[i]
+		if p.poolPath == stepPathLender {
+			read = sr.ownRead[dir]
+			if p.step1.op <= stepOpFreeZeroDebtPledge {
+				read = g.ownReadGas(p.step1.kind)
+			}
+		}
+		p.ownRead = read
+	}
+}
+
+// readStepPlans decodes stepRead.calls' answers by direction and size.
 func (sr *stepRead) readStepPlans(g *stepGasTable, rets [][]byte, points [2][]*big.Int) (plans [2][]swapStepPlan,
 	ok [2][]bool) {
 	k := 0
@@ -664,17 +679,7 @@ func (sr *stepRead) readStepPlans(g *stepGasTable, rets [][]byte, points [2][]*b
 			}
 			k++
 		}
-		read := sr.ownRead[dir]
-		for i := len(plans[dir]) - 1; i >= 0; i-- {
-			p := &plans[dir][i]
-			if p.poolPath == stepPathLender {
-				read = sr.ownRead[dir]
-				if p.step1.op <= stepOpFreeZeroDebtPledge {
-					read = g.ownReadGas(p.step1.kind)
-				}
-			}
-			p.ownRead = read
-		}
+		sr.ownReads(g, dir, plans[dir])
 	}
 	return plans, ok
 }

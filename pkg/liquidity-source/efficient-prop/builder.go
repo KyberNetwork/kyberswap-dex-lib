@@ -763,9 +763,6 @@ type headRead struct {
 	ce   *headEntry
 	key  string
 	held *pricedOut
-	// sourceIds is the listing's source ids word (record word 10) as the facts batch read it at block, nil where it
-	// was not read: sourcesApproved takes it in place of a read of its own
-	sourceIds *big.Int
 	// targetMs is the time of the answer's target block, ms, where the read is ahead (0: none): its beacon slot's
 	// second on Ethereum, the head's milliseconds plus one block on a chain with no beacon slot
 	targetMs uint64
@@ -774,25 +771,25 @@ type headRead struct {
 	msOK bool
 	// deskLive is whether the listing's desk is live at the head (listingSlots.live)
 	deskLive bool
-	// headSec is the head's second as the facts read it (0: not read), and entries the entries of the listing's
-	// source ids read with them (builderFacts.entries)
+	// headSec is the head's second as the facts, or on a front read at the head this read, read it (0: not read), baseMs
+	// BaseTime's reading there, and entries the entries of the listing's source ids read with the facts
+	// (builderFacts.entries)
 	headSec uint64
+	baseMs  *big.Int
 	entries map[uint32]*big.Int
 	// prefetch is the door's answers the head read asked ahead (nil: none asked)
 	prefetch *prefetch
 }
 
-// prefetch is the door's answers a refresh's head read asked ahead under its override, at the sizes the listing's
-// last quoted refresh named for this one (nextAsk): in the head read (own), the target block's time and number (block)
-// and the door's quote at each size, then where plan its plan at each (asked); beside it, in the same batch, the same
-// at each sample the listing's window may take (at, each one's answers in samples, nil where the node refused it).
-// The calls are the pinned read's and the window's own, in the same block on the same override, so their answers are
-// those reads': probe and sampleWindow take them where every size they ask was asked, and read as they would where
-// one was not.
+// prefetch is what a refresh's head read asked ahead under its override, at the sizes the listing's last quoted refresh
+// named for this one (nextAsk): in the head read (own), the target block's time and number (block) and what is asked of
+// the sizes there (first, answered by asked); beside it, in the same batch, the same at each sample the listing's window
+// may take (at, each one's answers in samples, nil where the node refused it). The calls are the
+// pinned read's and the window's own, in the same block on the same override, so their answers are those reads': probe
+// and sampleWindow take them where all they ask was asked, and read as they would where it was not. On a front read at the
+// head the pinned read asks the samples beside itself (probe).
 type prefetch struct {
-	sizes [2][]*big.Int
-	plan  bool
-	steps bool
+	first asks
 	block [][]byte
 	asked [][]byte
 	at    []override
@@ -801,20 +798,22 @@ type prefetch struct {
 	samples [][][]byte
 }
 
-// near is the sizes pf asked where each of points, those the refresh draws, is within 1/2048 of one asked and each asked
-// of one drawn, else points: a move of the price moves the sizes at the levels' ends and at a side's own by as much, and
-// a side is asked 1/1024 under its end (underDepth). The two may differ in number: where the depth goes up, the last
-// ladder's top is drawn beside the new one.
-func (pf *prefetch) near(points [2][]*big.Int) [2][]*big.Int {
+// near is what pf asked at the state's block where each of the sizes the refresh draws (drawn) is within 1/2048 of one
+// asked and each asked of one drawn, else drawn: a move of the price moves the sizes at the levels' ends and at a side's
+// own by as much, and a side is asked 1/1024 under its end (underDepth). The two may differ in number: where the depth
+// goes up, the last ladder's top is drawn beside the new one.
+func (pf *prefetch) near(drawn asks) asks {
 	if pf == nil {
-		return points
+		return drawn
 	}
-	for dir := range points {
-		if !eachNear(points[dir], pf.sizes[dir]) || !eachNear(pf.sizes[dir], points[dir]) {
-			return points
+	for k := range drawn {
+		for dir := range 2 {
+			if !eachNear(drawn[k][dir], pf.first[k][dir]) || !eachNear(pf.first[k][dir], drawn[k][dir]) {
+				return drawn
+			}
 		}
 	}
-	return pf.sizes
+	return pf.first
 }
 
 // eachNear is whether each of sizes is within 1/2048 of one of of's (ascending).
@@ -828,31 +827,18 @@ func eachNear(sizes, of []*big.Int) bool {
 	})
 }
 
-func prefetchPasses(plan, steps bool) int {
-	passes := 1
-	if plan {
-		passes++
-	}
-	if steps {
-		passes++
-	}
-	return passes
-}
-
-// answers are pf's answers of the pinned read's door calls at points: each size's quote, then where plan each size's
-// plan, then where steps each size's swapSteps. ok is false where pf asked not every size or missed a wanted pass.
-func (pf *prefetch) answers(points [2][]*big.Int, plan, steps bool) ([][]byte, bool) {
-	if pf == nil || plan && !pf.plan || steps && !pf.steps {
+// answers are pf's answers of the pinned read's calls (want); not ok where one was not asked.
+func (pf *prefetch) answers(want asks) ([][]byte, bool) {
+	if pf == nil {
 		return nil, false
 	}
-	return pickRets(pf.asked, pf.sizes, points, prefetchPasses(pf.plan, pf.steps), prefetchPasses(plan, steps))
+	return pf.first.pick(pf.asked, want)
 }
 
-// sample is pf's answers of window sample o at sized, as sampleWindow asks them: its block reads (blockCalls), then
-// each size's quote, then where plan each size's plan, then where steps each size's swapSteps. ok is false where pf
-// did not ask o, the node refused it, or a size or pass was not asked.
-func (pf *prefetch) sample(multicall common.Address, o override, sized [2][]*big.Int, plan, steps bool) ([][]byte, bool) {
-	if pf == nil || plan && !pf.plan || steps && !pf.steps {
+// sample is pf's answers of window sample o, as sampleWindow asks it: its block reads (blockCalls), then want's calls. ok
+// is false where pf did not ask o or one of them, or the node refused it.
+func (pf *prefetch) sample(multicall common.Address, o override, want asks) ([][]byte, bool) {
+	if pf == nil {
 		return nil, false
 	}
 	k := slices.Index(pf.at, o)
@@ -860,36 +846,29 @@ func (pf *prefetch) sample(multicall common.Address, o override, sized [2][]*big
 		return nil, false
 	}
 	head, rets := len(blockCalls(multicall, o)), pf.samples[k]
-	picked, ok := pickRets(rets[head:], pf.sizes, sized, prefetchPasses(pf.plan, pf.steps), prefetchPasses(plan, steps))
-	if !ok {
-		return nil, false
-	}
-	return append(slices.Clone(rets[:head]), picked...), true
+	picked, ok := pf.first.pick(rets[head:], want)
+	return append(slices.Clone(rets[:head]), picked...), ok
 }
 
-// pickRets is, of rets, the answers of per-size calls at sizes (each direction's ascending and distinct: hasPasses
-// sequential passes over all sizes of both directions), those at points for the first wantPasses passes. ok is false
-// where a size of points is not among sizes or wantPasses > hasPasses.
-func pickRets(rets [][]byte, sizes, points [2][]*big.Int, hasPasses, wantPasses int) ([][]byte, bool) {
-	n := len(sizes[0]) + len(sizes[1])
-	if len(rets) != hasPasses*n || wantPasses > hasPasses {
-		return nil, false
-	}
-	out := make([][]byte, 0, wantPasses*(len(points[0])+len(points[1])))
-	for pass := range wantPasses {
-		off := pass * n
-		for dir := range 2 {
-			for _, size := range points[dir] {
-				i, found := slices.BinarySearchFunc(sizes[dir], size, (*big.Int).Cmp)
-				if !found {
-					return nil, false
-				}
-				out = append(out, rets[off+i])
-			}
-			off += len(sizes[dir])
+// askSamples adds to batch what pf asks at each of its samples, and read takes the answers.
+func (t *PoolTracker) askSamples(batch []rpc.BatchElem, pf *prefetch, multicall, door common.Address,
+	tokens [2]common.Address, plan *planRead, steps *stepRead, block *big.Int) (_ []rpc.BatchElem, err error) {
+	calls := pf.first.calls(door, tokens, plan, steps)
+	pf.reads = make([]*multiRead, len(pf.at))
+	for k, at := range pf.at {
+		own := t.cfg.blockCalls(multicall, at)
+		if pf.reads[k], batch, err = t.askAll(batch, multicall, own, 0, len(own), calls, block, at); err != nil {
+			return nil, err
 		}
 	}
-	return out, true
+	return batch, nil
+}
+
+func (pf *prefetch) read(batch []rpc.BatchElem) {
+	pf.samples = make([][][]byte, len(pf.at))
+	for k, r := range pf.reads {
+		pf.samples[k], _ = r.answers(batch)
+	}
 }
 
 // askedWindow are the samples a window of the listing may take at o (builderWindow), read before the word under o is:
@@ -903,31 +882,21 @@ func askedWindow(v DoorView, o override, clk builderClock, allowanceMs, targetMs
 		}
 		v.Word = w.SetBit(w, 4, 1)
 	}
-	w := builderWindow(v, pinned{number: o.number}, o, clk, allowanceMs, targetMs, carried)
-	var at []override
-	for _, os := range w.at {
-		for _, o := range os {
-			if !slices.Contains(at, o) {
-				at = append(at, o)
-			}
-		}
-	}
-	return at
+	return builderWindow(v, pinned{number: o.number}, o, clk, allowanceMs, targetMs, carried).samples()
 }
 
-// headReads is how many calls a head read makes (headCalls) before those of stepAsks, lendersAt the place of the first of
-// them that asks the pool its lenders (count, then each of the first maxLenders), and stepCapsAt the two
-// swapSteps(tokenIn, tokenOut, 0) capability probes.
+// stepCapsAt is the place in a head read (headCalls) of the two swapSteps(tokenIn, tokenOut, 0) capability probes, and
+// lendersAt that of the first of those that ask the pool its lenders (count, then each of the first ones), which those of
+// stepAsks follow, its last.
 const (
-	lendersAt  = 10
-	stepCapsAt = lendersAt + 1 + maxLenders
-	headReads  = stepCapsAt + 2
+	stepCapsAt = 10
+	lendersAt  = stepCapsAt + 2
 )
 
-// headCalls are a listing's head reads, in headRead's order: its pool's hooks, lenders, and swapSteps
-// capability headers are asked with everything else the refresh reads of the listing, in the same block.
+// headCalls are a listing's head reads, in headRead's order: its pool's hooks, swapSteps capability headers and first
+// lenders are asked with everything else the refresh reads of the listing, in the same block.
 func headCalls(front, door common.Address, listing uint32, tokens [2]common.Address, custody common.Address,
-	maxIn *big.Int, at [2]*big.Int) []call {
+	maxIn *big.Int, lenders int, at [2]*big.Int) []call {
 	calls := []call{{abi: &frontABI, target: front, method: "doorView", params: []any{big.NewInt(int64(listing))}}}
 	for _, token := range tokens {
 		calls = append(calls, call{abi: &abi.Erc20ABI, target: token, method: "balanceOf", params: []any{custody}})
@@ -938,15 +907,16 @@ func headCalls(front, door common.Address, listing uint32, tokens [2]common.Addr
 			params: []any{tokens[dir], tokens[1-dir], maxIn}})
 	}
 	calls = append(calls, rungCall(front, listing))
-	for _, view := range []string{"poolCodeVersion", "complianceConfig", "safetyHooks", "venueCount"} {
+	for _, view := range []string{"poolCodeVersion", "complianceConfig", "safetyHooks"} {
 		calls = append(calls, call{abi: &poolABI, target: custody, method: view})
-	}
-	for id := range uint8(maxLenders) {
-		calls = append(calls, call{abi: &poolABI, target: custody, method: "venueInfo", params: []any{id}})
 	}
 	for dir := range 2 {
 		calls = append(calls, call{abi: &poolABI, target: custody, method: "swapSteps",
 			params: []any{tokens[dir], tokens[1-dir], new(big.Int)}})
+	}
+	calls = append(calls, call{abi: &poolABI, target: custody, method: "venueCount"})
+	for id := range uint8(lenders) {
+		calls = append(calls, call{abi: &poolABI, target: custody, method: "venueInfo", params: []any{id}})
 	}
 	return append(calls, stepAsks(custody, tokens, at)...)
 }
@@ -1060,9 +1030,6 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	if bf.headTime != nil && bf.headTime.IsUint64() {
 		h.headSec = bf.headTime.Uint64()
 	}
-	if bf.ids != nil {
-		h.sourceIds = bf.ids
-	}
 	hp := planHead(front, se, bf, answers, rule, clk)
 	o = hp.o
 	if hp.ahead {
@@ -1082,7 +1049,7 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	// what the head's facts say (its doorView and the front's clock at the head), with no read of its own
 	if !hp.ahead && h.headSec != 0 && bf.clockOK {
 		h.view, h.clock, h.msOK = bf.at, bf.clock, bf.msOK
-		h.result = make([]bool, headReads)
+		h.result = make([]bool, lendersAt+1)
 		h.result[0], h.result[3] = bf.atOK, true
 		return h, o, false, nil
 	}
@@ -1221,6 +1188,7 @@ type headAsk struct {
 	again                call
 	againHolder          any
 	stepsAt              [2]*big.Int // the sizes stepAsks asked
+	lenders              int         // how many lenders it asks (lendersAsked)
 	own                  *multiRead
 	pf                   *prefetch
 	batch                []rpc.BatchElem
@@ -1234,46 +1202,32 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 	stepsAt [2]*big.Int, multicall common.Address, block *big.Int, hp headPlan, next *nextAsk, rule deskRule,
 	clk builderClock) (*headAsk, error) {
 	o := hp.o
-	ha := &headAsk{multicall: multicall, stepsAt: stepsAt}
-	calls := headCalls(front, door, se.Listing, tokens, common.HexToAddress(se.Custody), maxIn, ha.stepsAt)
+	custody := common.HexToAddress(se.Custody)
+	ha := &headAsk{multicall: multicall, stepsAt: stepsAt, lenders: t.lendersAsked(custody)}
+	calls := headCalls(front, door, se.Listing, tokens, custody, maxIn, ha.lenders, ha.stepsAt)
 	ha.head = len(calls)
 	calls = append(calls, blockCalls(multicall, o)...)
 	ha.slotsAt = len(calls)
 	ha.again, ha.againHolder = rule.read(front, hp.b)
 	calls = append(calls, ha.again)
-	// the door's calls the pinned read and the window will make, asked ahead at the sizes the listing's last quoted
-	// refresh named for this one: in the head read, and each window sample beside it in the same batch
-	var asks []call
+	// the calls the pinned read and the window will make, asked ahead at the sizes the listing's last quoted refresh
+	// named for this one: in the head read, and each window sample beside it in the same batch
+	var asked []call
+	plan, sr := &planRead{front: front, listing: se.Listing}, &stepRead{pool: custody}
 	if hp.ahead && next != nil {
-		pf := &prefetch{sizes: next.sizes, plan: next.plan, steps: next.steps}
-		var plan *planRead
-		if pf.plan {
-			plan = &planRead{front: front, listing: se.Listing}
-		}
-		var sr *stepRead
-		if pf.steps {
-			sr = &stepRead{pool: common.HexToAddress(se.Custody)}
-		}
-		asks = append(quoteCalls(door, tokens, pf.sizes), plan.calls(door, tokens, pf.sizes)...)
-		asks = append(asks, sr.calls(tokens, pf.sizes)...)
-		pf.at = askedWindow(next.view, o, clk, t.cfg.builderAllowanceMs(), hp.targetMs, hp.carried)
-		pf.reads, pf.samples = make([]*multiRead, len(pf.at)), make([][][]byte, len(pf.at))
-		ha.pf = pf
+		ha.pf = &prefetch{first: next.first,
+			at: askedWindow(next.view, o, clk, t.cfg.builderAllowanceMs(), hp.targetMs, hp.carried)}
+		asked = ha.pf.first.calls(door, tokens, plan, sr)
 	}
 	ha.asked = len(calls)
 	var err error
-	if ha.own, ha.batch, err = t.askAll(nil, multicall, calls, ha.head, ha.slotsAt-ha.head, asks, block, o); err != nil {
+	if ha.own, ha.batch, err = t.askAll(nil, multicall, calls, ha.head, ha.slotsAt-ha.head, asked, block, o); err != nil {
 		return nil, err
 	}
 	if ha.pf != nil {
-		for k, at := range ha.pf.at {
-			own := blockCalls(multicall, at)
-			if ha.pf.reads[k], ha.batch, err = t.askAll(ha.batch, multicall, own, 0, len(own), asks, block, at); err != nil {
-				return nil, err
-			}
-		}
+		ha.batch, err = t.askSamples(ha.batch, ha.pf, multicall, door, tokens, plan, sr, block)
 	}
-	return ha, nil
+	return ha, err
 }
 
 // read takes the head read's answers into h, the batch asked: mapped is whether the listing is quoted on the plan's
@@ -1307,17 +1261,15 @@ func (ha *headAsk) read(h *headRead, hp headPlan, rule deskRule, front common.Ad
 		}
 	}
 	h.rungs = unpackRungRead(rets[6])
-	h.poolViews, h.lenderViews = [3][]byte(rets[7:lendersAt]), rets[lendersAt:stepCapsAt]
-	h.stepCapViews = [2][]byte(rets[stepCapsAt:headReads])
-	h.bounds = stepBounds(rets[headReads:head], ha.stepsAt)
+	h.poolViews, h.stepCapViews = [3][]byte(rets[7:stepCapsAt]), [2][]byte(rets[stepCapsAt:lendersAt])
+	h.lenderViews = rets[lendersAt : lendersAt+1+ha.lenders]
+	h.bounds = stepBounds(rets[lendersAt+1+ha.lenders:head], ha.stepsAt)
 	blockRets := rets[head:ha.slotsAt]
 	h.msOK = hp.msOK && o.precompile && len(blockRets) > 2 &&
 		readsPrecompile(blockRets[2], o.msAnswered, o.precompileMs)
 	if pf := ha.pf; pf != nil {
 		pf.block, pf.asked = blockRets, rets[ha.asked:]
-		for k, r := range pf.reads {
-			pf.samples[k], _ = r.answers(ha.batch)
-		}
+		pf.read(ha.batch)
 		h.prefetch = pf
 	}
 	if !hp.ahead {

@@ -70,6 +70,7 @@ const (
 
 	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
 	refreshEvery = time.Second
+
 	// idleRefreshEvery is the same for a listing whose state holds no ladder (dark, retired, its desk not
 	// approved): nothing of it is quoted, so it is read less often until it is. It is no multiple of Ethereum's 12 s
 	// slot, so an idle listing is not sampled at one moment of every slot, where a desk that publishes later in the

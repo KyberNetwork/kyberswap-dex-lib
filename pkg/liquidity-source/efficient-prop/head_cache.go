@@ -17,7 +17,7 @@ import (
 )
 
 // On a front read through /state a listing's refresh reads, at the chain's head, things that do not change while the
-// head stands (the door's view, the facts batch, the source binding, the implementation word), and then
+// head stands (the door's view, the facts batch, the source binding), and then
 // samples the door under the state override of the answer for the head's next block. The cache holds, a listing, the
 // head-fixed reads under the head's hash and the priced result under the hash and the bytes of the listing's own
 // override, so a refresh at the same head asks the node for the override's calls alone, and one at the same head
@@ -177,13 +177,6 @@ func (f *builderFacts) hint() *factsHint {
 	return &factsHint{desk: f.at.View.Desk, wordIndex: f.at.View.WordIndex, ids: f.ids}
 }
 
-// probeFixed are the words probe reads beside its multicall that the head fixes: the front's implementation, and where
-// asked the session word. quoted and session say which were asked.
-type probeFixed struct {
-	quoted, session bool
-	impl, ses       hexutil.Bytes
-}
-
 // pricedOut is a refresh's result under one override: the pool's fields the refresh writes, and what the gate that
 // stands outside the reads said (the desk's approval).
 type pricedOut struct {
@@ -212,7 +205,6 @@ type headEntry struct {
 	srcSet   bool
 	srcOK    bool
 	srcLanes []common.Address
-	fixed    *probeFixed
 	key      string
 	priced   *pricedOut
 }
@@ -261,14 +253,11 @@ func (e *headEntry) getHint() *factsHint {
 	return e.hint
 }
 
-// nextAsk is what a listing's next refresh will ask the door, as its last quoted refresh names it: each direction's
-// sizes (ascending, distinct; askInputs.sizes on the state that refresh wrote), whether a plan is asked beside each
-// quote (a listing with a credit mode), and its doorView, whose scopes say which window samples it takes. A refresh
-// whose answer covers the listing asks the door at those sizes in its head read (prefetch).
+// nextAsk is what a listing's next refresh will ask of its sizes, as its last quoted refresh names it (first), and its
+// doorView, whose scopes say which window samples it takes. A refresh whose answer covers the listing asks them in its
+// head read (prefetch).
 type nextAsk struct {
-	sizes [2][]*big.Int
-	plan  bool
-	steps bool
+	first asks
 	view  DoorView
 }
 
@@ -354,28 +343,6 @@ func (e *headEntry) setSources(ok bool, lanes []common.Address) {
 	}
 	e.mu.Lock()
 	e.srcOK, e.srcLanes, e.srcSet = ok, slices.Clone(lanes), true
-	e.mu.Unlock()
-}
-
-// getFixed is the held probe words where they were read for the same asks.
-func (e *headEntry) getFixed(quoted, session bool) *probeFixed {
-	if e == nil {
-		return nil
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if f := e.fixed; f != nil && f.quoted == quoted && f.session == session {
-		return f
-	}
-	return nil
-}
-
-func (e *headEntry) setFixed(f *probeFixed) {
-	if e == nil {
-		return
-	}
-	e.mu.Lock()
-	e.fixed = f
 	e.mu.Unlock()
 }
 

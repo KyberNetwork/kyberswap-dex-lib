@@ -178,7 +178,9 @@ that block:
     level, at one price. On a listing that reads no price the ends are exact, but for that 1/2048; on one that reads a
     print the fence can hold the first levels to its price, and a size then lies near its level's end. A listing with a
     credit mode gets the levels' ends without their middles, a few sizes about the end of its pool's own tokens (below),
-    and once it has a ladder none past its side's last level.
+    and once it has a ladder none past its side's last level. A listing without a credit mode is asked its levels' ends
+    and middles, its least size and its depth in place of the grid, once it has a ladder and where the last level ends
+    within 1/32 of that depth.
 - The grid starts a little over the listing's minimum fill (credit mode or none), read from its settings word in the
   head read, so a route planned at a ladder's first point still fills where a little less arrives. With the quote in the
   minimum is an input, and the size is 1/1024 over it; with the base in it is an output, and the size is 1/256 over the
@@ -232,7 +234,9 @@ that block:
   block's hash and its index in it): the front's logs naming a listing, a desk or a pair; a desk contract's `DeskPush`
   and `LaneFill`; the `Posted` of a price lane its listings read; and a fill's `Swapped`, which on Ethereum and BNB
   Chain the listing's quote contract logs. On those two chains a `Swapped` from an address that is no approved desk's
-  maps to nothing. A desk's, a lane's or a front-wide log maps to the listings of approved desks alone. On the storage
+  maps to nothing. A front's `PoolFill` maps to the other listings of the filled one's pool too, once the parser has
+  learned them: they are quoted from the same tokens and loans. A desk's, a lane's or a front-wide log maps to the listings
+  of approved desks alone. On the storage
   chains (Base, Arbitrum One, Robinhood Chain) the packed desk logs `DeskPush` only where its record asks and no
   `LaneFill`, so a post it does not log is quoted at the listing's next scheduled refresh. A refresh its logs ask for
   fails where the node is behind their block.
@@ -256,19 +260,24 @@ that block:
   | the same head, the same word | 0 | 0 |
 
   On BNB Chain the window also samples the second after the target block's, and the millisecond precompile is one more
-  call in each read. At the head a refresh makes 3 to 16 reads by the listing's kind, and on a guarded source 3 to 8
-  more for each block of its lane's hold, at most 2 s of them.
-- **What a node must allow.** A listing's head read holds 77 calls of its own in one `eth_call`, 64 of them for the
-  lenders a pool can have. One past the pool's own count reverts at once. The sizes of both directions go in `eth_call`s
-  of at most 48 of their calls each, which name no gas limit, all in one JSON-RPC batch, pinned to one block and under
-  the same overrides. Each opens with the block's own reads, and where one is refused or ran in another block the whole
-  read fails, so no side is shown with sizes missing. A credit listing asks up to three calls a size: 45 sizes and 135
-  calls on the tests' listing of one level a side, some 75 and 225 with the most levels a side can have (17), and up to
-  about 16 more where it has gaps. That is 3 to 8 `eth_call`s for each block sampled, of about 40 to 70 kB of calldata
-  together. A batch holds at most 50 requests, and a larger one goes in several at once. On a copy of BNB Chain with new
-  loans open at Venus on both sides, the dearest `eth_call` of 48 took 13.7 million gas. A node grants 50 million by
-  default (geth's `--rpc.gascap`). Where one runs out all the same, that refresh fails and the tracker's next ones ask
-  half as many calls in one, down to 12, for every listing and until the tracker starts again.
+  call in each read.
+
+  At the head a refresh goes in two requests, the head read and then the sizes with every sample of the window beside
+  them, or in four for a listing that reads a print, whose life is asked in between. On a guarded source the second
+  holds 3 to 8 `eth_call`s more for each block of its lane's hold, at most 2 s of them. A price source's entry, which
+  the front writes once, is one more request, a read of storage, until it has stood for half an hour.
+- **What a node must allow.** A listing's head read holds 13 calls of its own in one `eth_call`, and one for each lender
+  of its pool and the next that it may add. The first one of a pool asks for all 64 that a pool can have, and one past
+  the pool's own count reverts at once. The sizes of both directions go in `eth_call`s of at most 48 of their calls
+  each, which name no gas limit, all in one JSON-RPC batch, pinned to one block and under the same overrides. Each opens
+  with the block's own reads, and where one is refused or ran in another block the whole read fails, so no side is shown
+  with sizes missing. A credit listing asks up to three calls a size: 45 sizes and 135 calls on the tests' listing of
+  one level a side, some 75 and 225 with the most levels a side can have (17), and up to about 16 more where it has
+  gaps. That is 3 to 8 `eth_call`s for each block sampled, of about 40 to 70 kB of calldata together. A batch holds at
+  most 50 requests, and a larger one goes in several at once. On a copy of BNB Chain with new loans open at Venus on
+  both sides, the dearest `eth_call` of 48 took 13.7 million gas. A node grants 50 million by default (geth's
+  `--rpc.gascap`). Where one runs out all the same, that refresh fails and the tracker's next ones ask half as many
+  calls in one, down to 12, for every listing and until the tracker starts again.
 
 ## Execution and gas
 
@@ -565,7 +574,7 @@ A listing with a credit mode fills inside its pool's custody where that fills it
 pool's credit route, which may borrow the token it pays out. The door's `quote` answers what either fill pays and the
 adapter fills both; the gas differs several times over, so each size is charged by how it fills (Execution and gas).
 
-- The tracker reads `venueCount()` and the `venueInfo` of all 64 lenders a pool can have. It matches the pair in either
+- The tracker reads `venueCount()` and the `venueInfo` of every lender of the pool. It matches the pair in either
   direction. Loans and repayments count only live, unfenced lenders without bad debt. Only their kinds set the gas
   limit.
 - A loan size needs a readable count and an eligible lender at each original venue ID named by the plan. An unreadable

@@ -633,6 +633,8 @@ type fakeRoute struct {
 	// refused, where set, are the bounds of the sizes past the first and up to the second that the door refuses: a loan
 	// under its lender's least
 	refused [2]int64
+	// refuses, where set, is whether the door refuses amountIn in a block of second at
+	refuses func(amountIn *big.Int, at uint64) bool
 	// planWrong: the plan answers a custody size's output plus one, untagged, which no front state gives
 	planWrong bool
 	// planReverts: the front's plan call reverts
@@ -1293,7 +1295,8 @@ func (c *fakeChain) quoteAtCall(l *fakeListing, dir int, amountIn *big.Int, at, 
 	if r := l.route[dir]; r.routes(amountIn, number) {
 		// the pool's preview: the walk with custody lifted, less its fee, up to its caps
 		if r.routeTo != 0 && amountIn.Cmp(big.NewInt(r.routeTo)) > 0 ||
-			amountIn.Cmp(big.NewInt(r.refused[0])) > 0 && amountIn.Cmp(big.NewInt(r.refused[1])) <= 0 {
+			amountIn.Cmp(big.NewInt(r.refused[0])) > 0 && amountIn.Cmp(big.NewInt(r.refused[1])) <= 0 ||
+			r.refuses != nil && r.refuses(amountIn, at) {
 			return nil, errNoFill
 		}
 		return l.sides[dir].quoteKeeping(amountIn, keep-r.feePpm)

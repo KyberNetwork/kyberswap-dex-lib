@@ -242,9 +242,38 @@ func collectStepRun(sizes, outputs []*big.Int, ok, routed, flipped []bool, tiers
 	return run, from, stepGas, runTiers, stepGaps
 }
 
-// maxLenders is how many lenders a pool can have, by its contract. A head read asks for each of them, and one past the
-// pool's own count reverts at once.
+// maxLenders is how many lenders a pool can have, by its contract.
 const maxLenders = 64
+
+// lendersAsked is how many of a pool's lenders a head read asks for: one more than the pool last counted, so that one
+// added since is read with the others, or all that it can have. One past the pool's own count reverts at once.
+func (t *PoolTracker) lendersAsked(pool common.Address) int {
+	if n, ok := t.lenders.Load(pool); ok {
+		return min(n.(int)+1, maxLenders)
+	}
+	return maxLenders
+}
+
+// countLenders keeps a pool's count of its lenders, from the head read's answers. The count only grows: a smaller one is
+// an older block's.
+func (t *PoolTracker) countLenders(pool common.Address, views [][]byte) {
+	n, ok := lenderCount(views)
+	if had, held := t.lenders.Load(pool); ok && (!held || had.(int) < n) {
+		t.lenders.Store(pool, n)
+	}
+}
+
+// lenderCount is the pool's count of its lenders, the first of views; not ok where it isn't one that a pool can have.
+func lenderCount(views [][]byte) (n int, ok bool) {
+	if len(views) == 0 {
+		return 0, false
+	}
+	count, ok := exactly(&poolABI, "venueCount", views[0])
+	if !ok || count[0].(*big.Int).Cmp(big.NewInt(maxLenders)) > 0 {
+		return 0, false
+	}
+	return int(count[0].(*big.Int).Int64()), true
+}
 
 // lenderShut are the bits of a lender's flags that say whether a route may draw on it at all: live (bit 0), fenced (bit
 // 1), in bad debt (bit 6). It may where they are lenderOpen, live alone. lenderLends is set where it gives new loans
@@ -297,11 +326,8 @@ func (g *stepGasTable) routableLenders(views [][]byte, in, out uint8, steps *ste
 		steps.incomplete[dir], steps.twoLend[dir], steps.ownRead[dir] = true, false, gasVenusOwnRead
 		steps.hookReads[dir] = steps.hooks
 	}
-	if len(views) == 0 {
-		return 0, nil, limit
-	}
-	count, ok := exactly(&poolABI, "venueCount", views[0])
-	if !ok || count[0].(*big.Int).Cmp(big.NewInt(maxLenders)) > 0 {
+	count, ok := lenderCount(views)
+	if !ok {
 		return 0, nil, limit
 	}
 	var venues [maxLenders]stepVenue
@@ -313,7 +339,7 @@ func (g *stepGasTable) routableLenders(views [][]byte, in, out uint8, steps *ste
 	}
 	incomplete, opposite := false, false
 	var beside int64
-	for id := range int(count[0].(*big.Int).Int64()) {
+	for id := range count {
 		var view []byte
 		if id+1 < len(views) {
 			view = views[id+1]

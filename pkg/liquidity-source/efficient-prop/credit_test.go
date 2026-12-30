@@ -942,11 +942,11 @@ func TestSizesAskedAheadStandForThoseDrawn(t *testing.T) {
 		"one asked that is no longer drawn": {sizes(4096, 6000, 8192), sizes(4096, 8192), false},
 		"a side no longer asked":            {sizes(4096), nil, false},
 	} {
-		pf := &prefetch{sizes: [2][]*big.Int{sizes(100), tc.asked}}
-		drawn := [2][]*big.Int{sizes(100), tc.drawn}
+		pf := &prefetch{first: asks{{sizes(100), tc.asked}}}
+		drawn := asks{{sizes(100), tc.drawn}}
 		want := drawn
 		if tc.taken {
-			want = pf.sizes
+			want = pf.first
 		}
 		assert.Equal(t, want, pf.near(drawn), name)
 	}
