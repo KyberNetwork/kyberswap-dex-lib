@@ -1,0 +1,275 @@
+[
+  {
+    "type": "constructor",
+    "inputs": [
+      {
+        "name": "next_",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "fallback",
+    "stateMutability": "payable"
+  },
+  {
+    "type": "function",
+    "name": "launchBook",
+    "inputs": [
+      {
+        "name": "launchId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct FloorBookTypes.LaunchBook",
+        "components": [
+          {
+            "name": "sqrtP",
+            "type": "uint128",
+            "internalType": "uint128"
+          },
+          {
+            "name": "sqrtF",
+            "type": "uint128",
+            "internalType": "uint128"
+          },
+          {
+            "name": "f",
+            "type": "uint128",
+            "internalType": "uint128"
+          },
+          {
+            "name": "bandMoney",
+            "type": "uint128[]",
+            "internalType": "uint128[]"
+          },
+          {
+            "name": "nRanges",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "ranges",
+            "type": "tuple[48]",
+            "internalType": "struct FloorBookTypes.BookRange[48]",
+            "components": [
+              {
+                "name": "sqrtA",
+                "type": "uint128",
+                "internalType": "uint128"
+              },
+              {
+                "name": "sqrtB",
+                "type": "uint128",
+                "internalType": "uint128"
+              },
+              {
+                "name": "tokens",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "askLeft",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "back",
+                "type": "uint64",
+                "internalType": "uint64"
+              },
+              {
+                "name": "place",
+                "type": "uint128",
+                "internalType": "uint128"
+              },
+              {
+                "name": "thetaBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "psiBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "kind",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "class_",
+                "type": "uint8",
+                "internalType": "uint8"
+              }
+            ]
+          },
+          {
+            "name": "sqrtLMax",
+            "type": "uint128",
+            "internalType": "uint128"
+          },
+          {
+            "name": "floorTokens",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "bandTokens",
+            "type": "uint64[]",
+            "internalType": "uint64[]"
+          },
+          {
+            "name": "bandEdge",
+            "type": "uint128[]",
+            "internalType": "uint128[]"
+          },
+          {
+            "name": "nBands",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "nC",
+            "type": "uint8",
+            "internalType": "uint8"
+          },
+          {
+            "name": "bandF",
+            "type": "uint128[]",
+            "internalType": "uint128[]"
+          },
+          {
+            "name": "bandFClaim",
+            "type": "uint128[]",
+            "internalType": "uint128[]"
+          },
+          {
+            "name": "ckAtF",
+            "type": "uint128",
+            "internalType": "uint128"
+          },
+          {
+            "name": "ckFloorTokens",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "graduated",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "feePpm",
+            "type": "uint32[5]",
+            "internalType": "uint32[5]"
+          },
+          {
+            "name": "kAtF",
+            "type": "uint128",
+            "internalType": "uint128"
+          },
+          {
+            "name": "kFloorTokens",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "kpot",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "launchFeeCurve",
+    "inputs": [
+      {
+        "name": "launchId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct FloorBookTypes.FeeCurve",
+        "components": [
+          {
+            "name": "feeStartPpm",
+            "type": "uint32[5]",
+            "internalType": "uint32[5]"
+          },
+          {
+            "name": "sqrtFeeA",
+            "type": "uint128",
+            "internalType": "uint128"
+          },
+          {
+            "name": "sqrtFeeB",
+            "type": "uint128",
+            "internalType": "uint128"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "launchMilestones",
+    "inputs": [
+      {
+        "name": "launchId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct FloorBookTypes.LaunchMs",
+        "components": [
+          {
+            "name": "booked",
+            "type": "uint128[4]",
+            "internalType": "uint128[4]"
+          },
+          {
+            "name": "paid",
+            "type": "uint128[4]",
+            "internalType": "uint128[4]"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "nextModule",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  }
+]

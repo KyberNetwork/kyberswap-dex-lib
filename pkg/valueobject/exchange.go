@@ -142,6 +142,7 @@ const (
 	ExchangeFermi                       = "fermi"
 	ExchangeFermiProp                   = "fermi-prop"
 	ExchangeFlap                        = "flap"
+	ExchangeFloorAmm                    = "floor-amm"
 	ExchangeFlowstateC1                 = "flowstate-c1"
 	ExchangeFxSave                      = "fxsave"
 	ExchangeFluidDexLite                = "fluid-dex-lite"
