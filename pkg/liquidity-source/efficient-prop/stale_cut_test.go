@@ -52,10 +52,19 @@ func TestStaleCut(t *testing.T) {
 	got, _ := cut.Float64()
 	assert.InDelta(t, bps(3), got, bps(0.1))
 	testutil.TestCalcAmountIn(t, sim, 16)
+
+	// on Ethereum a state is quoted until 9 s past its block, where the cut is at its most: 1.5 bps
+	sim = staleSim(t, valueobject.ChainIDEthereum, 0, true)
+	end := sim.validUntilMs + 9_000
+	assert.True(t, sim.validAtMs(end))
+	assert.False(t, sim.validAtMs(end+1))
+	sim.staleMs = end - sim.validUntilMs - uint64(staleLeniencyEthereum.Milliseconds())
+	got, _ = new(big.Int).Sub(full, staleOut(t, sim)).Float64()
+	assert.InDelta(t, bps(1.5), got, bps(1e-6))
 }
 
 // On a pair whose price falls 5 bps by the next block, a quote on a state of the block before is 5 bps over what the
-// fill pays, less the cut. The cut starts 5 s past the state's block on Ethereum, and 2 s past it on BNB Chain.
+// fill pays, less the cut. The cut starts 7 s past the state's block on Ethereum, and 2 s past it on BNB Chain.
 func TestStaleCutOnAFallingPrice(t *testing.T) {
 	t.Parallel()
 	whole, _ := staleOut(t, staleSim(t, valueobject.ChainIDEthereum, 0, true)).Float64()
@@ -68,7 +77,8 @@ func TestStaleCutOnAFallingPrice(t *testing.T) {
 		{valueobject.ChainIDEthereum, 2 * time.Second, 5},
 		{valueobject.ChainIDEthereum, 4 * time.Second, 5},
 		{valueobject.ChainIDEthereum, 5 * time.Second, 5},
-		{valueobject.ChainIDEthereum, 8 * time.Second, 2.75},
+		{valueobject.ChainIDEthereum, 7 * time.Second, 5},
+		{valueobject.ChainIDEthereum, 8 * time.Second, 4.25},
 		{valueobject.ChainIDBSC, 2 * time.Second, 5},
 		{valueobject.ChainIDBSC, 4 * time.Second, 3.5},
 		{valueobject.ChainIDBSC, 5 * time.Second, 2.75},
