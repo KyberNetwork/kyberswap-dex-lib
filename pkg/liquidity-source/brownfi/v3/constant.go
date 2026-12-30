@@ -31,7 +31,10 @@ const (
 
 	pairConfigMethodGetConfig = "getConfig"
 
-	oracleMethodGetUpdateFee = "getUpdateFee"
+	oracleMethodPythContract   = "pythContract"
+	oracleMethodPyth           = "pyth"
+	oracleMethodGetPriceUnsafe = "getPriceUnsafe"
+	oracleMethodGetUpdateFee   = "getUpdateFee"
 
 	pythDefaultUrl = "https://hermes.pyth.network/v2/updates/price/latest"
 
@@ -65,6 +68,7 @@ var (
 	ErrResponseRaced         = errors.New("response raced")
 	ErrFailToFetchPriceFeeds = errors.New("fail to fetch price feeds")
 
+	ErrNoOnchainPrice           = errors.New("no on-chain price for adapter feed")
 	ErrInvalidToken             = errors.New("invalid token")
 	ErrInvalidReserve           = errors.New("invalid reserve")
 	ErrInvalidPrices            = errors.WithMessage(pool.ErrUnsupported, "invalid prices")
