@@ -145,7 +145,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, onEthereum.custody, res.Gas, "the quote in, inside the custody")
 	limits := sim.CalculateLimit()
-	assert.Equal(t, bid[from-1][1].ToBig(), limits[sim.limitKey(1)], "the shared limit is the custody's last point")
+	assert.Equal(t, bid[from-1][1].ToBig(), limits[sim.limitKeys[1]], "the shared limit is the custody's last point")
 
 	// a simulator that reads only the ladders a state held before credit data quotes nothing
 	var old struct {
@@ -530,7 +530,7 @@ func TestCreditRoutePaysPastTheCustody(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
 	inv := sharedLimit(sim)
-	assert.Equal(t, big.NewInt(3_000e6), inv.GetLimit(sim.limitKey(1)), "the custody, never the route's reach")
+	assert.Equal(t, big.NewInt(3_000e6), inv.GetLimit(sim.limitKeys[1]), "the custody, never the route's reach")
 
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)
