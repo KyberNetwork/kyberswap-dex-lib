@@ -1,7 +1,6 @@
 package efficientprop
 
 import (
-	"bytes"
 	"math/big"
 	"math/rand"
 	"slices"
@@ -13,8 +12,6 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/KyberNetwork/msgpack/v5"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
@@ -398,29 +395,6 @@ func TestGetMetaInfo(t *testing.T) {
 	assert.Equal(t, float64(1), keys["listing"])
 	assert.Equal(t, simFront, keys["front"])
 	assert.Equal(t, simFront, keys["approvalAddress"])
-}
-
-// The simulator is serialized field by field, unexported ones included, as pool-service ships it.
-func TestSimulatorMsgpackRoundTrip(t *testing.T) {
-	sim := mustSim(t, simLadders())
-	var buf bytes.Buffer
-	en := msgpack.NewEncoder(&buf)
-	en.IncludeUnexported(true)
-	en.SetForceAsArray(true)
-	require.NoError(t, en.Encode(sim))
-
-	var decoded PoolSimulator
-	de := msgpack.NewDecoder(&buf)
-	de.IncludeUnexported(true)
-	de.SetForceAsArray(true)
-	require.NoError(t, de.Decode(&decoded))
-	for _, x := range []string{"100000000000000000", "1500000000000000000", "3000000000000000000"} {
-		want, err := calc(sim, simWETH, simUSDC, bi(x), nil)
-		require.NoError(t, err)
-		got, err := calc(&decoded, simWETH, simUSDC, bi(x), nil)
-		require.NoError(t, err)
-		assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-	}
 }
 
 // Route finding quotes nothing past the last second the sampled word and depth certainly stand; the indexer, with

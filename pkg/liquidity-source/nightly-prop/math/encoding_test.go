@@ -3,7 +3,6 @@ package math
 import (
 	"testing"
 
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
@@ -29,21 +28,7 @@ func TestFraction_JSON(t *testing.T) {
 	require.ErrorIs(t, json.Unmarshal([]byte(`"`+tooLarge.Dec()+`"`), &decoded), ErrOverflow)
 }
 
-func TestFraction_Msgpack(t *testing.T) {
-	encoded, err := msgpack.Marshal(&Position{LevelID: 3, Fraction: Upper})
-	require.NoError(t, err)
-	var decoded Position
-	require.NoError(t, msgpack.Unmarshal(encoded, &decoded))
-	require.Equal(t, Position{LevelID: 3, Fraction: Upper}, decoded)
-
-	tooLarge, err := msgpack.Marshal(new(uint256.Int).AddUint64(maxRaw, 1))
-	require.NoError(t, err)
-	var f Fraction
-	require.ErrorIs(t, msgpack.Unmarshal(tooLarge, &f), ErrOverflow)
-}
-
-// TestPool_Encoding: a whole pool, with its position inside a level, round-trips through JSON and
-// msgpack.
+// TestPool_Encoding: a whole pool, with its position inside a level, round-trips through JSON.
 func TestPool_Encoding(t *testing.T) {
 	pool := encodingPool(t)
 
@@ -52,10 +37,4 @@ func TestPool_Encoding(t *testing.T) {
 	var fromJSON Pool
 	require.NoError(t, json.Unmarshal(encoded, &fromJSON))
 	require.Equal(t, pool, fromJSON)
-
-	encoded, err = msgpack.Marshal(&pool)
-	require.NoError(t, err)
-	var fromMsgpack Pool
-	require.NoError(t, msgpack.Unmarshal(encoded, &fromMsgpack))
-	require.Equal(t, pool, fromMsgpack)
 }

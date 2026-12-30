@@ -19,8 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/KyberNetwork/msgpack/v5"
-
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
@@ -444,30 +442,6 @@ func TestSimulatorCreditState(t *testing.T) {
 	})
 	_, err = calc(sim, simUSDC, simWETH, big.NewInt(300e6), nil)
 	assert.ErrorIs(t, err, ErrSecondFill, "the other side after a route")
-
-	// the credit state survives the simulator's serialization
-	sim, err = NewPoolSimulator(pool.FactoryParams{EntityPool: creditPool(t, 2, nil)})
-	require.NoError(t, err)
-	var buf bytes.Buffer
-	en := msgpack.NewEncoder(&buf)
-	en.IncludeUnexported(true)
-	en.SetForceAsArray(true)
-	require.NoError(t, en.Encode(sim))
-	var decoded PoolSimulator
-	de := msgpack.NewDecoder(&buf)
-	de.IncludeUnexported(true)
-	de.SetForceAsArray(true)
-	require.NoError(t, de.Decode(&decoded))
-	for _, amount := range []int64{5e17, 2e18, 25e17} {
-		want, err := calc(sim, simWETH, simUSDC, big.NewInt(amount), nil)
-		require.NoError(t, err)
-		got, err := calc(&decoded, simWETH, simUSDC, big.NewInt(amount), nil)
-		require.NoError(t, err)
-		assert.Equal(t, want.Gas, got.Gas)
-		assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-	}
-	_, err = calc(&decoded, simWETH, simUSDC, big.NewInt(15e17), nil)
-	assert.ErrorIs(t, err, ErrCreditStep)
 }
 
 // An exact output past the first routed size is found inside its span, not at the next sampled size.

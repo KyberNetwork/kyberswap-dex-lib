@@ -49,8 +49,8 @@ type PoolSimulator struct {
 	Extra       Extra
 	StaticExtra StaticExtra
 
-	dCache dCache       `msgpack:"-"`
-	now    func() int64 `msgpack:"-"` // test clock; nil means time.Now
+	dCache dCache
+	now    func() int64 // test clock; nil means time.Now
 }
 
 type Gas struct {

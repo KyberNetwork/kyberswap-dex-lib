@@ -4,7 +4,6 @@ import (
 	"math/big"
 	"testing"
 
-	wiremsgpack "github.com/KyberNetwork/msgpack/v5"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -107,7 +106,7 @@ func TestCloneAccountingDoesNotSharePointers(t *testing.T) {
 	}
 }
 
-func TestMalformedSnapshotRemainsRejectedAfterMsgpack(t *testing.T) {
+func TestMalformedSnapshotIsRejected(t *testing.T) {
 	for _, malformed := range []string{`,"SwapGas":"bad"}`, `,"HookFeeBps":65536}`} {
 		raw, err := json.Marshal(Snapshot{State: fixtureState(), BlockNumber: 1})
 		require.NoError(t, err)
@@ -117,27 +116,5 @@ func TestMalformedSnapshotRemainsRejectedAfterMsgpack(t *testing.T) {
 		_, err = h.BeforeSwap(params)
 		require.Error(t, err)
 		require.Nil(t, h.Total0, "failed decoding must retain no partial snapshot")
-		data, err := wiremsgpack.Marshal(h)
-		require.NoError(t, err)
-		var restored Hook
-		require.NoError(t, wiremsgpack.Unmarshal(data, &restored))
-		_, err = restored.BeforeSwap(params)
-		require.ErrorIs(t, err, ErrInvalidState)
 	}
-}
-func TestRefreshRequiredRemainsRejectedAfterMsgpack(t *testing.T) {
-	h := &Hook{State: fixtureState()}
-	h.Vaults[1] = common.HexToAddress("0x1234")
-	q, err := QuoteExactInput(h.State, true, uint256.NewInt(1001))
-	require.NoError(t, err)
-	h.UpdateBalance(q)
-	params := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: uint256.NewInt(1001)}
-	_, err = h.BeforeSwap(params)
-	require.ErrorIs(t, err, ErrRefreshRequired)
-	data, err := wiremsgpack.Marshal(h)
-	require.NoError(t, err)
-	var restored Hook
-	require.NoError(t, wiremsgpack.Unmarshal(data, &restored))
-	_, err = restored.BeforeSwap(params)
-	require.ErrorIs(t, err, ErrRefreshRequired)
 }

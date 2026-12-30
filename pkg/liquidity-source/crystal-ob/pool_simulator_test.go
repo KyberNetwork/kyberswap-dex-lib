@@ -1,14 +1,12 @@
 package crystalob
 
 import (
-	"bytes"
 	"encoding/binary"
 	"math/big"
 	"math/rand/v2"
 	"strings"
 	"testing"
 
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -148,31 +146,6 @@ func TestDefaultBuyWorstPrice(t *testing.T) {
 	p, ok := defaultBuyWorstPrice(1, big256.U1, big256.TenPow(15))
 	require.True(t, ok)
 	assert.Equal(t, "999990000000000", p.Dec())
-}
-
-// TestMsgpackRoundTrip: router-service loads simulators from msgpack (pkg/msgpack sets
-// IncludeUnexported), so every unexported field must survive or quotes silently change.
-func TestMsgpackRoundTrip(t *testing.T) {
-	t.Parallel()
-	for _, raw := range []string{bookPoolJSON, ammPoolJSON} {
-		sim := newTestSim(t, raw)
-		var buf bytes.Buffer
-		enc := msgpack.NewEncoder(&buf)
-		enc.IncludeUnexported(true)
-		enc.SetForceAsArray(true)
-		require.NoError(t, enc.Encode(sim))
-		dec := msgpack.NewDecoder(&buf)
-		dec.IncludeUnexported(true)
-		var decoded PoolSimulator
-		require.NoError(t, dec.Decode(&decoded))
-		for i := range 2 {
-			in, out := sim.Info.Tokens[i], sim.Info.Tokens[1-i]
-			_, want, _ := quote(t, sim, in, out, "1000000000000000000000")
-			_, got, _ := quote(t, &decoded, in, out, "1000000000000000000000")
-			assert.Equal(t, want, got)
-		}
-		assert.Equal(t, sim.hasNative, decoded.hasNative)
-	}
 }
 
 // The fast path returns high without searching when high already satisfies the target. That is

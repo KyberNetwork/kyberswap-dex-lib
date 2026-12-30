@@ -1,20 +1,17 @@
 package tickermemev4_test
 
 import (
-	"bytes"
 	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
-	"github.com/klauspost/compress/snappy"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	ponsv2 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/pons-v2"
 	ticker "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/ticker-meme-v4"
-	cache "github.com/KyberNetwork/kyberswap-dex-lib/pkg/msgpack"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -50,7 +47,7 @@ func memeSim(t *testing.T, extra string) *uniswapv4.PoolSimulator {
 	return p
 }
 
-func TestProductionCache(t *testing.T) {
+func TestCloneStateQuotesTheSame(t *testing.T) {
 	for _, extra := range []string{`{"r":true,"f":233}`, `{"r":true,"f":"bad"}`} {
 		p := memeSim(t, extra)
 		var amt uint256.Int
@@ -58,22 +55,11 @@ func TestProductionCache(t *testing.T) {
 		params := pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: p.Info.Tokens[0], Amount: amt}, TokenOut: p.Info.Tokens[1]}
 		before, err := p.CalcAmtOut(params)
 		require.NoError(t, err)
-		var buf bytes.Buffer
-		zw := snappy.NewBufferedWriter(&buf)
-		en := cache.NewEncoder(zw)
-		require.NoError(t, en.Encode(map[string]pool.IPoolSim{p.GetAddress(): p}))
-		cache.PutEncoder(en)
-		require.NoError(t, zw.Close())
-		decoded := map[string]pool.IPoolSim{}
-		de := cache.NewDecoder(snappy.NewReader(bytes.NewReader(buf.Bytes())))
-		require.NoError(t, de.Decode(&decoded))
-		cache.PutDecoder(de)
-		for _, restored := range []pool.IPoolSim{decoded[p.GetAddress()], p.CloneState()} {
-			after, err := restored.CalcAmtOut(params)
-			require.NoError(t, err)
-			require.Equal(t, before.TokenAmountOut, after.TokenAmountOut)
-			require.Equal(t, ticker.DexType, restored.GetExchange())
-		}
+		cloned := p.CloneState()
+		after, err := cloned.CalcAmtOut(params)
+		require.NoError(t, err)
+		require.Equal(t, before.TokenAmountOut, after.TokenAmountOut)
+		require.Equal(t, ticker.DexType, cloned.GetExchange())
 	}
 }
 

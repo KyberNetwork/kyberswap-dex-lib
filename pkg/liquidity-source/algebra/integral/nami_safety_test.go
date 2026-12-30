@@ -1,11 +1,9 @@
 package integral
 
 import (
-	"bytes"
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
@@ -71,23 +69,12 @@ func TestNamiCachedQuoteExpiresWithoutRefresh(t *testing.T) {
 	t.Cleanup(func() { blockTimestamp = old })
 	sim, err := newPoolSimulatorWithParams(pool.FactoryParams{EntityPool: namiSnapshotPool(t, uint64(now)), Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	var encoded bytes.Buffer
-	encoder := msgpack.NewEncoder(&encoded)
-	encoder.IncludeUnexported(true)
-	encoder.SetForceAsArray(true)
-	require.NoError(t, encoder.Encode(sim))
-	decoder := msgpack.NewDecoder(&encoded)
-	decoder.IncludeUnexported(true)
-	decoder.SetForceAsArray(true)
-	var restored PoolSimulator
-	require.NoError(t, decoder.Decode(&restored))
 	now += uint32(nami.MaxSnapshotAge) + 1
 	tokens := sim.GetTokens()
 	_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: tokens[0], Amount: big.NewInt(1_000_000)}, TokenOut: tokens[1]})
 	require.ErrorIs(t, err, ErrNamiStaleSnapshot)
 	clone := sim.CloneState().(*PoolSimulator)
 	require.ErrorIs(t, clone.checkNamiSnapshot(), ErrNamiStaleSnapshot)
-	require.ErrorIs(t, restored.checkNamiSnapshot(), ErrNamiStaleSnapshot)
 }
 
 func TestNamiGasBudgetIsNotConsumedGas(t *testing.T) {

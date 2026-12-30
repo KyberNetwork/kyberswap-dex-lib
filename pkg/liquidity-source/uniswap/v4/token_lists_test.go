@@ -72,7 +72,7 @@ func TestTokenListsDoNotAllocate(t *testing.T) {
 
 // TestCanSwapToMapIsComplete guards the invariant that p.canSwapTo[addr] matches
 // computeCanSwapTo(addr) on every hit and miss (including Few v1/v2 tokens,
-// unrelated tokens, and the nil-map msgpack fallback).
+// unrelated tokens, and the nil-map fallback).
 func TestCanSwapToMapIsComplete(t *testing.T) {
 	t.Parallel()
 

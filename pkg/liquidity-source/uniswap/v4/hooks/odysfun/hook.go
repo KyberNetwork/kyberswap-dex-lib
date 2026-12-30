@@ -1,4 +1,4 @@
 package odysfun
 
-// For msgpack registration
+// Hook is the stateless hook for this exchange.
 type Hook struct{}

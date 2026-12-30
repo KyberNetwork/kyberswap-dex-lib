@@ -1,13 +1,11 @@
 package mento
 
 import (
-	"bytes"
 	"math/big"
 	"strings"
 	"testing"
 
 	"github.com/KyberNetwork/int256"
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -403,31 +401,6 @@ func TestGetMetaInfo(t *testing.T) {
 	t.Parallel()
 	sim := newSnapshotSim(t)
 	assert.Equal(t, MetaInfo{BlockNumber: snapshotBlock}, sim.GetMetaInfo(usdc, usdm))
-}
-
-// Router-service receives simulators through pkg/msgpack (unexported fields, ForceAsArray), so
-// the precomputed rates, uint256 reserves and int256 limits must survive the trip unchanged.
-func TestMsgpackRoundTrip(t *testing.T) {
-	withNow(t, snapshotTimestamp)
-	sim := newSnapshotSim(t)
-
-	var buf bytes.Buffer
-	enc := msgpack.NewEncoder(&buf)
-	enc.IncludeUnexported(true)
-	enc.SetForceAsArray(true)
-	require.NoError(t, enc.Encode(sim))
-	dec := msgpack.NewDecoder(&buf)
-	dec.IncludeUnexported(true)
-	var decoded PoolSimulator
-	require.NoError(t, dec.Decode(&decoded))
-
-	want, err := calc(sim, usdc, "1000000", usdm)
-	require.NoError(t, err)
-	got, err := calc(&decoded, usdc, "1000000", usdm)
-	require.NoError(t, err)
-	assert.Equal(t, want.TokenAmountOut.Amount.String(), got.TokenAmountOut.Amount.String())
-	assert.Equal(t, want.Fee.Amount.String(), got.Fee.Amount.String())
-	assert.Equal(t, want.SwapInfo, got.SwapInfo)
 }
 
 func BenchmarkCalcAmountOut(b *testing.B) {

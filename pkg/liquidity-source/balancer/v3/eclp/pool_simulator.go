@@ -44,8 +44,8 @@ type PoolSimulator struct {
 
 	// inv is the invariant of the balances the pool was built with: every quote needs the invariant of its
 	// balances, and it depends on nothing else. Found by NewPoolSimulator, never written after, and used only for
-	// those balances. nil (after msgpack decoding) is unused.
-	inv *invariantAt `msgpack:"-"`
+	// those balances. nil is unused.
+	inv *invariantAt
 }
 
 // invariantAt is CalculateInvariantWithError's result for one pair of balances: the invariant and its error, or

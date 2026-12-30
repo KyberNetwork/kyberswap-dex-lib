@@ -23,7 +23,7 @@ type PoolSimulator struct {
 
 	trackedAt int64
 	swapSeq   uint64
-	curve     *CurveV2 `msgpack:"-"`
+	curve     *CurveV2
 }
 
 var (
@@ -86,14 +86,6 @@ func isStale(blockTimestamp uint64, trackedAt int64, now time.Time) bool {
 
 func (s *PoolSimulator) compileCurve() {
 	s.curve, _ = s.Extra.newCurve(UnpackWord(&s.Extra.Word))
-}
-
-func (s *PoolSimulator) AfterMsgpackUnmarshal() error {
-	if err := s.Extra.validate(); err != nil {
-		return err
-	}
-	s.compileCurve()
-	return nil
 }
 
 func validAddress(s string) bool {

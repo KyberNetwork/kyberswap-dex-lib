@@ -68,13 +68,9 @@ The shared v3 core normally approximates rounding while jumping to initialized
 ticks. A deployed Quoter comparison exposed a one-unit USDG underquote on a
 0.1 ETH exact-output buy at a 9000-pip budget. This handler opts into exact bitmap
 word traversal on a quote-local core copy. Other handlers retain their existing
-mode. The transient mode flag is excluded from MessagePack; it is re-enabled
-from the hook on each quote and does not change the persisted core field layout.
+mode. The transient mode flag is re-enabled from the hook on each quote.
 
-Hook registration is generated in pkg/msgpack. The base hook is embedded as a
-concrete value. A full simulator roundtrip also required registration of the
-existing Few TokenWrapper value stored behind the parent v4 wrapper interface;
-the same missing registration reproduced on a no-hook v4 simulator.
+The base hook is embedded as a concrete value.
 
 ## Verification
 
@@ -87,7 +83,7 @@ No transaction or private key is involved. The larger buys cross a bitmap word.
 
 Offline tests replay all 40 expected outputs, check repeated/clone quotes,
 directional protocol fee composition, zero/tiny charges, invalid snapshots and
-amounts, native execution metadata, and full simulator MessagePack roundtrip.
+amounts and native execution metadata.
 
 Run:
 

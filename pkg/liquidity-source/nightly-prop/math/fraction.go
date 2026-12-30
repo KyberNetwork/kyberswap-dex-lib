@@ -1,7 +1,6 @@
 package math
 
 import (
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/holiman/uint256"
 )
 
@@ -90,21 +89,6 @@ func (f Fraction) MarshalJSON() ([]byte, error) {
 func (f *Fraction) UnmarshalJSON(input []byte) error {
 	var raw uint256.Int
 	if err := raw.UnmarshalJSON(input); err != nil {
-		return err
-	}
-	return f.set(&raw)
-}
-
-// EncodeMsgpack encodes the raw value as msgpack encodes a uint256.Int. Without it, msgpack skips
-// the unexported raw value, and a decoded fraction is the lower edge.
-func (f Fraction) EncodeMsgpack(enc *msgpack.Encoder) error {
-	return enc.Encode(&f.raw)
-}
-
-// DecodeMsgpack decodes a raw value with FractionFromRaw's check.
-func (f *Fraction) DecodeMsgpack(dec *msgpack.Decoder) error {
-	var raw uint256.Int
-	if err := dec.Decode(&raw); err != nil {
 		return err
 	}
 	return f.set(&raw)

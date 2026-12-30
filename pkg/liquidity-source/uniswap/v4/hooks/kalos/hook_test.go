@@ -21,7 +21,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-// FixturePools and QuoteOut serve fixture_test.go, an external test so it can import msgpack.
+// FixturePools and QuoteOut serve fixture_test.go, an external test (package kalos_test).
 var (
 	FixturePools = fixturePools
 	QuoteOut     = quoteOut

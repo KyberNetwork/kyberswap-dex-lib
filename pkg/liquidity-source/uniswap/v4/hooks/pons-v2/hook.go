@@ -33,7 +33,7 @@ type Extra struct {
 	FeeBps     int64 `json:"f,omitempty"`
 }
 
-// Hook embeds BaseHook by value, not the Hook interface, so a simulator survives the msgpack round trip.
+// Hook embeds BaseHook by value, not the Hook interface.
 type Hook struct {
 	uniswapv4.BaseHook `json:"-"`
 	Extra

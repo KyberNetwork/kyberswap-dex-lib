@@ -1,7 +1,6 @@
 package efficientprop
 
 import (
-	"bytes"
 	"context"
 	"math/big"
 	"sync/atomic"
@@ -14,8 +13,6 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/KyberNetwork/msgpack/v5"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
@@ -210,13 +207,12 @@ func TestFeeDoorConfigValidation(t *testing.T) {
 	}
 }
 
-// TestFeeDoorQuoteIsTheFronts verifies R4, F1, and msgpack:
+// TestFeeDoorQuoteIsTheFronts verifies R4 and F1:
 //   - door route CalcAmountOut equals the front route's GROSS quote across every rung and midpoint, its Gas and its
 //     SwapInfo too;
 //   - Fee is zero (router applies extraFeePpm per swap);
 //   - PoolMeta carries FeeDoor and ApprovalAddress=FeeDoor, and no extraFeePpm key;
 //   - CalcAmountIn passes testutil.TestCalcAmountIn;
-//   - msgpack round-trip preserves feeDoor;
 //   - invalid FeeDoor states are rejected.
 func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 	feeDoorAddr := "0x4444444444444444444444444444444444444401"
@@ -301,23 +297,6 @@ func TestFeeDoorQuoteIsTheFronts(t *testing.T) {
 	assert.Equal(t, bi("250000000000000000"), inRes.TokenAmountIn.Amount)
 	assert.Equal(t, fExactOut.Gas+gasFeeDoor, inRes.Gas)
 	assert.Equal(t, throughDoor(fExactOut.SwapInfo), inRes.SwapInfo)
-
-	// Msgpack round-trip preserves feeDoor.
-	var buf bytes.Buffer
-	en := msgpack.NewEncoder(&buf)
-	en.IncludeUnexported(true)
-	en.SetForceAsArray(true)
-	require.NoError(t, en.Encode(doorSim))
-	var decoded PoolSimulator
-	de := msgpack.NewDecoder(&buf)
-	de.IncludeUnexported(true)
-	de.SetForceAsArray(true)
-	require.NoError(t, de.Decode(&decoded))
-	assert.Equal(t, doorSim.GetMetaInfo("", ""), decoded.GetMetaInfo("", ""))
-	decRes, err := calc(&decoded, wstETH, weth, bi("250000000000000000"), nil)
-	require.NoError(t, err)
-	assert.Equal(t, fExactOut.TokenAmountOut.Amount, decRes.TokenAmountOut.Amount)
-	assert.Equal(t, fExactOut.Gas+gasFeeDoor, decRes.Gas)
 
 	// Invalid states refused.
 	for name, door := range map[string]string{

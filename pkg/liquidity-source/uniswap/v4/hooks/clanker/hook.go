@@ -10,7 +10,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
-// For msgpack registration
+// Hook is the stateless hook for this exchange.
 type Hook struct{}
 
 // Exact-in takes the protocol fee in the paired token: from amountIn in beforeSwap when buying clanker,

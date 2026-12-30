@@ -19,8 +19,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/KyberNetwork/msgpack/v5"
-
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
@@ -1894,7 +1892,7 @@ func TestUnmeasuredOneAndTwoStepGas(t *testing.T) {
 // End-to-end 2-step crossing test (populated mock gas table): verifies that refreshes narrow the gap at the second step,
 // each but the first in one request though the boundary moves, per-rung StepGas by path and steps,
 // no chord across Step-1/Step-2 edge (ErrCreditStep), CalcAmountIn across all regimes, GasLimit escalation safety,
-// two refreshes at once, window step-class flip, and msgpack round-trip.
+// two refreshes at once, and window step-class flip.
 func TestTwoStepCrossingEndToEnd(t *testing.T) {
 	const (
 		bound         int64 = 4e18 // Step 1 -> Step 2 boundary at 4 WETH
@@ -1938,7 +1936,7 @@ func TestTwoStepCrossingEndToEnd(t *testing.T) {
 		return ch
 	}
 
-	t.Run("the gap narrows, per-rung gas, GasLimit escalation safety, CalcAmountIn, prefetch, msgpack", func(t *testing.T) {
+	t.Run("the gap narrows, per-rung gas, GasLimit escalation safety, CalcAmountIn, prefetch", func(t *testing.T) {
 		ch := makeChain(0, 0)
 		n := builderNode(t, ch, 1234)
 		st := newStateServer(t)
@@ -2079,24 +2077,6 @@ func TestTwoStepCrossingEndToEnd(t *testing.T) {
 			assert.Equal(t, want2.Extra, p2.Extra)
 			assert.Equal(t, want2.Reserves, p2.Reserves)
 		}
-
-		// msgpack round-trip preserves StepGas and ErrCreditStep!
-		var buf bytes.Buffer
-		en := msgpack.NewEncoder(&buf)
-		en.IncludeUnexported(true)
-		en.SetForceAsArray(true)
-		require.NoError(t, en.Encode(sim))
-		var decoded PoolSimulator
-		de := msgpack.NewDecoder(&buf)
-		de.IncludeUnexported(true)
-		de.SetForceAsArray(true)
-		require.NoError(t, de.Decode(&decoded))
-		got2, err := calc(&decoded, weth, usdc, bid[idxAbove][0].ToBig(), nil)
-		require.NoError(t, err)
-		assert.Equal(t, step2CrossGas, got2.Gas)
-		assert.Equal(t, SwapInfo{Routed: true, GasLimit: twoAtMorpho}, got2.SwapInfo)
-		_, err = calc(&decoded, weth, usdc, midStep, nil)
-		assert.ErrorIs(t, err, ErrCreditStep)
 	})
 
 	t.Run("step class flipping in carried block drops flipping sizes", func(t *testing.T) {
@@ -2930,7 +2910,7 @@ func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
 		})
 	}
 
-	t.Run("same-gas unmeasured kind shift marks StepGaps and preserves ErrCreditStep across msgpack", func(t *testing.T) {
+	t.Run("same-gas unmeasured kind shift marks StepGaps and returns ErrCreditStep", func(t *testing.T) {
 		ch := creditChain()
 		lentBy(ch, fakeLender{0, 1, 5}, fakeLender{1, 0, 5})
 		ch.listings[1].view.Scopes = 2 | 8
@@ -2977,20 +2957,6 @@ func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
 		// Input strictly inside the skipped (3e18, 4e18] gap returns ErrCreditStep even though both sides share one charge!
 		_, err = calc(sim, weth, usdc, big.NewInt(35e17), nil)
 		assert.ErrorIs(t, err, ErrCreditStep)
-
-		// Both sides survive and msgpack round-trip preserves StepGaps.
-		var buf bytes.Buffer
-		en := msgpack.NewEncoder(&buf)
-		en.IncludeUnexported(true)
-		en.SetForceAsArray(true)
-		require.NoError(t, en.Encode(sim))
-		var decoded PoolSimulator
-		de := msgpack.NewDecoder(&buf)
-		de.IncludeUnexported(true)
-		de.SetForceAsArray(true)
-		require.NoError(t, de.Decode(&decoded))
-		_, err = calc(&decoded, weth, usdc, big.NewInt(35e17), nil)
-		assert.ErrorIs(t, err, ErrCreditStep, "msgpack round-trip preserves explicit StepGaps")
 	})
 
 	t.Run("an invalid op still terminates the routed ladder", func(t *testing.T) {

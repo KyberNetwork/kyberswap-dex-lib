@@ -4,10 +4,8 @@ package math
 // thousands of times per route, so the allocations matter as much as the time.
 
 import (
-	"bytes"
 	"testing"
 
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 )
@@ -279,42 +277,18 @@ func BenchmarkPool_Apply(b *testing.B) {
 	}
 }
 
-// BenchmarkPool_Decode: the 40-level wide pool from JSON, as NewPoolSimulator reads a record, and
-// from msgpack with the options of dex-lib's pkg/msgpack, as a snapshot of simulators is read. The
-// test cannot import pkg/msgpack, which imports nightly-prop and so this package.
+// BenchmarkPool_Decode: the 40-level wide pool from JSON, as NewPoolSimulator reads a record.
 func BenchmarkPool_Decode(b *testing.B) {
 	wide, _ := widePool(b)
 	encodedJSON, err := json.Marshal(&wide)
 	if err != nil {
 		b.Fatal(err)
 	}
-	var buffer bytes.Buffer
-	encoder := msgpack.NewEncoder(&buffer)
-	encoder.IncludeUnexported(true)
-	encoder.SetForceAsArray(true)
-	if err := encoder.Encode(&wide); err != nil {
-		b.Fatal(err)
+	b.ReportAllocs()
+	for b.Loop() {
+		var p Pool
+		if err := json.Unmarshal(encodedJSON, &p); err != nil {
+			b.Fatal(err)
+		}
 	}
-	encodedMsgpack := buffer.Bytes()
-	b.Run("json", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			var p Pool
-			if err := json.Unmarshal(encodedJSON, &p); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	b.Run("msgpack", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			decoder := msgpack.NewDecoder(bytes.NewReader(encodedMsgpack))
-			decoder.IncludeUnexported(true)
-			decoder.SetForceAsArray(true)
-			var p Pool
-			if err := decoder.Decode(&p); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
 }
