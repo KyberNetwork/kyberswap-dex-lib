@@ -2,7 +2,6 @@ package efficientprop
 
 import (
 	"bytes"
-	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -65,30 +64,29 @@ func limitOver(v DoorView, hooks int, lenders [][]byte) (gas int64) {
 	if hooks > 0 {
 		gas = hookLimit(lenders) + int64(hooks-1)*gasLimitHookMore
 	}
-	if v.PairWord != nil && v.PairWord.Bit(pairAssetBit) == 1 {
+	if assetModule(v) {
 		gas += gasLimitStock
 	}
 	return gas
 }
 
+// assetModule is whether the listing's pair has one, a tokenized stock's.
+func assetModule(v DoorView) bool { return v.PairWord != nil && v.PairWord.Bit(pairAssetBit) == 1 }
+
 // hookLimit is what a pool's first safety hook may need, which may read every lender of the pool, whether the fill uses
 // it or not. One that isn't known or can't be read counts as the dearest, and a count that can't be read as one of those.
 func hookLimit(lenders [][]byte) int64 {
-	if len(lenders) == 0 {
-		return gasLimitHook + readGasLimit(lenderVenus)
-	}
-	count, ok := exactly(&poolABI, "venueCount", lenders[0])
+	count, ok := lenderCount(lenders)
 	if !ok {
 		return gasLimitHook + readGasLimit(lenderVenus)
 	}
-	views, gas := lenders[1:], gasLimitHook
-	if n := count[0].(*big.Int); n.Cmp(big.NewInt(int64(len(views)))) < 0 {
-		views = views[:n.Int64()]
-	}
-	for _, view := range views {
+	gas := gasLimitHook
+	for id := range count {
 		kind := uint8(lenderVenus)
-		if lender, ok := exactly(&poolABI, "venueInfo", view); ok {
-			kind = lender[4].(uint8)
+		if id+1 < len(lenders) {
+			if lender, ok := exactly(&poolABI, "venueInfo", lenders[id+1]); ok {
+				kind = lender[4].(uint8)
+			}
 		}
 		switch _, as := lenderAs(kind); as {
 		case lenderMorphoBlue:

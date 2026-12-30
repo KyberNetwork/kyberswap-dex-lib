@@ -376,7 +376,6 @@ func TestTrackerQuotesAnUnsampledWindowNoLaterThanItsBlock(t *testing.T) {
 func TestTrackerFailsARefreshTheNodeRefusesAReadOf(t *testing.T) {
 	plain := func(t *testing.T) *node { return trackedChain().node(t, 1234) }
 	printing := func(t *testing.T) *node { _, n := printListing(t, 0, 30_000); return n }
-	session := func(t *testing.T) *node { _, n := printListing(t, 6, 30_000); return n }
 	guarded := func(t *testing.T) *node { _, n := guardedListing(t, 400); return n }
 	for _, c := range []struct {
 		name   string
@@ -385,9 +384,7 @@ func TestTrackerFailsARefreshTheNodeRefusesAReadOf(t *testing.T) {
 	}{
 		{"the window's sample", plain, func(n *node) { n.refuseOverridesAfter = n.time }},
 		{"the print's life", printing, func(n *node) { n.refuseOverridesAfter = n.time + 3 }},
-		{"the source ids", printing, func(n *node) { n.refuseSlot = recordSlot(1, 10) }},
 		{"a source's entry", printing, func(n *node) { n.refuseSlot = sourceEntrySlot(1) }},
-		{"the session word", session, func(n *node) { n.refuseSlot = recordSlot(1, 13) }},
 		// 200 ms after the state's block, in its second: no print-life probe asks it
 		{"a hold's first block", guarded, func(n *node) { n.refuseNumber = n.block + 1 }},
 		{"every override", printing, func(n *node) { n.refuseOverrides = true }},
@@ -459,18 +456,6 @@ func sessionWord(closedAfterS, offBase uint64) *big.Int {
 	return new(big.Int).SetUint64(closedAfterS | offBase<<16)
 }
 
-// sessionReads is the tracker's reads of listing 1's session word (record word 13) from the front's storage, by
-// block tag.
-func sessionReads(chain *fakeChain, n *node) (tags []string) {
-	slot := recordSlot(1, 13)
-	for _, c := range n.calls() {
-		if c.to == chain.front && common.BytesToHash(c.data) == slot && len(c.data) == common.HashLength {
-			tags = append(tags, c.tag)
-		}
-	}
-	return tags
-}
-
 // closingListing is printListing's listing bound SESSION with a closed phase: its max age in its settings word too, as
 // the front stores it, and its print ageMs old at the state's block. No level ages, as none of the front's does, and in
 // the closed phase the band around the stale print cuts every output by 5,000 ppm at first and 40 ppm less a second.
@@ -513,11 +498,7 @@ func TestTrackerQuotesASessionListingInEitherPhase(t *testing.T) {
 		require.NotEmpty(t, e.Ladders[1], name+"open phase")
 		assert.Equal(t, printEndSecond(chain, chain.listings[1].printMs+maxAgeMs), e.ValidUntil, name+"open phase")
 		checkWindow(t, chain, p)
-		tags := sessionReads(chain, n)
-		assert.NotEmpty(t, tags, "%s: the session word is read", name)
-		for _, tag := range tags {
-			assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: at the state's block", name)
-		}
+		assert.NotEmpty(t, sloadReads(chain, n, recordSlot(1, 13)), "%s: the session word is in the head read", name)
 
 		_, n = closingListing(t, closedAfter, maxAgeMs, closedAfter*1000-1_000)
 		unquoted(t, track(t, n, track(t, n, listed(t, n))), name+"a second before the closed phase")
@@ -619,7 +600,6 @@ func TestTrackerQuotesAPrintListingWhateverItsSessionWord(t *testing.T) {
 	require.NotEmpty(t, e.Ladders[1])
 	assert.Equal(t, printEndSecond(chain, l.printMs+l.printMaxAgeMs), e.ValidUntil)
 	checkWindow(t, chain, p)
-	assert.Empty(t, sessionReads(chain, n), "no session word read for a PRINT listing")
 
 	l.printMs = n.time*1000 + chain.subMs - 70_000
 	p = track(t, n, p)
@@ -1050,11 +1030,7 @@ func TestTrackerServesAPrintListingOnlyOnTheSourcesNamed(t *testing.T) {
 		} else {
 			unserved(t, p, c.name)
 		}
-		reads := storageReads(chain, n, recordSlot(1, 10))
-		assert.NotEmpty(t, reads, "%s: the binding is read", c.name)
-		for _, tag := range reads {
-			assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: at the state's block", c.name)
-		}
+		assert.NotEmpty(t, sloadReads(chain, n, recordSlot(1, 10)), "%s: the binding is in the head read", c.name)
 		if c.ids != nil {
 			for _, tag := range storageReads(chain, n, sourceEntrySlot(uint32(c.ids.Uint64()&0xffffffff))) {
 				assert.Equal(t, hexutil.EncodeUint64(p.BlockNumber), tag, "%s: the entry at the state's block", c.name)

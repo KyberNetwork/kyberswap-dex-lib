@@ -328,9 +328,9 @@ func TestSafetyHooksAndAStockAddTheirGasToEverySize(t *testing.T) {
 		{"four", []func(*fakeChain){hooks(4)}, lenderAaveV3, 2_500_000 + 165_000 + 3*gasLimitHookMore},
 		{"one beside Venus", []func(*fakeChain){hooks(1)}, lenderVenus, 2_500_000 + 1_370_000},
 		{"three beside Venus", []func(*fakeChain){hooks(3)}, lenderVenus, 2_500_000 + 1_370_000 + 2*gasLimitHookMore},
-		{"a stock", []func(*fakeChain){stock}, lenderMorphoBlue, gasLimitStock},
+		{"a stock", []func(*fakeChain){stock}, lenderMorphoBlue, 500_000},
 		{"a stock and two", []func(*fakeChain){stock, hooks(2)}, lenderMorphoBlue,
-			gasLimitStock + 2_500_000 + 70_000 + gasLimitHookMore},
+			500_000 + 2_500_000 + 70_000 + gasLimitHookMore},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ladder := func(set []func(*fakeChain)) (Extra, *PoolSimulator) {
@@ -454,8 +454,8 @@ func TestAHooksLimitHoldsWhatEveryLenderCanTake(t *testing.T) {
 		"Morpho Blue with proofs":  {one(lenderMorphoProof), 2_500_000 + 1_370_000},
 		"one that isn't known":     {one(40), 2_500_000 + 1_370_000},
 		"Morpho Blue and Aave V3":  {answers(2, morpho, aave), 2_500_000 + 70_000 + 165_000},
-		"seven of each":            {answers(14, slices.Repeat([]fakeLender{morpho, aave}, 7)...), 2_500_000 + 7*(70_000+165_000)},
-		"all at Morpho Blue":       {answers(14, slices.Repeat([]fakeLender{morpho}, 14)...), 2_500_000 + 14*70_000},
+		"four of each":             {answers(8, slices.Repeat([]fakeLender{morpho, aave}, 4)...), 2_500_000 + 4*(70_000+165_000)},
+		"all at Morpho Blue":       {answers(20, slices.Repeat([]fakeLender{morpho}, 20)...), 2_500_000 + 20*70_000},
 		"all that a pool can have": {answers(64, append(slices.Repeat([]fakeLender{morpho}, 63), aave)...), 2_500_000 + 63*70_000 + 165_000},
 		"one a word short":         {short, 2_500_000 + 1_370_000},
 		"one of two unread":        {unread, 2_500_000 + 70_000 + 1_370_000},
@@ -465,6 +465,21 @@ func TestAHooksLimitHoldsWhatEveryLenderCanTake(t *testing.T) {
 		assert.Equal(t, c.want, limitOver(DoorView{}, 1, c.lenders), name)
 		assert.Equal(t, c.want+2*110_000, limitOver(DoorView{}, 3, c.lenders), name)
 		assert.Zero(t, limitOver(DoorView{}, 0, c.lenders), "%s, without a hook", name)
+	}
+}
+
+// Each part holds what was measured of it, and a tenth: one safety hook and three on a fork, a hook's read of a lender
+// with a loan on a copy of Base, and an asset module's two checks at a stock's token, with seven transfers of it where a
+// plain token's takes 30,000. The first hook's also holds a read of every token that a pool can have.
+func TestThePartsOnTopHoldWhatWasMeasured(t *testing.T) {
+	for name, c := range map[string]struct{ part, need int64 }{
+		"the first hook, at 64 tokens": {gasLimitHook, 211_309 + 62*32_000},
+		"each further hook":            {gasLimitHookMore, (342_433 - 211_309) / 2},
+		"a lender at Morpho Blue":      {gasLimitHookMorpho, 57_500},
+		"a lender at Aave V3":          {gasLimitHookAave, 140_100},
+		"a stock":                      {gasLimitStock, 54_812 + 14_266 + 7*(53_530-30_000)},
+	} {
+		assert.GreaterOrEqual(t, c.part*10, c.need*11, name)
 	}
 }
 

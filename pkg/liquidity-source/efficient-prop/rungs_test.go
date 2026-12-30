@@ -626,36 +626,64 @@ func rungEthChain(credit bool) *fakeChain {
 	return chain
 }
 
-// askedSizes is the sizes a refresh of rungEthChain's listing asks the door at, per direction, with the config's front
-// running the implementation given (unlisted: the grid as it was).
-func askedSizes(t *testing.T, credit bool, impl common.Address) [2]map[string]bool {
-	t.Helper()
-	chain := rungEthChain(credit)
-	chain.impl = impl
-	n := builderNode(t, chain, 1234)
-	st := newStateServer(t)
-	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	cfg := ethConfig(st.URL)
-	p := ethListed(t, n, cfg)
-	before := len(n.calls())
-	ethTrack(t, n, cfg, p)
-	return quotedSizes(t, n, before)
+// A listing with a credit mode asks no rung sizes: it takes one fill a route whatever the state says, so the rung
+// middles buy it nothing, and each size there costs a plan and its steps beside its quote. A listing without one takes the
+// new grid, which is larger. On an implementation its front doesn't name, neither is asked a size.
+func TestCreditListingKeepsTheOldGrid(t *testing.T) {
+	// the sizes a refresh asks the door at, per direction, on an implementation
+	askedSizes := func(credit bool, impl common.Address) [2]map[string]bool {
+		chain := rungEthChain(credit)
+		chain.impl = impl
+		n := builderNode(t, chain, 1234)
+		st := newStateServer(t)
+		st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
+		cfg := ethConfig(st.URL)
+		p := ethListed(t, n, cfg)
+		before := len(n.calls())
+		ethTrack(t, n, cfg, p)
+		return quotedSizes(t, n, before)
+	}
+	custody, routed := askedSizes(false, common.Address{}), askedSizes(true, common.Address{})
+	for dir := range 2 {
+		assert.NotEmpty(t, routed[dir])
+		assert.LessOrEqual(t, len(routed[dir]), 22, "direction %d: a credit listing stays at the old grid's most", dir)
+		assert.Greater(t, len(custody[dir]), len(routed[dir]), "direction %d: a custody listing takes the new grid", dir)
+		for _, credit := range []bool{false, true} {
+			assert.Empty(t, askedSizes(credit, common.HexToAddress("0x6000000000000000000000000000000000000002"))[dir])
+		}
+	}
 }
 
-// A listing with a credit mode asks no rung sizes: it takes one fill a route whatever the state says, so the rung
-// middles buy it nothing, and each size there costs a plan beside its quote in the one pinned call. A listing without
-// one takes the new grid, which is larger.
-func TestCreditListingKeepsTheOldGrid(t *testing.T) {
-	unlisted := common.HexToAddress("0x6000000000000000000000000000000000000002")
-	oldGrid := askedSizes(t, false, unlisted)
-	custody := askedSizes(t, false, common.Address{})
-	routed := askedSizes(t, true, common.Address{})
-	routedOld := askedSizes(t, true, unlisted)
-	for dir := range 2 {
-		assert.LessOrEqual(t, len(oldGrid[dir]), 22, "direction %d: the old grid's most", dir)
-		assert.Greater(t, len(custody[dir]), len(oldGrid[dir]), "direction %d: a custody listing takes the new grid", dir)
-		assert.LessOrEqual(t, len(routed[dir]), 22, "direction %d: a credit listing stays at the old grid's most", dir)
-		assert.Equal(t, routedOld[dir], routed[dir], "direction %d: a credit listing asks the sizes it asked before", dir)
+// A side whose words don't say its levels, the last of them far from the depth that the door answers, keeps the grid: its
+// state quotes what the door pays at the grid's sizes.
+func TestASideItsWordsDontSayKeepsTheGrid(t *testing.T) {
+	chain, ends := rungChain()
+	l := chain.listings[1]
+	l.settings = shl(5|7<<18, 160)
+	l.sides[0].minOut, l.minIn[1] = 50e6, 50e6
+	n := chain.node(t, 1234)
+	p := listed(t, n)
+	from := len(n.calls())
+	p = track(t, n, p)
+	grid := quotedSizes(t, n, from)
+	p = track(t, n, track(t, n, p))
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	require.NoError(t, err)
+	for dir, tokens := range [2][2]string{{simWETH, simUSDC}, {simUSDC, simWETH}} {
+		asked := 0
+		for size := range grid[dir] {
+			x := bigOf(size)
+			paid, err := chain.quoteAt(l, dir, x, n.time, 1234)
+			if err != nil || x.Cmp(ends[dir][len(ends[dir])-1]) >= 0 {
+				continue
+			}
+			got, err := calc(sim, tokens[0], tokens[1], x, nil)
+			require.NoError(t, err, "direction %d: %s", dir, x)
+			out := got.TokenAmountOut.Amount
+			assert.True(t, out.Cmp(paid) <= 0 && within(out, paid, 13), "direction %d: %s quotes %s, the door pays %s", dir, x, out, paid)
+			asked++
+		}
+		assert.Greater(t, asked, 2)
 	}
 }
 

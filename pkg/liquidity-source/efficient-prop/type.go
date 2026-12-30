@@ -67,6 +67,13 @@ type Extra struct {
 	// FeeDoor, where set, is the listing's verified PropAMMFeeDoor as observed at the refresh block.
 	// Empty when no fee door exists for this listing or FeeDoorFactory is unset, routing directly to the front.
 	FeeDoor string `json:"feeDoor,omitempty"`
+	// Head names what the head answered of the listing when every size was last read, FullAt is that second and Payers names
+	// how the ends of the ladders' runs were paid. While the head answers the same a refresh reads those ends alone, for
+	// stillFor (Extra.agrees). Empty where it doesn't: on a front read through /state, or where a few sizes don't answer for
+	// the others (askRule), or another full read would still find sizes this one didn't (Extra.settled).
+	Head   string `json:"head,omitempty"`
+	FullAt int64  `json:"fullAt,omitempty"`
+	Payers string `json:"payers,omitempty"`
 }
 
 // Credit is a credit-mode listing's ladders, their classes and gas. A ladder's points from From[dir] on are sizes the
@@ -93,6 +100,8 @@ type Credit struct {
 	// StepGaps, when set, lists interior ladder indices k (0 < k < len(Ladders[dir])) whose span (k-1, k) must not be
 	// interpolated: a size between was left out or its output fell, or the lenders' steps change (collectStepRun).
 	StepGaps *[2][]int `json:"stepGaps,omitempty"`
+	// TwoSteps is whether a swap of the pool can take two lender steps: the next refresh then asks where the first ends.
+	TwoSteps bool `json:"twoSteps,omitempty"`
 }
 
 // validAt reports whether route finding quotes the state at unix millisecond now. On a front read through /state

@@ -36,15 +36,11 @@ const (
 	gasOther    int64 = 695_000   // Aave V3 and V4, and Lista
 	gasVenus    int64 = 1_270_000 // Venus, and a lender that isn't known (lenderAs)
 
-	// What a fill has to be given: the least gas its dearest one went through with, plus a tenth, for the dearest way that
-	// a pool can fill, by the lender it has: with several, the highest of theirs (gasLimitOf). gas_test.go holds what was
-	// measured and what is reckoned.
-	gasLimitOwn    int64 = 550_000   // no lender
-	gasLimitMorpho int64 = 2_550_000 // these two, and Venus, with room for what reading a lender's account can take
-	gasLimitAave   int64 = 3_400_000
-	gasLimitLista  int64 = 3_400_000
-	gasLimitOther  int64 = 3_560_000 // Aave V4: twice its dearest single step, reckoned
-	gasLimitMax    int64 = 5_520_000 // Venus, or a lender or a list that isn't known
+	// What a fill has to be given (gasLimitOf): what its dearest call needs in hand, and more. steps.go has a lender's by
+	// how many of its steps a swap can take (stepGasLimits), gas_test.go what was measured and what is reckoned.
+	gasLimitOwn    int64 = 550_000   // no lender open to it
+	gasLimitSecond int64 = 600_000   // a second lender on a pair, once a listing, beside its read: a swap can take a loan at each
+	gasLimitMax    int64 = 5_650_000 // two steps at Venus, or at a lender or a list that isn't known
 
 	// A fee door, in a fill's cost and in its limit.
 	gasFeeDoor      int64 = 50_000
@@ -54,7 +50,7 @@ const (
 	// three 342,433. What hooks and a stock's checks cost isn't in Gas.
 	gasLimitHook     int64 = 2_500_000 // a pool's first safety hook, which may read 64 tokens, all a pool can have, at a plain price feed
 	gasLimitHookMore int64 = 110_000   // each further one
-	gasLimitStock    int64 = 160_000   // the asset module's checks, 100,000 at most in the front's code, and dearer transfers
+	gasLimitStock    int64 = 500_000   // reckoned: the asset module's checks, asked twice, the token's price reads, and up to seven transfers of it
 	// And for each lender of the pool, as a hook may read what every one holds, whatever pair is swapped. On a copy of Base
 	// a lender with a loan took 57,500 more at Morpho Blue and 140,100 at Aave V3. Any other adds its readGasLimit.
 	gasLimitHookMorpho int64 = 70_000
@@ -74,6 +70,10 @@ const (
 
 	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
 	refreshEvery = time.Second
+	// stillFor is how long a listing whose head answers the same is read at a few sizes before all are read again, for
+	// what the head doesn't show: a lender that lends more than it did.
+	stillFor = 10 * time.Second
+
 	// idleRefreshEvery is the same for a listing whose state holds no ladder (dark, retired, its desk not
 	// approved): nothing of it is quoted, so it is read less often until it is. It is no multiple of Ethereum's 12 s
 	// slot, so an idle listing is not sampled at one moment of every slot, where a desk that publishes later in the
@@ -126,7 +126,7 @@ const (
 	// maxLadderPoints bounds one direction's ladder, so a malformed state cannot make a quote walk far.
 	maxLadderPoints = 64
 	// maxGapSizes bounds the sizes one refresh adds in a direction to narrow its gaps (gapSizes).
-	maxGapSizes = 12
+	maxGapSizes = 16
 	// maxPointBits bounds every sampled amount: the front takes no input or output above 2^128, and the chord's
 	// products stay inside 256 bits.
 	maxPointBits = 128

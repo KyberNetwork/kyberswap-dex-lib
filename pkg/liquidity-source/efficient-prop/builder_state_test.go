@@ -1457,8 +1457,9 @@ func TestBuilderPrefetchedReadIsTheReadItSaves(t *testing.T) {
 	e := r.tr.cache.m[common.HexToAddress(r.p.Address)]
 	e.mu.Lock()
 	require.NotNil(t, e.next)
-	e.next = &nextAsk{sizes: [2][]*big.Int{e.next.sizes[0][1:], e.next.sizes[1]}, plan: e.next.plan,
-		view: e.next.view}
+	next := *e.next
+	next.first[0][0] = next.first[0][0][1:]
+	e.next = &next
 	e.mu.Unlock()
 	last = r.p
 	r.answer(0, 3)
