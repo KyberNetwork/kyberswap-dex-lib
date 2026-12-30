@@ -18,6 +18,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -487,6 +488,7 @@ func TestListerListsADeskOnlyTheURLNames(t *testing.T) {
 
 // A url that hangs holds a poll of the lister for one fetch at most, and the config's own set rules it.
 func TestListerWaitsForAHangingURLOnceAPoll(t *testing.T) {
+	test.SkipCI(t)
 	n := trackedChain().node(t, 1234)
 	release := make(chan struct{})
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))

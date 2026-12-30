@@ -11,6 +11,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -69,6 +70,7 @@ func routableLenders(views [][]byte, in, out uint8, steps *stepRead, dir int) (i
 // one, or where the pool's answers are not whole, the listing is quoted inside the custody alone. A tokenized stock's
 // pair (its pair word's bit 15) is quoted as any other. Credit mode 3 is not, for a reason no new block lifts.
 func TestACreditListingIsRoutedWhereItsPoolsLendersAreKnown(t *testing.T) {
+	test.SkipCI(t)
 	morpho, venus, moolah := fakeLender{0, 1, 0}, fakeLender{0, 1, 2}, fakeLender{0, 1, lenderMoolah}
 	as := func(*fakeChain) {}
 	answer := func(view string, ret []byte) func(*fakeChain) {

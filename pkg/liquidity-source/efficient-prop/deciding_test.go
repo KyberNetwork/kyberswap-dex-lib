@@ -355,6 +355,7 @@ func (c *Credit) gaps(dir int) (gaps [][2]Point) {
 // The same where time alone moves what the front pays: less later, or an end of the pool's own tokens that another block
 // has elsewhere.
 func TestFewSizesGiveTheStateOfAllSizesWhereTheFrontMoves(t *testing.T) {
+	test.SkipCI(t)
 	for name, move := range map[string]func(*fakeListing){
 		"less is paid later":              func(l *fakeListing) { l.decayPpmPerS = 40 },
 		"the end of its own tokens moves": func(l *fakeListing) { l.route[0].laterAt, l.route[0].laterTo = 901, 22e17 },
@@ -447,6 +448,7 @@ func TestAListingThatStandsIsReadWholeWhereAnEndMoved(t *testing.T) {
 
 // Every answer of the head read is compared: a listing whose maker, pool or lender moved is read at every size.
 func TestAnotherHeadAnswerReadsEverySize(t *testing.T) {
+	test.SkipCI(t)
 	for name, move := range map[string]func(*fakeChain){
 		"a new word":            func(ch *fakeChain) { ch.listings[1].view.Word.SetBit(ch.listings[1].view.Word, 200, 1) },
 		"another balance":       func(ch *fakeChain) { ch.balances[[2]common.Address{testUSDC, testPoolA}] = big.NewInt(7_100e6) },

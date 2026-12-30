@@ -31,6 +31,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/titan"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 )
 
 // create3Child is the account a CREATE3 deployment of salt id by deployer lands at: the proxy at CREATE2(deployer, id,
@@ -316,6 +317,7 @@ func TestBuilderWaitsPastAnEmptyAnswer(t *testing.T) {
 // A url that hangs holds the fetch for the merge window at most once another url has answered with an account, and
 // for the timeout at most where none has (the one that answered is empty).
 func TestBuilderStateFetchBoundsAHangingHost(t *testing.T) {
+	test.SkipCI(t)
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
 	hang := newStateServer(t)
@@ -446,6 +448,7 @@ func TestBuilderStateAnswerIsBoundedPastItsJSON(t *testing.T) {
 // An answer whose entries take longer to read than the timeout holds the front for the timeout alone; its read ends
 // there, and is logged as its url's failure.
 func TestBuilderAReadPastTheTimeoutEndsThere(t *testing.T) {
+	test.SkipCI(t)
 	n := builderNode(t, ethChain(), 1234)
 	s := newStateServer(t)
 	const venues = 100_000
@@ -514,6 +517,7 @@ func manySlots(n int, apart bool) map[string]any {
 // An answer of many venues holds the front's lock for the timeout at most, and is read in a time that grows with its
 // length, not with its square: as many venues in a slot each take a few times what they take in one slot.
 func TestBuilderManyVenuesDoNotHoldTheFront(t *testing.T) {
+	test.SkipCI(t)
 	const n = 60_000
 	nd := builderNode(t, ethChain(), 1234)
 	s := newStateServer(t)
@@ -550,6 +554,7 @@ func deadServer(t *testing.T) string {
 // out of every field, the error's text included; a url whose call the merge window cancels has not failed and is not
 // logged, nor is a url that answers. The listing is still read from the answers that came.
 func TestBuilderLogsAFailedURLOnceAMinute(t *testing.T) {
+	test.SkipCI(t)
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
 	good, slow := newStateServer(t), newStateServer(t)

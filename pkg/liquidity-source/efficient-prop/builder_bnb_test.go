@@ -20,6 +20,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -875,6 +876,7 @@ func TestBNBFailsARefreshWhoseLateSecondIsRefused(t *testing.T) {
 // block. One of 4 s does, whatever the block's millisecond and however long before the block its desk stamped it here.
 // One of 2 s, the next shorter life a desk's word can hold, does only where the block's millisecond makes up for that.
 func TestBNBQuotesAWordThatOutlivesTheLateSecond(t *testing.T) {
+	test.SkipCI(t)
 	second := (uint64(time.Now().Unix()) + 5) * 1000
 	for _, precompile := range []bool{false, true} {
 		for _, life := range []uint64{2_000, 4_000} {

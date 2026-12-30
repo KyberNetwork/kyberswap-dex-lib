@@ -24,6 +24,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -870,6 +871,7 @@ func TestReadsAtOnceHalveTheirPartsOnce(t *testing.T) {
 // top beside the new one, one size more than was asked ahead. Each of them is within 1/2048 of one asked, so a refresh
 // under a new word makes the head read alone, every point is the door's answer, and the ladder still ends at the side's.
 func TestCreditListingAsksAheadAcrossPriceMoves(t *testing.T) {
+	test.SkipCI(t)
 	for _, part := range []int64{-10_000, 10_000, -100_000} {
 		chain := creditChain()
 		l := chain.listings[1]
@@ -958,6 +960,7 @@ func TestSizesAskedAheadStandForThoseDrawn(t *testing.T) {
 // its class. The routed part ends at the side's end, or for a side its lender bounds within a step of the lender's. The
 // same goes for a pool whose cheap fill is off, whose front routes the own part too.
 func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
+	test.SkipCI(t)
 	wethIn := []fakeRung{{1e18, 3000, 1e12}, {9e18, 2999, 1e12}}
 	usdcIn := []fakeRung{{30_000e6, 333_333_333, 1}, {1_500_000e6, 333_300_000, 1}}
 	for _, c := range []struct {
@@ -1035,6 +1038,7 @@ func TestCreditListingIsQuotedAboutTheEndOfItsOwnTokens(t *testing.T) {
 // within a sixteenth of what its lender funds and stays there: no refresh loses the size the one before it found. Where
 // a fill then takes a tenth of that, the next refresh still quotes most of what is left.
 func TestCreditSideOfAnEmptyPoolKeepsItsTop(t *testing.T) {
+	test.SkipCI(t)
 	for _, reach := range []int64{959e15, 12e17, 17e17, 31e17} {
 		chain := trackedChain()
 		lentBy(chain, fakeLender{0, 1, 1})

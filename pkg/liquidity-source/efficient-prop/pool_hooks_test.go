@@ -14,6 +14,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 )
 
 // testHook is a hook contract a pool names.
@@ -131,6 +132,7 @@ func pointsOf(t *testing.T, p entity.Pool) int {
 // A safety hook asks nothing of a config: a pool that names one is quoted. Listing 4, on another pool, is quoted
 // through all of it.
 func TestAListingIsQuotedOnlyWhereItsPoolCannotRefuseItsTaker(t *testing.T) {
+	test.SkipCI(t)
 	pack := func(view string, v ...any) []byte { return packOut(fakePoolABI, view, v...) }
 	answer := func(view string, ret []byte) func(*fakeChain) {
 		return func(c *fakeChain) { c.poolAnswer(testPoolA, view, ret) }

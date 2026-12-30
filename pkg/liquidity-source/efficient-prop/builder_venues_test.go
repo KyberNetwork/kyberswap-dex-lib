@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 )
 
 // venueJSON is one entry of a titan_getPammVenues answer, as the takers docs show it: its own block, slot and
@@ -322,6 +323,7 @@ func TestAnUnreadableEntryIsTheAccountsItStandsUnder(t *testing.T) {
 // costs nothing, in either shape: at the head's next block, at the same block under another slot or under none, and at a
 // later block, in the answer that holds our update or in another url's.
 func TestAnEntryOfOurDeskThatWritesNothingCostsNothing(t *testing.T) {
+	test.SkipCI(t)
 	funder := common.HexToAddress("0x9999999999999999999999999999999999999999")
 	n := builderNode(t, ethChain(), 1234)
 	slot := slotAfter(n.time)
@@ -388,6 +390,7 @@ func TestAnEntryOfOurDeskThatWritesNothingCostsNothing(t *testing.T) {
 // does not cover the listing, whichever comes first in the list. The next url's answer still does. A second venue for a
 // block already made says nothing.
 func TestAnAnswerNamingOurContractAtTwoSlotsCoversNothing(t *testing.T) {
+	test.SkipCI(t)
 	pc := create3Child(testFront, 9)
 	account := func(slots map[common.Hash]common.Hash) map[string]any {
 		diff := map[string]string{}

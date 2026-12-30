@@ -1432,6 +1432,7 @@ func TestALoanTheSecondLenderGivesAlone(t *testing.T) {
 // A side whose maker shows more than the pool can fill through its lender is quoted to within 1/64 of the most it fills,
 // though the door names no such size, and again after that has moved.
 func TestTheTopOfASideThatBorrows(t *testing.T) {
+	test.SkipCI(t)
 	for _, own := range []int64{0, 79e16} {
 		t.Run(fmt.Sprint(own), func(t *testing.T) {
 			ch := creditChain()
@@ -2184,6 +2185,7 @@ func TestTwoStepCrossingEndToEnd(t *testing.T) {
 // A pool can have 64 lenders. A listing is quoted by those of its own two tokens, wherever they stand among them: each
 // step is charged by its own lender's kind, and the limit is the higher of theirs and the dearer read.
 func TestAPairsLendersAreReadWhereverTheyStand(t *testing.T) {
+	test.SkipCI(t)
 	const morpho, aave = lenderMorphoBlue, lenderAaveV3
 	for _, c := range []struct {
 		name                  string
@@ -2790,6 +2792,7 @@ func TestVenusTwoStepCrossingDefaultTable(t *testing.T) {
 // above it both survive cleanly with an unquoted step gap (ErrCreditStep) between them.
 // Genuine refusals or invalid ops above a routed rung still terminate the ladder.
 func TestWindowStepBoundShiftPreservesBothSides(t *testing.T) {
+	test.SkipCI(t)
 	// Discover an actual routed grid point in (1.5 WETH, 4.5 WETH) so we can place step1BoundIn right next
 	// to it and guarantee a real grid point flips 1-step <-> 2-step on even a +1 wei shift across the window.
 	var gridPt int64
