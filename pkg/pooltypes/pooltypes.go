@@ -87,6 +87,7 @@ import (
 	etherfiebtc "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/ebtc"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/eeth"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/liquid"
+	etherfiredemption "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/redemption"
 	etherfivampire "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/vampire"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/etherfi/weeth"
 	eulerswapv1 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/euler-swap/v1"
@@ -572,6 +573,7 @@ type Types struct {
 	KuruOBV2                   string
 	NightlyProp                string
 	QuartzBackstop             string
+	EtherfiRedemption          string
 	OortProp                   string
 }
 
@@ -863,6 +865,7 @@ var (
 		KuruOBV2:                   kuruobv2.DexType,
 		NightlyProp:                nightlyprop.DexType,
 		QuartzBackstop:             quartzbackstop.DexType,
+		EtherfiRedemption:          etherfiredemption.DexType,
 		OortProp:                   oortprop.DexType,
 	}
 )
