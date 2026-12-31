@@ -68,18 +68,12 @@ const (
 	staleCutNum   = 3
 	staleCutDiv   = 40_000_000
 
-	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
+	// refreshEvery is how long a /state fetch no url answered is kept, where blocks are a second apart or more.
 	refreshEvery = time.Second
 	// stillFor is how long a listing whose head answers the same is read at a few sizes before all are read again, for
 	// what the head doesn't show: a lender that lends more than it did.
 	stillFor = 10 * time.Second
 
-	// idleRefreshEvery is the same for a listing whose state holds no ladder (dark, retired, its desk not
-	// approved): nothing of it is quoted, so it is read less often until it is. It is no multiple of Ethereum's 12 s
-	// slot, so an idle listing is not sampled at one moment of every slot, where a desk that publishes later in the
-	// slot would never be seen. On BNB Chain both are several blocks: a refresh is asked for in whole seconds, and a
-	// state whose block has passed asks for its next at once (NextUpdateAt).
-	idleRefreshEvery = 5 * time.Second
 	// stateShareWindow is how long one fetch of a front's /state answers serves the refreshes of its listings: they
 	// come together, a listing each, and one fetch a url stands for all of them.
 	stateShareWindow = 250 * time.Millisecond

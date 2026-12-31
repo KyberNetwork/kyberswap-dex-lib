@@ -247,13 +247,13 @@ func ethTrack(t *testing.T, n *node, cfg *Config, p entity.Pool) entity.Pool {
 	return got
 }
 
-// ethRead is p refreshed at the wall clock's second now, and the second its next refresh is asked for.
-func ethRead(t *testing.T, n *node, cfg *Config, p entity.Pool, now uint64) (entity.Pool, int64) {
+// ethRead is p refreshed at the wall clock's second now.
+func ethRead(t *testing.T, n *node, cfg *Config, p entity.Pool, now uint64) entity.Pool {
 	t.Helper()
 	tr := ethTracker(t, n, cfg, time.Unix(int64(now), 0))
 	got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
-	return got, tr.NextUpdateAt(got)
+	return got
 }
 
 // quotesAfter is the door quotes the node answered after its first k calls.
@@ -553,54 +553,6 @@ func TestBuilderCarriedBlockRefusalsAndGaps(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, pt[1].ToBig())
 	}
-}
-
-// A new map version, a higher target block, is picked up by the next refresh, which the tracker asks for a second after
-// the state's read, with a ladder or none, before its block or after it.
-func TestBuilderRefreshesOnAHigherVersion(t *testing.T) {
-	chain := ethChain()
-	n := builderNode(t, chain, 1234)
-	st := newStateServer(t)
-	slot := slotAfter(n.time)
-	target := slotTime(slot)
-	st.set(slot, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	cfg := ethConfig(st.URL)
-	p := ethListed(t, n, cfg)
-	got := ethTrack(t, n, cfg, p)
-	e := extraOf(t, got)
-	require.Equal(t, target-1, e.ValidUntil)
-
-	at := func(now uint64) int64 {
-		_, next := ethRead(t, n, cfg, p, now)
-		return next
-	}
-	assert.Equal(t, int64(target-4), at(target-5), "a second from its read")
-	assert.Equal(t, int64(target+4), at(target+3), "the same past its block")
-	st.set(slot, 1235, nil)
-	assert.Equal(t, int64(target+8), at(target+7), "no ladder: a second from its read")
-
-	// the head moves on, and the map with it
-	n.block, n.time = 1235, target
-	st.set(slot+1, 1236, map[common.Address]*big.Int{testCellA: deskSlot0(1236, false)})
-	before := len(n.calls())
-	got = ethTrack(t, n, cfg, got)
-	e = extraOf(t, got)
-	assert.Equal(t, int64(target+12), got.Timestamp)
-	assert.Equal(t, target+12-1, e.ValidUntil)
-	require.NotEmpty(t, e.Ladders[0])
-	for _, q := range quotesAfter(n, before) {
-		assert.Equal(t, uint64(1236), q.number)
-	}
-}
-
-// A front on Base keeps its schedule: a second after the state's block time.
-func TestBuilderScheduleLeavesBaseAsItIs(t *testing.T) {
-	tr, err := NewPoolTracker(testConfig(), nil)
-	require.NoError(t, err)
-	tr.now = func() time.Time { return time.Unix(5000, 0) }
-	b, err := json.Marshal(Extra{ValidUntil: 1030})
-	require.NoError(t, err)
-	assert.Equal(t, int64(1001), tr.NextUpdateAt(entity.Pool{Timestamp: 1000, Extra: string(b)}))
 }
 
 // On Ethereum no desk posts by a log of its own (DeskPush is the storage build's) and no stored price lane posts

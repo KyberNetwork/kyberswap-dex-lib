@@ -640,38 +640,6 @@ func TestBNBDefaultTipCapFloor(t *testing.T) {
 	assert.True(t, e.Idle)
 }
 
-// On BNB Chain a second is two blocks and more: a state that is not idle, quoted or waiting on its next block's
-// update, is asked for at once, and an idle one idleRefreshEvery on, as on Ethereum, where a state that is not idle is
-// asked for a second on.
-func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
-	chain := bnbChain()
-	now := uint64(time.Now().Unix())
-	n := bnbNode(t, chain, 1234, now*1000+100, true, nil)
-	st := newStateServer(t)
-	st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	cfg := bnbConfig(st.URL)
-	p := ethListed(t, n, cfg)
-
-	quoted, next := ethRead(t, n, cfg, p, now)
-	require.NotEmpty(t, extraOf(t, quoted).Ladders[0])
-	assert.Equal(t, int64(now), next, "a quoted state")
-
-	st.set(1235, 1235, nil)
-	waiting, next := ethRead(t, n, cfg, p, now)
-	e := extraOf(t, waiting)
-	require.Empty(t, e.Ladders[0], "no update for the head's next block")
-	require.False(t, e.Idle)
-	assert.Equal(t, int64(now), next, "a state waiting on its update")
-
-	eth := ethTracker(t, n, ethConfig(st.URL), time.Unix(int64(now), 0))
-	assert.Equal(t, int64(now+1), eth.NextUpdateAt(waiting), "Ethereum: a second on")
-
-	cfg.ApprovedDesks = nil
-	idle, next := ethRead(t, n, cfg, p, now)
-	require.True(t, extraOf(t, idle).Idle)
-	assert.Equal(t, int64(now)+int64(idleRefreshEvery/time.Second), next, "an idle state")
-}
-
 // pammAPI is 48club's subscription serving a frame for each of its blocks: the desk's quote word for it.
 type pammAPI struct{ blocks []uint64 }
 
@@ -769,11 +737,10 @@ func TestBNBCapZeroIsNoCap(t *testing.T) {
 	assert.Zero(t, e.TipCapWei)
 
 	st.set(1235, 1235, nil)
-	waiting, next := ethRead(t, n, cfg, p, now)
+	waiting := ethRead(t, n, cfg, p, now)
 	e = extraOf(t, waiting)
 	require.Empty(t, e.Ladders[0], "no update for the head's next block")
 	assert.False(t, e.Idle, "waiting for its update, not idle")
-	assert.Equal(t, int64(now), next)
 }
 
 // BNB Chain's /state fetch waits 100 ms for the other urls once one answer holds an account, where Ethereum's waits

@@ -111,8 +111,8 @@ pinned to, and a listing the list above would quote is:
 | The pool answers | The listing is |
 |---|---|
 | version 5, and a `complianceConfig()` no swap is asked under: no hook, a deposit list (`hookType` 0), or a mask with neither the swap caller's bit (`1 << 1`) nor the swap recipient's (`1 << 2`) | quoted |
-| version 5, and a compliance hook of `hookType` 1 whose mask has either swap bit | not quoted, and read every 5 s |
-| any other version | as version 5 where `poolCodeVersions` names it, else not quoted, and read every 5 s |
+| version 5, and a compliance hook of `hookType` 1 whose mask has either swap bit | not quoted |
+| any other version | as version 5 where `poolCodeVersions` names it, else not quoted |
 | a view that reverts, or answers anything but its own layout to the byte (short, long, an address or a number out of range) | left as the last refresh had it, to that state's end |
 
 Each listing is held to its own pool's answers, so one pool's costs no other listing its quote.
@@ -226,13 +226,8 @@ that block:
 
 ## Refresh
 
-- **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time, or after its read
-  (`readAt`) where that is later; on Ethereum a second after its read; on BNB Chain, whose second is two blocks and
-  more, at once. It depends on the state alone, so it falls due whether it is asked once or many times. What that asks
-  of the urls and the node is bounded by the router's scheduler tick and by the front's shared `/state` fetch and head
-  probe (100 ms on BNB Chain). A listing not quoted for a standing reason (its desk not approved, its tip cap, its
-  credit mode, tied, its pool's version or compliance hook, not live) is read every 5 s. A retired listing never fills
-  again, and its `timestamp` stays its last live block's.
+- **Schedule.** The service refreshes each listing on the dex's interval. A retired listing never fills again, and its
+  `timestamp` stays its last live block's.
 - **Logs.** The event parser (a `poolfactory` decoder) maps the logs that move a listing to its door, a batch at a time
   (`Decode`, which maps the last of a contract's logs of one event that name the same listing, desk or caller) or one
   log at a time (`DecodePoolAddressesFromFactoryLog`, which maps the first of them in each block where a log carries its

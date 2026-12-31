@@ -1110,11 +1110,7 @@ func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 	chain.listings[1].view.Flags = 0
 	assert.Equal(t, quoted, refresh(quoted), "a quote over an older block")
 	now = time.Unix(dark.Timestamp, 0).Add(maxAge)
-	stood, want := refresh(dark), extraOf(t, dark)
-	want.ReadAt = now.Unix()
-	assert.Equal(t, want, extraOf(t, stood), "read again now")
-	stood.Extra = dark.Extra
-	assert.Equal(t, dark, stood, "for maxAge")
+	assert.Equal(t, dark, refresh(dark), "for maxAge")
 
 	now = now.Add(time.Second)
 	assert.Equal(t, uint64(1225), refresh(dark).BlockNumber, "and no longer")
@@ -1123,7 +1119,7 @@ func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 }
 
 // A listing the front retired never fills again: its state keeps the time of the last block it was live in, by which the
-// service archives a pool that is done, and its refreshes stay idleRefreshEvery apart. Every other listing not quoted,
+// service archives a pool that is done, so it stops moving. Every other listing not quoted,
 // its pool paused or its desk not approved, takes its block's time as a quoted one does.
 func TestTrackerRenewsTheTimeOfALiveListingAlone(t *testing.T) {
 	for _, c := range []struct {
@@ -1157,7 +1153,6 @@ func TestTrackerRenewsTheTimeOfALiveListingAlone(t *testing.T) {
 		}
 		unserved(t, p, c.name)
 		assert.Equal(t, live, p.Timestamp, c.name)
-		assert.Equal(t, now.Unix()+int64(idleRefreshEvery/time.Second), tr.NextUpdateAt(p), c.name)
 	}
 }
 
