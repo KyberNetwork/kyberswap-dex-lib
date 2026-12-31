@@ -61,6 +61,18 @@ func TestBuilderARenewedPriceTakesTheStateOfTheOneBefore(t *testing.T) {
 	assert.Positive(t, r.refresh()["eth_call"], "a new head")
 }
 
+// A state is kept for a renewed price only where the maker's time can't change it: both directions are quoted, no asset
+// module reads the time and no fill reads the word a block later.
+func TestRenewable(t *testing.T) {
+	both := [2][]Point{{{}}, {{}}}
+	assert.True(t, renewable(DoorView{}, both))
+	assert.False(t, renewable(DoorView{}, [2][]Point{{{}}, nil}), "a direction the word before refused")
+	assert.False(t, renewable(DoorView{PairWord: new(big.Int).SetBit(new(big.Int), pairAssetBit, 1)}, both), "an asset")
+	carrying := DoorView{Scopes: 1<<3 | 1<<1, Word: big.NewInt(1 << 4)}
+	require.True(t, carries(carrying))
+	assert.False(t, renewable(carrying, both), "a word the next block reads too")
+}
+
 // A head's first price waits for no read of every size: where that fell due since the head before, the next refresh of the
 // same head asks it, whether the maker renews the price every second or writes one word a head.
 func TestBuilderAsksEverySizeBehindTheFirstPriceOfAHead(t *testing.T) {
