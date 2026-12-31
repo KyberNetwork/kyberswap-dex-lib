@@ -698,8 +698,8 @@ whole-second timestamp, on Arbitrum One and Robinhood Chain), so `inclusionAllow
   `block.number` is the parent chain's, which `Multicall3` answers, so the number is `ArbSys`'s (`arbBlockNumber`),
   asked in the same multicall: either multicall serves, `Multicall3` or one that answers the chain's own number.
 - **Refresh.** The packed desk logs `DeskPush` only where its record asks and never `LaneFill`, so a post it does not
-  log is quoted at the listing's next scheduled refresh, a second after its state's block. A fill through the front's
-  entries logs the front's `PoolFill` alone, which maps to the door.
+  log is quoted at the listing's next scheduled refresh. A fill through the front's entries logs the front's `PoolFill`
+  alone, which maps to the door.
 - **Tip cap.** A listing whose tip cap is 0 fills nothing on this build, so with no ladder it is idle.
 - **Short words.** A word's end counts in whole seconds, one of them kept for the fill to land: one posted in second M
   that lives L seconds is quoted through second M + L - 2. A word of 2 s is hardly quoted at all: give it 5 s or more.

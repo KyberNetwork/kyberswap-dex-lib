@@ -66,7 +66,7 @@ import (
 //
 // On the storage chains (Base, Arbitrum One, Robinhood Chain) the desk is the packed desk, which logs DeskPush only
 // where its record asks (byte 13, bit 5) and logs no LaneFill: a post it does not log is seen at the listing's next
-// scheduled refresh, a second after its state's block.
+// scheduled refresh.
 type EventParser struct {
 	cfg          *Config
 	cfgErr       error
