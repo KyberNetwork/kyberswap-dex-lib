@@ -175,18 +175,14 @@ func (p *PoolSimulator) quote(tokenIn string, amtIn *uint256.Int, tokenOut strin
 	}
 
 	var feesTokenY, remainingAmountIn *uint256.Int
-	priceLimit := levels.ArrayPrices[len(levels.ArrayPrices)-1]
 	if isBuy {
 		feesTokenY = big256.MulWadUp(&tmp, executedAmountIn, p.swapFee)
 		remainingAmountIn = amtIn.Sub(amtIn, executedAmountIn).Sub(amtIn, feesTokenY)
-		priceLimit = big256.MulDivUp(&executedValue, priceLimit, uPriceLimitMultiplier, big256.UBasisPoint)
 	} else {
 		feesTokenY = big256.MulWadUp(&tmp, executedAmountOut, p.swapFee)
 		executedAmountOut.Sub(executedAmountOut, feesTokenY)
 		remainingAmountIn = amtIn.Sub(amtIn, executedAmountIn)
-		priceLimit = big256.MulDivDown(&executedValue, priceLimit, big256.UBasisPoint, uPriceLimitMultiplier)
 	}
-	priceLimit = round(priceLimit, priceLimitPrecision, isBuy)
 
 	return &quoteResult{
 		tokenIn:     tokenIn,
@@ -200,7 +196,7 @@ func (p *PoolSimulator) quote(tokenIn string, amtIn *uint256.Int, tokenOut strin
 			executedLevels:     executedLevels,
 			lastExecutedShares: &executedShares,
 			HasNative:          p.SupportsNativeEth,
-			PriceLimit:         priceLimit,
+			PriceLimit:         levels.priceLimit(isBuy),
 		},
 	}, nil
 }
@@ -341,14 +337,6 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 		amtIn = executedAmountIn
 	}
 
-	priceLimit := levels.ArrayPrices[len(levels.ArrayPrices)-1]
-	if isBuy {
-		priceLimit = big256.MulDivUp(&executedValue, priceLimit, uPriceLimitMultiplier, big256.UBasisPoint)
-	} else {
-		priceLimit = big256.MulDivDown(&executedValue, priceLimit, big256.UBasisPoint, uPriceLimitMultiplier)
-	}
-	priceLimit = round(priceLimit, priceLimitPrecision, isBuy)
-
 	return &pool.CalcAmountInResult{
 		TokenAmountIn:           &pool.TokenAmount{Token: tokenIn, Amount: amtIn.ToBig()},
 		RemainingTokenAmountOut: &pool.TokenAmount{Token: tokenAmountOut.Token, Amount: big.NewInt(0)},
@@ -358,7 +346,7 @@ func (p *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 			executedLevels:     executedLevels,
 			lastExecutedShares: &executedShares,
 			HasNative:          p.SupportsNativeEth,
-			PriceLimit:         priceLimit,
+			PriceLimit:         levels.priceLimit(isBuy),
 		},
 	}, nil
 }
@@ -446,6 +434,25 @@ func (p *PoolSimulator) SwapReceiveNativeIn(tokenIn, _ string, chainId valueobje
 
 func (p *PoolSimulator) SwapReturnNativeOut(_, tokenOut string, chainId valueobject.ChainID) bool {
 	return p.SupportsNativeEth && valueobject.IsWrappedNative(tokenOut, chainId)
+}
+
+// priceLimit is the price of the book's last level with a buffer, kept within the prices a pool accepts: anyone can
+// rest an order at the lowest or the highest price, and the buffer would take the limit to 0 or above maxPrice.
+func (l *OrderBookLevels) priceLimit(isBuy bool) *uint256.Int {
+	var limit uint256.Int
+	last := l.ArrayPrices[len(l.ArrayPrices)-1]
+	if isBuy {
+		big256.MulDivUp(&limit, last, uPriceLimitMultiplier, big256.UBasisPoint)
+		if round(&limit, priceLimitPrecision, true).Gt(maxPrice) {
+			limit.Set(maxPrice)
+		}
+		return &limit
+	}
+	big256.MulDivDown(&limit, last, big256.UBasisPoint, uPriceLimitMultiplier)
+	if limit.IsZero() {
+		limit.SetOne()
+	}
+	return round(&limit, priceLimitPrecision, false)
 }
 
 // round rounds uint256 number to at most sigs significant digits

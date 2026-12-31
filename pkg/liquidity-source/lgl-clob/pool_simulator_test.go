@@ -760,3 +760,44 @@ func TestPoolSimulator_SharedMakerLimit(t *testing.T) {
 	// A pool without a market maker is not limited by one.
 	assert.NoError(t, sell(plain, "12000000000000000000000"))
 }
+
+// Anyone can rest an order at the lowest or the highest price a pool accepts. The price limit of a swap must stay
+// one the pool accepts, or every swap of that side reverts, as sells on Base did with a limit of 0.
+func TestPoolSimulator_PriceLimit_StubOrders(t *testing.T) {
+	t.Parallel()
+
+	const (
+		weth = "0x4200000000000000000000000000000000000006"
+		usdc = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+	)
+	// The Base WETH/USDC book at block 77464463, with its stub ask moved to the highest price.
+	poolSim, err := NewPoolSimulator(entity.Pool{
+		Address:     "0x6a6951db3bb99f76a8ccb9f8a8399b613666298b",
+		SwapFee:     0.0001,
+		Exchange:    "hanji",
+		Type:        DexType,
+		Reserves:    entity.PoolReserves{"37370700000000000000", "33010643510"},
+		Tokens:      []*entity.PoolToken{{Address: weth, Swappable: true}, {Address: usdc, Swappable: true}},
+		StaticExtra: `{"sX":"100000000000000","sY":"1","n":true}`,
+		Extra: `{"b":{"p":["164251","164248","164243","2","1"],"s":["12176","30441","158362","250000","500000"]},` +
+			`"a":{"p":["164237","164240","164245","164251","999999000000000000000"],` +
+			`"s":["12177","30443","178313","152771","3"]}}`,
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct{ tokenIn, tokenOut, amountIn, limit string }{
+		{weth, usdc, "100000000000000000", "1"},
+		{usdc, weth, "100000000", "999999000000000000000"},
+	} {
+		out, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: tc.tokenIn, Amount: bignumber.NewBig10(tc.amountIn)},
+			TokenOut:      tc.tokenOut,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, tc.limit, out.SwapInfo.(SwapInfo).PriceLimit.String())
+
+		in, err := poolSim.CalcAmountIn(pool.CalcAmountInParams{TokenAmountOut: *out.TokenAmountOut, TokenIn: tc.tokenIn})
+		require.NoError(t, err)
+		assert.Equal(t, tc.limit, in.SwapInfo.(SwapInfo).PriceLimit.String())
+	}
+}

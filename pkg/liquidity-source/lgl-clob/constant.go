@@ -41,6 +41,8 @@ var (
 
 	bMaxPriceLevels       = big.NewInt(maxPriceLevels)
 	uPriceLimitMultiplier = new(uint256.Int).AddUint64(big256.UBasisPoint, 12)
+	// maxPrice is the highest price a pool accepts, it reverts with InvalidPriceRange above it.
+	maxPrice = uint256.MustFromDecimal("999999000000000000000")
 
 	ErrInvalidToken          = errors.New("invalid token")
 	ErrInvalidAmount         = errors.New("invalid amount")
