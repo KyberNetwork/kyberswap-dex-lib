@@ -190,8 +190,8 @@ that block:
   with a credit mode a sample asks the sizes at both ends of every run, neighbouring sizes that fill the same way, since a
   later moment of the same state refuses a size, or pays it another way, from an end of a run on. Where one of them answers
   differently there, every size is asked. Every size is asked at once where time alone can move the price (a guarded source,
-  a tokenized stock), behind a safety hook, with a Lista lender or one that can't be read on either side, and on a listing
-  without a credit mode, whose quotes cost the node little.
+  a tokenized stock), behind a safety hook, with a Lista lender or one that can't be read or isn't known on either side, and
+  on a listing without a credit mode, whose quotes cost the node little.
   No level moves with age. Each sample reads its block's time and number beside its quotes, so a node that ignores the
   override is caught: a side whose window is not sampled is quoted no later than its block's own second. A node that
   refuses the read, as one behind the block does, or runs the first read of a `/state` answer outside the answer's
@@ -250,7 +250,7 @@ that block:
   listing's new word on the same desk contract costs nothing. The head's hash is asked of the node once a front per 250
   ms, 100 ms on BNB Chain, whatever the number of its listings, and once more where a log names a block past it; the
   `/state` urls are asked at the same pace. The head read under an override asks, in its own multicall, the door's
-  quotes at the sizes the last quoted refresh drew for the next, and beside it, in the same batch, the window's samples
+  quotes at the sizes the last quoted refresh drew for the next, and beside it, at the same time, the window's samples
   at them. A refresh takes them where each is within 1/2048 of the size it draws itself; after a fill, or a larger move
   of the price, it asks again, one read more. A refresh of a quoted listing that reads a price source (a primary and
   a backup), on Ethereum, then makes these reads, each one `eth_call`, or one for every 48 calls where its sizes ask more
@@ -267,27 +267,37 @@ that block:
   On BNB Chain the window also samples the second after the target block's, and the millisecond precompile is one more
   call in each read.
 
-  At the head a refresh goes in two requests, the head read and then the sizes with every sample of the window beside
-  them, or in four for a listing that reads a print, whose life is asked in between. It is one request more where an end
-  of a run answered differently in a sample. On a guarded source the second holds 3 to 8 `eth_call`s more for each block
-  of its lane's hold, at most 2 s of them. While the head read answers what it did, to the byte, and the last read of
-  every size found nothing new, a refresh of a listing whose samples ask the ends of the runs asks those alone, and the
-  next size over each ladder's top, as no word says what a lender holds. A side without a ladder is asked at every size.
-  All are asked again after 10 s, or as soon as one of those answers differently or is paid by another lender. A price
-  source's entry, which the front writes once, is one more request, a read of storage, until it has stood for half an
-  hour.
+  At the head a refresh takes two round trips, the head read and then the sizes with every sample of the window beside
+  them, or four for a listing that reads a print, whose life is asked in between. It is one more where an end of a run
+  answered differently in a sample, and one where the few sizes asked for their quote don't answer for the others
+  (below). The `eth_call`s that go together are one JSON-RPC batch, but on BNB Chain requests of their own, four of a
+  listing at a time: geth works the calls of a batch off one after the other, and a listing that borrows asks several
+  (`callsAtOnce`, Config). On a guarded source the second round trip holds 3 to 8 `eth_call`s more for each block of its
+  lane's hold, at most 2 s of them. A price source's entry, which the front writes once, is one more round trip, a read
+  of storage, until two reads half an hour apart answer it alike.
+- **Few quotes.** The door's `quote` runs the pool's lenders, so of a listing whose samples ask the ends of the runs
+  (Pricing) it is asked at the ends of the last ladders' runs alone and at the next size past each ladder's first and
+  last, as no word says what a lender holds. What the others pay is the front's plan of them, the maker's price without
+  the pool, which is asked at every size. Every size is asked for its quote in the same block where the door names
+  another amount than the plan or refuses all that it was asked, or where a run ends at another size than it did; at the
+  latest after 10 s, at every refresh until one finds what the last one did; and on a listing that reads a print. With
+  two lenders of a pair, a size that the second alone gives, past one that the pool refuses, can so be found up to 10 s
+  late.
+- **Fewer where nothing moved.** While a front read at the head answers what it did, to the byte, a refresh asks the ends
+  of the last ladders' runs alone, and the next size over each ladder's top, for their quote, their plan and their
+  steps. The ladders stand where each of those answers as it did and is paid by the same lender. Else the refresh begins
+  anew, as where the head moved.
 - **What a node must allow.** A listing's head read holds 13 calls of its own in one `eth_call`, and one for each lender
   of its pool and the next that it may add. The first one of a pool asks for all 64 that a pool can have, and one past
   the pool's own count reverts at once. The sizes of both directions go in `eth_call`s of at most 48 of their calls
-  each, which name no gas limit, all in one JSON-RPC batch, pinned to one block and under the same overrides. Each opens
-  with the block's own reads, and where one is refused or ran in another block the whole read fails, so no side is shown
-  with sizes missing. A credit listing asks up to three calls a size: 45 sizes and 135 calls on the tests' listing of
-  one level a side, some 75 and 225 with the most levels a side can have (17), and up to about 16 more where it has
-  gaps. That is 3 to 8 `eth_call`s for each block sampled, of about 40 to 70 kB of calldata together. A batch holds at
-  most 50 requests, and a larger one goes in several at once. On a copy of BNB Chain with new loans open at Venus on
-  both sides, the dearest `eth_call` of 48 took 13.7 million gas. A node grants 50 million by default (geth's
-  `--rpc.gascap`). Where one runs out all the same, that refresh fails and the tracker's next ones ask half as many
-  calls in one, down to 12, for every listing and until the tracker starts again.
+  each, which name no gas limit, all pinned to one block and under the same overrides. Each opens with the block's own
+  reads, and where one is refused or ran in another block the whole read fails, so no side is shown with sizes missing.
+  A credit listing asked for every size's quote makes up to three calls a size: 45 sizes and 135 calls on the tests'
+  listing of one level a side, some 75 and 225 with the most levels a side can have (17), and up to about 16 sizes more
+  where it has gaps. That is 3 to 8 `eth_call`s for each block sampled, of about 40 to 70 kB of calldata together. On a
+  copy of BNB Chain with new loans open at Venus on both sides, the dearest `eth_call` of 48 took 13.7 million gas. A
+  node grants 50 million by default (geth's `--rpc.gascap`). Where one runs out all the same, that refresh fails and the
+  tracker's next ones ask half as many calls in one, down to 12, for every listing and until the tracker starts again.
 
 ## Execution and gas
 
@@ -350,17 +360,18 @@ the size of the loan, it pays the chord at the higher charge: the front plans th
 Where the pool begins to read its lenders before it pays its own tokens, that stretch narrows as a gap does (below), so
 within a few refreshes at most about 1/128 of the size is charged a read that its fill doesn't make. It quotes nothing
 between two samples where a size between them was left out or its output fell, where the number of lender steps changes,
-or, on a pair with a Lista lender or with two lenders that lend, where a step is another. Lista leaves no loan under
-about 15 dollars, so a pool can refuse a payback that would leave less: of a small loan, where the collateral left over
-doesn't cover the 15 dollars, or of any loan while the pool is stopped. With two lenders a pool can split a loan, refuse
-a larger one, and give one larger still from the second alone. On such pairs the sizes past a refused one are quoted
-where they take another step; elsewhere a refused size ends the side. Nor is anything quoted between the end of the
-pool's own part and the first size past it. Each refresh samples such a gap at its two ends and at two sizes between
-them, three or four wide ones a side, so it narrows to about 1/128 of the size, or to at most three times the stretch
-the pool itself refuses there: within 4 to 6 refreshes for one gap, and 8 to 14 for four or five. Where a swap can take
-two steps, the head read also asks the pool where the first of them ends, and the refresh samples 1/256 to either side
-of it. So that gap is narrow again in the refresh behind a fill that moved it, unless the fill took more than half of
-the second step's part.
+or, on a pair with a Lista lender or with two lenders that lend, where a step is another. Left out are also the sizes
+that a later block of the window pays by another number of steps, at another charge or, on such a pair, by another step
+or at another lender. Lista leaves no loan under about 15 dollars, so a pool can refuse a payback that would leave less:
+of a small loan, where the collateral left over doesn't cover the 15 dollars, or of any loan while the pool is stopped.
+With two lenders a pool can split a loan, refuse a larger one, and give one larger still from the second alone. On such
+pairs the sizes past a refused one are quoted where they take another step; elsewhere a refused size ends the side. Nor
+is anything quoted between the end of the pool's own part and the first size past it. Each refresh samples such a gap at
+its two ends and at two sizes between them, three or four wide ones a side, so it narrows to about 1/128 of the size, or
+to at most three times the stretch the pool itself refuses there: within 4 to 6 refreshes for one gap, and 8 to 14 for
+four or five. Where a swap can take two steps, the head read also asks the pool where the first of them ends, and the
+refresh samples 1/256 to either side of it. So that gap is narrow again in the refresh behind a fill that moved it,
+unless the fill took more than half of the second step's part.
 
 **What a swap costs from the pool's own tokens:**
 
@@ -369,33 +380,37 @@ the second step's part.
 | straight, on a listing without a credit mode | 111,500 (measured on Ethereum) |
 | straight, on one with | 131,450 (Ethereum 138,167; Base 154,699, from a test pool on Base's state) |
 | by its own swap: a size its balance covers, on a side the front routes whole, as where its cheap fill is off | 232,749 (Ethereum 276,288) |
-| the same, reading its lenders first | the same at Morpho Blue, 461,928 at Aave V3 or V4, 441,688 at Lista, 814,876 at Venus or a lender that isn't known |
+| the same, reading its lenders first | 291,621 at Morpho Blue (Ethereum 276,288: the read wasn't measured there), 391,240 at Aave V3 or V4, 441,688 at Lista, 814,876 at Venus or a lender that isn't known |
 
 The pool reads its lenders first where the output at the upper edge of its price band would pass its own tokens.
 `swapSteps` says so for each size (path 2), so the tracker holds no width of the band. It doesn't say which lender. The
 next larger size that takes a step does: where that one first pays back a loan or frees a pledge, it does so at the
-lender that was read, and that lender's figure is charged. **Some sizes stay charged too low there:** where the next
-larger size first takes a loan, the pool may have read another lender, and the least of their figures is charged
-(Venus's where one of them can't be read or isn't known). That can be up to 230,000 too little at a pool with Morpho
-Blue and Aave V3, and up to 583,000 with Venus beside Morpho Blue. Where the pool can use no lender on that side
-(`maxPoolSteps` 0) it reads none. At Morpho Blue the read isn't charged: such a swap cost 291,621 on Base. A pool with
-safety hooks is charged as one that reads its lender.
+lender that was read, and that lender's figure is charged. Where it first takes a loan, its lender's figure is charged
+too, as soon as the two sizes are within 1/128, if no other lender of that pair lends. **Some sizes stay charged too low
+there:** until the two are that near, where two lenders of a pair lend, and before a loan at a pool with safety hooks,
+the least of the lenders' figures is charged (Venus's where one of them can't be read or isn't known). That can be up to
+186,000 too little at a pool with Morpho Blue and Aave V3, and up to 539,000 with Venus beside Morpho Blue. Nor is a
+second lender in the figure that the pool reads beside the first. Where the pool can use no lender on that side
+(`maxPoolSteps` 0) it reads none. A pool with safety hooks is charged as one that reads its lender.
+
+Behind Aave V3's read two kinds of fill were measured: 391,240 with a payback as the next larger size, and 461,928 with
+a small rest of a pledge left and new loans shut. No answer of the pool tells them apart, so the lesser is charged.
 
 **What one lender step costs**, by its operation and its lender:
 
-| Operation | Morpho Blue, Ethereum | Morpho Blue, other chains | Aave V3 | Lista | Venus |
-|---|---:|---:|---:|---:|---:|
-| Repay part of a loan | 495,096 | 442,935 | 748,033 | 731,383 | 1,340,042 |
-| Repay in full and release collateral | 498,372 | 441,874 | 712,921 | 693,472 | 1,274,309 |
-| Release collateral with no debt | 443,173 | 411,359 | 717,111 | 675,801 | 1,283,895 |
-| Take a first loan | 563,693 | 480,357 | 779,838 | 802,812 | 1,723,784 |
-| Add to a loan | 574,501 | 479,362 | 698,560 | 752,596 | 1,498,078 |
+| Operation | Morpho Blue, Ethereum | Morpho Blue, other chains | Aave V3 | Aave V4 | Lista | Venus |
+|---|---:|---:|---:|---:|---:|---:|
+| Repay part of a loan | 495,096 | 442,935 | 748,033 | 826,099 | 731,383 | 1,340,042 |
+| Repay in full and release collateral | 498,372 | 441,874 | 712,921 | 809,437 | 693,472 | 1,274,309 |
+| Release collateral with no debt | 443,173 | 411,359 | 717,111 | 757,136 | 675,801 | 1,283,895 |
+| Take a first loan | 563,693 | 480,357 | 779,838 | 963,873 | 802,812 | 1,723,784 |
+| Add to a loan | 574,501 | 479,362 | 698,560 | 887,794 | 752,596 | 1,498,078 |
 
-A lender's kind is a number (in `venueInfo`), and a family's numbers share its figures. Aave V4 (16 to 23) wasn't
-measured and is charged as Aave V3 (1, 7 to 15), and Morpho Blue with price proofs (4) as Morpho Blue. A lender that
-isn't known counts as the dearest, Venus, and so does Euler (5, 6, 32 to 39), which wasn't measured. Releasing
-collateral at Venus can need 3,174,960 in hand, 2.47 times its `Gas`: that row rests on the limit, so never round it
-down.
+A lender's kind is a number (in `venueInfo`), and a family's numbers share its figures. The forks of Aave V3 (7 to 15)
+are charged as Aave V3 (1), Aave V4 (16 to 23) as the cheapest of four pairs there on Ethereum's state, and Morpho Blue
+with price proofs (4) as Morpho Blue. A lender that isn't known counts as the dearest, Venus, and so does Euler (5, 6,
+32 to 39), which wasn't measured. Releasing collateral at Venus can need 3,174,960 in hand, 2.47 times its `Gas`: that
+row rests on the limit, so never round it down.
 
 **What two steps cost**, in execution order. At Morpho Blue on Ethereum:
 
@@ -432,7 +447,8 @@ On a pair with both Morpho Blue and Aave V3, on every chain:
 | First loan | First loan | 1,156,735 | 1,218,318 |
 | Repay in full | Repay in full | 875,210 | 882,028 |
 
-Any other two are charged the dearer one alone and 115,000.
+Any other two are charged the dearer one alone and 115,000. Two steps at Aave V4 weren't measured: they are charged Aave
+V3's figure, or the dearer one alone and 115,000 where that is more.
 
 **The limit follows the lenders the pool really has.** It holds what the dearest fill needs with the lenders open on the
 listing's two tokens, and more. The dearest of them sets it, by how many lender steps a swap of the pool can take
@@ -459,10 +475,10 @@ reading a lender's account can take:
 | Aave V3 | 2,021,795 | 2,431,687 | a pledge freed, then a first loan: 1,594,587 |
 | Venus | 3,359,532 | 4,854,283 | a pledge freed: 3,174,960; then a first loan: 4,485,141 |
 
-Two steps at Lista or Aave V4 weren't measured, nor any step at Aave V4. At the adapter's call a tenth or more is left,
-and with Morpho Blue one way, Aave V4 the other and two steps 8 %. Each call above it keeps a 64th of its gas. A token
-whose price is read over another token's takes a second price source: about 28,000 measured, 34,200 reckoned. The rows
-hold that for both tokens of a listing.
+Two steps at Lista or Aave V4 weren't measured. At the adapter's call a tenth or more is left, and with Morpho Blue one
+way, Aave V4 the other and two steps 8 %. Each call above it keeps a 64th of its gas. A token whose price is read over
+another token's takes a second price source: about 28,000 measured, 34,200 reckoned. The rows hold that for both tokens
+of a listing.
 
 **On top come:**
 
@@ -497,9 +513,9 @@ swap that the pool pays from its own tokens.
 
 **Pools without `swapSteps`.** If both zero-input calls revert, the tracker skips per-size step reads and retains the
 two-class ladder. A size the pool pays from its own tokens costs what the first table says, and one its lender pays the
-least of that lender's steps: 411,359 at Morpho Blue (Ethereum 443,173), 698,560 at Aave V3 or V4, 675,801 at Lista,
-and 1,274,309 at Venus or a lender that isn't known. Where a route may draw on several lenders of the pair, the front picks one at the
-fill, and the dearest of their figures is charged. The limit is the same as above.
+least of that lender's steps: 411,359 at Morpho Blue (Ethereum 443,173), 698,560 at Aave V3, 757,136 at Aave V4, 675,801
+at Lista, and 1,274,309 at Venus or a lender that isn't known. Where a route may draw on several lenders of the pair,
+the front picks one at the fill, and the dearest of their figures is charged. The limit is the same as above.
 
 The front answers alike, as routed, for a size the pool's own swap pays from its own tokens and for one it pays through
 a lender. While the pool is neither paused nor stopped by a safety hook (tripped or used up), that swap neither borrows
@@ -511,8 +527,8 @@ is tokens it does not spend, and it borrows.
 
 What can need more than its limit:
 
-- **What is only reckoned**, as marked above and in `gas_test.go`: any two steps at Lista, or at lenders of two kinds
-  but for Morpho Blue and Aave V3, Aave V4, a lender that isn't known, safety hooks and tokenized stocks among them.
+- **What is only reckoned**, as marked above and in `gas_test.go`: any two steps at Lista or Aave V4, or at lenders of
+  two kinds but for Morpho Blue and Aave V3, a lender that isn't known, safety hooks and tokenized stocks among them.
 - **An own rate limit with little room left.** A pool that limits its own borrowing by the hour can look for a loan's
   size in up to 70 steps where next to nothing of the limit is left. Two loans on one side at Morpho Blue are reckoned
   at 3,600,000 there.
@@ -774,6 +790,7 @@ One that is misspelled or stands elsewhere is ignored, and nothing says so unles
 | `minTipCapWei` | The least nonzero tip cap listed. Unset, 2 gwei on Ethereum and 0.1 gwei on the other four chains; `1` lists every listing |
 | `inclusionAllowance` | Seconds a routed fill takes to land, under 12 on Ethereum and under 30 elsewhere. Unset: 1 on Ethereum and on Base, Arbitrum One and Robinhood Chain, 3 elsewhere. Refused on BNB Chain, whose block is under a second: `inclusionAllowanceMs` applies there |
 | `inclusionAllowanceMs` | Builder chains alone, in place of `inclusionAllowance`: the same in milliseconds, under one block and at least 1,000 on Ethereum, 50 on BNB Chain. Unset, 1,000 on Ethereum and 100 on BNB Chain |
+| `callsAtOnce` | How many `eth_call`s of one listing's read are at the node at a time, each a request of its own, at most 16. `1`: all in one JSON-RPC batch. Unset: 4 on BNB Chain, 1 elsewhere. More at a time read a listing that borrows sooner where the node works a batch off call by call, for 2 to 7 requests a refresh in place of 2. Set `1` where your node charges by the request, or where the url stands for several nodes: a refresh fails where one of its requests meets a node that doesn't have its block yet |
 | `baseTime` | Head chains with a block-count clock (`clockMode=2`, Base): the chain's millisecond-time predeploy, Base's where unset; omit on `clockMode=0` storage chains (Arbitrum One, Robinhood Chain) |
 
 The 2 gwei default: over the day to block 26,486,699 the 90th-percentile priority fee of a block was at most 2.0 gwei

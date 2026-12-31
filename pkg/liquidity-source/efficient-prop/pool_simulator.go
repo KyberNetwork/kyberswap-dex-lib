@@ -29,6 +29,7 @@ type PoolSimulator struct {
 	filled [2]bool
 
 	staticExtra StaticExtra
+	limitKeys   [2]string // of each token, at a swap limit
 	tipCapWei   uint64
 	// gas is each direction's (0: token0 in, 1: token1 in), as the tracker decided it (Extra.Gas); on a listing with a
 	// credit mode, that of the fills its pool's own tokens pay (Credit)
@@ -233,59 +234,90 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 			return nil, ErrInvalidState
 		}
 		s.Info.Reserves[i] = s.custody[i].ToBig()
+		s.limitKeys[i] = strings.ToLower(s.staticExtra.Custody) + ":" + s.Info.Tokens[i]
 	}
 	return s, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	in, out := s.GetTokenIndex(params.TokenAmountIn.Token), s.GetTokenIndex(params.TokenOut)
-	if in < 0 || out < 0 || in == out {
-		return nil, ladder.ErrInvalidToken
-	}
-	if s.staleCheck && !s.validAtMs(uint64(time.Now().UnixMilli())) {
-		return nil, ladder.ErrStale
-	}
-	if s.filled[in] {
-		return nil, ErrSecondFill
-	}
-	if params.TokenAmountIn.Amount == nil || params.TokenAmountIn.Amount.Sign() <= 0 {
-		return nil, ladder.ErrZeroAmountIn
-	}
-	amountIn, overflow := uint256.FromBig(params.TokenAmountIn.Amount)
-	if overflow {
-		return nil, ladder.ErrAmountInTooLarge
-	}
-
-	var grossOut uint256.Int
-	if err := s.curves[in].quote(amountIn, &grossOut); err != nil {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	in, err := s.side(params.TokenAmountIn.Token, params.TokenOut)
+	if err != nil {
 		return nil, err
 	}
-	if grossOut.IsZero() {
-		return nil, ladder.ErrNoQuote
+	if params.TokenAmountIn.Amount.IsZero() {
+		return nil, ladder.ErrZeroAmountIn
+	}
+	f, err := s.fill(in, &params.TokenAmountIn.Amount, s.room(params.Limit, 1-in))
+	if err != nil {
+		return nil, err
+	}
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: params.TokenOut, Amount: f.out},
+		Gas:            f.gas,
+		SwapInfo:       SwapInfo{Routed: f.routed, GasLimit: s.gasLimit[in]},
+	}, nil
+}
+
+// side is the index of tokenIn where the state still quotes swaps of it for tokenOut.
+func (s *PoolSimulator) side(tokenIn, tokenOut string) (in int, err error) {
+	in = s.GetTokenIndex(tokenIn)
+	switch out := s.GetTokenIndex(tokenOut); {
+	case in < 0 || out < 0 || in == out:
+		return 0, ladder.ErrInvalidToken
+	case s.staleCheck && !s.validAtMs(uint64(time.Now().UnixMilli())):
+		return 0, ladder.ErrStale
+	case s.filled[in]:
+		return 0, ErrSecondFill
+	}
+	return in, nil
+}
+
+// swapFill is a swap of in for out as the door pays it now, whether it is a routed one, and its gas.
+type swapFill struct {
+	in, out uint256.Int
+	routed  bool
+	gas     int64
+}
+
+// room is the most of token out that limit leaves the pool to pay; nil where it names none for the token, as a one-swap
+// limiter does until its swap is done.
+func (s *PoolSimulator) room(limit pool.SwapLimit, out int) *uint256.Int {
+	if limit == nil {
+		return nil
+	}
+	return limit.GetLimit(s.limitKeys[out])
+}
+
+// fill is the fill of amount of token in, on a side that is quoted and that no fill of the route has touched.
+func (s *PoolSimulator) fill(in int, amount, room *uint256.Int) (f swapFill, err error) {
+	c := &s.curves[in]
+	if err = c.quote(amount, &f.out); err != nil {
+		return swapFill{}, err
+	}
+	if f.out.IsZero() {
+		return swapFill{}, ladder.ErrNoQuote
 	}
 	// a route pays past the custody (it may borrow the token it pays): its reach is its ladder's, sampled on the
 	// custody as the refresh found it, so it is quoted only on a pool no fill of the route has touched
-	routed := s.credit && s.curves[in].routes(amountIn)
-	// the pool pays grossOut (from custody when !routed, or via its credit route when routed); on a fee-door route the door keeps fee and forwards net
-	if !routed && grossOut.Gt(&s.custody[out]) {
-		return nil, ladder.ErrInsufficientLiquidity
-	}
-	grossBig := grossOut.ToBig()
-	if limit := params.Limit; limit != nil && !routed {
-		// nil: the limit names no room for the token, as a one-swap limiter does until its swap is done
-		if l := limit.GetLimit(s.limitKey(out)); l != nil && grossBig.Cmp(l) > 0 {
-			return nil, pool.ErrNotEnoughInventory
+	f.in, f.routed = *amount, c.routes(amount)
+	// the pool pays f.out (from custody when !routed, or via its credit route when routed); on a fee-door route the
+	// door keeps fee and forwards net
+	if !f.routed {
+		if f.out.Gt(&s.custody[1-in]) {
+			return swapFill{}, ladder.ErrInsufficientLiquidity
+		}
+		if room != nil && f.out.Gt(room) {
+			return swapFill{}, pool.ErrNotEnoughInventory
 		}
 	}
 
 	// cut after the custody and limit checks: the chain still pays the door's full answer
 	if s.staleMs != 0 {
 		var cut, age uint256.Int
-		grossOut.Sub(&grossOut, big256.MulDivUp(&cut, &grossOut, age.SetUint64(s.staleMs*staleCutNum), uStaleCutDiv))
-		if grossOut.IsZero() {
-			return nil, ladder.ErrNoQuote
+		f.out.Sub(&f.out, big256.MulDivUp(&cut, &f.out, age.SetUint64(s.staleMs*staleCutNum), uStaleCutDiv))
+		if f.out.IsZero() {
+			return swapFill{}, ladder.ErrNoQuote
 		}
-		grossBig = grossOut.ToBig()
 	}
 
 	// On a fee-door route the partner quotes GROSS output (identical to the front route); the router applies its own
@@ -293,21 +325,16 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	//
 	// The front picks the custody or the route when the fill lands: where another fill took the custody first, a size
 	// quoted inside it is routed. So each size of the listing carries one limit, and its own gas.
-	gas, info := s.gas[in], SwapInfo{Routed: routed, GasLimit: s.gasLimit[in]}
-	if g, ok := s.curves[in].gasAt(amountIn); ok {
-		gas = g
-	} else if routed {
-		gas = s.routeGas[in]
+	f.gas = s.gas[in]
+	if g, ok := c.gasAt(amount); ok {
+		f.gas = g
+	} else if f.routed {
+		f.gas = s.routeGas[in]
 	}
 	if s.feeDoor != "" {
-		gas += gasFeeDoor
+		f.gas += gasFeeDoor
 	}
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: params.TokenOut, Amount: grossBig},
-		Fee:            &pool.TokenAmount{Token: params.TokenAmountIn.Token, Amount: new(big.Int)},
-		Gas:            gas,
-		SwapInfo:       info,
-	}, nil
+	return f, nil
 }
 
 func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
@@ -336,7 +363,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	if limit := params.SwapLimitBig; limit != nil {
 		// the input adds nothing to the pool's room for it: time alone refills an outflow bucket
-		_, _, _ = limit.UpdateLimit(s.limitKey(out), s.limitKey(in), params.TokenAmountOut.Amount, new(big.Int))
+		_, _, _ = limit.UpdateLimit(s.limitKeys[out], s.limitKeys[in], params.TokenAmountOut.Amount, new(big.Int))
 	}
 }
 
@@ -370,13 +397,9 @@ func (s *PoolSimulator) CalculateLimit() map[string]*big.Int {
 		if l.Gt(&s.custody[out]) {
 			l.Set(&s.custody[out])
 		}
-		limits[s.limitKey(out)] = l.ToBig()
+		limits[s.limitKeys[out]] = l.ToBig()
 	}
 	return limits
-}
-
-func (s *PoolSimulator) limitKey(i int) string {
-	return strings.ToLower(s.staticExtra.Custody) + ":" + s.Info.Tokens[i]
 }
 
 // GetMetaInfo names what the executor data is built from and the contract the adapter may approve:

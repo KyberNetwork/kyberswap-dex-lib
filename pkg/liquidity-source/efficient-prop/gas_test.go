@@ -72,12 +72,13 @@ func TestAFillFromThePoolsOwnTokensIsChargedWhatItCosts(t *testing.T) {
 	assert.Equal(t, int64(157_099+152_299)/2, stepGasOn(valueobject.ChainIDBase).custody, "Base")
 }
 
-// Every other class is charged its cost, and its lender's gas limit holds its need and a tenth.
-// Morpho Blue's costs are Ethereum's or Base's, as named, Aave V3's Base's, and Lista's and Venus's BNB Chain's, on
-// copies of the chains. The needs of Morpho Blue and Aave V3 are of swaps at pools on Base's state that lend both ways,
-// given gas in steps of 20,000, but for the ones that say Ethereum, by the front on a copy. Venus's are the dearest of a
-// sweep over sizes and over loans, pledges and loan room, on a copy of BNB Chain: its first price source late, 50,000
-// blocks of interest to book, and a receiver that held none of the token.
+// Every other class is charged its cost, and its lender's gas limit holds its need and a tenth. Morpho Blue's costs are
+// Ethereum's or Base's, as named, Aave V3's Base's, Aave V4's Ethereum's, the cheapest of four pairs, and Lista's and
+// Venus's BNB Chain's, on copies of the chains. Aave V4's needs are the least gas limit of a whole transaction, less
+// its 23,500, at the dearest of the four. The needs of Morpho Blue and Aave V3 are of swaps at pools on Base's state
+// that lend both ways, given gas in steps of 20,000, but for the ones that say Ethereum, by the front on a copy.
+// Venus's are the dearest of a sweep over sizes and over loans, pledges and loan room, on a copy of BNB Chain: its
+// first price source late, 50,000 blocks of interest to book, and a receiver that held none of the token.
 func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 	const (
 		partBack, wholeBack, pledge, first, further = stepOpRepayPartial, stepOpRepayFullAndFree,
@@ -135,6 +136,12 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 		{"Aave V3, whole back, first loan", others, lenderAaveV3, wholeBack, first, 1_199_092, 1_500_000, measured},
 		{"Aave V3, pledge freed, first loan, less room for it than the pledge", others, lenderAaveV3, pledge, first, 1_341_941, 1_580_000 + poolToFill, measured},
 
+		{"Aave V4, part back", others, lenderAaveV4, partBack, 0, 849_599 - 23_500, 1_063_564 - 23_500, measured},
+		{"Aave V4, whole back", others, lenderAaveV4, wholeBack, 0, 832_937 - 23_500, 1_026_647 - 23_500, measured},
+		{"Aave V4, pledge freed", others, lenderAaveV4, pledge, 0, 780_636 - 23_500, 937_435 - 23_500, measured},
+		{"Aave V4, first loan", others, lenderAaveV4, first, 0, 987_373 - 23_500, 1_180_478 - 23_500, measured},
+		{"Aave V4, further loan", others, lenderAaveV4, further, 0, 911_294 - 23_500, 1_106_083 - 23_500, measured},
+
 		{"Lista, part back", others, lenderMoolah, partBack, 0, 731_383, lista(944_598), reckoned},
 		{"Lista, whole back", others, lenderMoolah, wholeBack, 0, 693_472, lista(853_141) + listaRead, reckoned},
 		{"Lista, pledge freed", others, lenderMoolah, pledge, 0, 675_801, lista(812_676) + listaRead, reckoned},
@@ -157,10 +164,11 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 		// from its own tokens by its own swap, without a lender's read and behind one
 		{"Ethereum, all the pool holds of the output", eth, noLender, stepOpNone, 0, 276_288, 380_041, measured},
 		{"BNB Chain, the same", others, noLender, stepOpNone, 0, 232_749, 301_242, measured},
-		// each of these three costs the least where new loans are shut
+		// Morpho Blue's and Venus's cost the least where new loans are shut
 		{"Morpho Blue, a small rest of a pledge left", others, lenderMorphoBlue, stepOpNone, 0, 291_621, 480_000 + poolToFill, measured},
-		{"Aave V3, the same", others, lenderAaveV3, stepOpNone, 0, 461_928, 740_000 + poolToFill, measured},
-		{"Venus, the same, its first price source late", others, lenderVenus, stepOpNone, 0, 814_876, 1_657_870, measured},
+		// a dearer fill's need, which is below
+		{"Aave V3, a payback as the next larger size", others, lenderAaveV3, stepOpNone, 0, 391_240, 740_000 + poolToFill, reckoned},
+		{"Venus, a small rest of a pledge left, its first price source late", others, lenderVenus, stepOpNone, 0, 814_876, 1_657_870, measured},
 		// the last term is what a swap needs over one that differs in that read alone
 		{"Lista, the base token bought", others, lenderMoolah, stepOpNone, 0, 441_688, 711_000 + poolToFill + 370_000, reckoned},
 	} {
@@ -176,14 +184,17 @@ func TestAFillIsChargedWhatItCostsAndItsLimitHoldsItsNeed(t *testing.T) {
 			charge = chargeOf(m.g, m.kind, m.first, m.second)
 		}
 		assert.LessOrEqual(t, charge, m.cost, "%s: charged more than it costs", m.name)
-		if m.first == stepOpNone && m.kind == lenderMorphoBlue { // its read isn't charged
-			assert.Less(t, m.cost*3, charge*4, "%s: a third over its charge", m.name)
-		} else {
-			assert.Equal(t, m.cost, charge, "%s: charged other than it costs", m.name)
-		}
+		assert.Equal(t, m.cost, charge, "%s: charged other than it costs", m.name)
 		assert.GreaterOrEqual(t, limit*10, m.need*11, "%s: runs out of gas, or nearly", m.name)
 		assert.LessOrEqual(t, m.need*2, charge*5, "%s: needs more than two and a half times its charge", m.name)
 	}
+
+	// Behind Aave V3's read two kinds of fill were measured on Base's state, and nothing that the pool answers tells them
+	// apart: 391,240 with a payback as the next larger size, 461,928 with a small rest of a pledge left and new loans shut.
+	// The lesser one's cost is charged, so that no fill is charged more than it costs.
+	assert.Equal(t, min(int64(391_240), 461_928), others.ownReadGas(lenderAaveV3))
+	// Ethereum's behind Morpho Blue's read wasn't measured, and is charged as one without
+	assert.Equal(t, eth.ownRoute, eth.ownReadGas(lenderMorphoBlue))
 
 	// a safety hook that reads the pool's worth reads each of its tokens, 64 at most: at a plain price feed about 32,000 a
 	// token past the second
