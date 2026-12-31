@@ -6,24 +6,33 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/goccy/go-json"
 )
 
-// A refresh asks three things of a size: the door's quote, the front's plan and the pool's steps. The quote is asked of
-// every size at the state's block, as it alone says whether a size fills and for how much. The rest would be asked more
-// often than its answers can differ, so it is asked of a few sizes that answer for the others:
+// A refresh asks three things of a size: the door's quote, the front's plan and the pool's steps. The plan names what
+// the door pays for a size, but not whether the pool's lender lends for it, so it is asked of every size and costs the
+// node little. The rest would be asked more often than its answers can differ, so it is asked of a few sizes that
+// answer for the others:
 //
+//   - A pool whose lender lends for a size lends for a smaller one. Between two sizes that the door fills at what the
+//     plan names, every size fills at what the plan names, and beyond the last that it refuses on either side of one
+//     that fills none does.
 //   - The steps of a side do not change and change back as a size grows. Two sizes of equal steps answer for every size
 //     between them.
 //   - No fill pays less at a later moment of the same state. A later moment can only refuse a size, or pay it by other
 //     steps, and either begins at an end of a run: neighbouring sizes that fill by equal steps. So both ends of every run
 //     answer for it, and where one answers differently every size is asked there.
 //
-// askRule says where that holds.
+// askRule says where that holds. The sizes asked for their quote are the ends of the last state's runs and the next one
+// past the first and the last. Where they are not this state's ends too, or the door and the plan name different
+// amounts, every size is asked in the same block (pinned.stands), and in any case every fullEvery. A listing that can't
+// stand, as where a later moment refuses the block's top, is asked every size at once. While the head read answers what
+// it did, the ends alone are asked anything, and where one of them answers as before, so do the sizes between them
+// (Extra.agrees).
 
 // askRule is what a refresh asks of a listing's sizes, and whether a few of them answer for the others.
 type askRule struct {
@@ -35,25 +44,38 @@ type askRule struct {
 	// so each size keeps its own. With one, only the end of a payback in full moves, by the interest of those seconds, and
 	// with it no more than a charge.
 	two bool
+	// short is whether the sizes asked are the ends of the last state's runs, so that each that fills is one.
+	short bool
+	// every is whether every size is asked for its quote all the same.
+	every bool
 }
 
 // ruleOf is a listing's askRule. All sizes are asked where no lender stands behind them, as a quote then costs the node
 // little; where a later moment could move a price (a guarded source's hold, a tokenized stock's module); where a safety
 // hook's cap is any contract's word; and where a size can be refused inside a run or its steps aren't known: at a lender that
-// can't be read, a pool that names no steps, or Moolah, which has a least loan and whose loan costs more, by the same steps,
-// once a proof of its last payback runs out.
+// can't be read or is of a kind not known, a pool that names no steps, or Moolah, which has a least loan and whose loan
+// costs more, by the same steps, once a proof of its last payback runs out.
 func ruleOf(v DoorView, hooks int, lanes []common.Address, plan *planRead, steps *stepRead) (r askRule) {
 	r.plan, r.steps = plan != nil, steps != nil
 	r.few = r.plan && r.steps && hooks == 0 && len(lanes) == 0 && !assetModule(v)
 	for dir := 0; r.steps && dir < 2; dir++ {
-		r.few = r.few && !steps.incomplete[dir] && !slices.Contains(steps.kinds[dir], lenderMoolah)
+		r.few = r.few && !steps.incomplete[dir] && !slices.ContainsFunc(steps.kinds[dir], leastLoan)
 		r.two = r.two || steps.twoLend[dir]
 	}
+	r.every = printed(v.Scopes)
 	return r
 }
 
 // asks are the sizes of both directions asked for their quote, their plan and their steps, in that order.
 type asks [3][2][]*big.Int
+
+// points are all the sizes: those asked for their plan, or on a listing without a credit mode for their quote.
+func (a asks) points() [2][]*big.Int {
+	if len(a[1][0])+len(a[1][1]) > 0 {
+		return a[1]
+	}
+	return a[0]
+}
 
 // all asks everything of points.
 func (r askRule) all(points [2][]*big.Int) (a asks) {
@@ -75,10 +97,27 @@ func (r askRule) asks(points, ends [2][]*big.Int) (first, later asks) {
 		return first, first
 	}
 	later = r.all(ends)
+	if !r.every {
+		first[0] = withNext(points, ends)
+	}
 	if r.steps && !r.two {
 		first[2], later[2] = ends, [2][]*big.Int{}
 	}
 	return first, later
+}
+
+// withNext are ends and, of points, the next one past each direction's first and last. The last says whether the side's
+// lender lends more by now.
+func withNext(points, ends [2][]*big.Int) (sizes [2][]*big.Int) {
+	for dir, all := range points {
+		if len(ends[dir]) == 0 {
+			continue
+		}
+		lo, _ := slices.BinarySearchFunc(all, ends[dir][0], (*big.Int).Cmp)
+		hi, _ := slices.BinarySearchFunc(all, ends[dir][len(ends[dir])-1], (*big.Int).Cmp)
+		sizes[dir] = slices.Concat(all[max(lo-1, 0):lo], ends[dir], all[hi+1:min(hi+2, len(all))])
+	}
+	return sizes
 }
 
 func (a asks) calls(door common.Address, tokens [2]common.Address, plan *planRead, steps *stepRead) []call {
@@ -112,13 +151,10 @@ func (a asks) pick(rets [][]byte, want asks) (out [][]byte, ok bool) {
 	return out, true
 }
 
-// lastEnds are, of points, those the last state's ladders (extra) say are at the ends of a run, or in a gap between two:
-// within 1/256 of them, as a price that moves moves them. A direction with no ladder has all of its sizes.
-func lastEnds(extra string, points [2][]*big.Int) (ends [2][]*big.Int) {
-	var last Extra
-	if extra != "" {
-		_ = json.Unmarshal([]byte(extra), &last)
-	}
+// lastEnds are, of points, those the last state's ladders say are at the ends of a run, or in a gap between two: within
+// 1/256 of them, as a price that moves moves them. A direction with no ladder, or none of its points that near, has all
+// of its sizes.
+func lastEnds(last *Extra, points [2][]*big.Int) (ends [2][]*big.Int) {
 	for dir, l := range last.ladders() {
 		if len(l) == 0 {
 			ends[dir] = points[dir]
@@ -138,6 +174,9 @@ func lastEnds(extra string, points [2][]*big.Int) (ends [2][]*big.Int) {
 			}) {
 				ends[dir] = append(ends[dir], size)
 			}
+		}
+		if len(ends[dir]) == 0 {
+			ends[dir] = points[dir]
 		}
 	}
 	return ends
@@ -193,6 +232,15 @@ func (c *Credit) gasAt(dir, k int) int64 {
 	}
 	return c.StepGas[dir][k]
 }
+
+// recent is whether every size was asked for its quote within fullEvery of the unix second at.
+func (e *Extra) recent(at int64) bool {
+	age := at - e.FullAt // under 0 where another clock wrote the state
+	return age >= 0 && age < int64(fullEvery/time.Second)
+}
+
+// due is whether every size is asked for its quote again at the unix second at, of a listing whose state is e.
+func (e *Extra) due(at int64) bool { return !e.Few || !e.recent(at) }
 
 // settled is whether another read of all sizes on e would find nothing that e doesn't hold: each ladder ends where last's,
 // the state before it, did, within 1/256, and its gaps are as narrow as gapSizes makes them.
@@ -255,6 +303,55 @@ func (s *pinned) paidBy(dir, i int) (paidBy, bool) {
 	return s.stepPlans[dir][i].paidBy(), s.stepOK[dir][i]
 }
 
+// spread is what each of points pays at the state's block: what the door quoted (quotes) where it was asked, else what
+// the front's plan names, but nothing next to a size that the door refused. ok is false where that doesn't stand for
+// the door: it names another amount than the plan, or refuses one of two sizes with others between that the plan names,
+// or all that it was asked.
+func spread(points, asked, quotes, planned [2][]*big.Int) (outputs [2][]*big.Int, ok bool) {
+	ok = true
+	for dir, sizes := range points {
+		outputs[dir] = make([]*big.Int, len(sizes))
+		k := 0 // the next one asked
+		fills := func(k int) bool { return k < 0 || k >= len(asked[dir]) || quotes[dir][k] != nil }
+		for i, size := range sizes {
+			plan := planned[dir][i]
+			if plan != nil {
+				if plan = new(big.Int).SetBit(plan, routedBit, 0); plan.Sign() == 0 {
+					plan = nil
+				}
+			}
+			switch {
+			case k < len(asked[dir]) && asked[dir][k].Cmp(size) == 0:
+				quote := quotes[dir][k]
+				outputs[dir][i], k = quote, k+1
+				ok = ok && (quote == nil || plan != nil && plan.Cmp(quote) == 0)
+			case fills(k-1) && fills(k):
+				outputs[dir][i] = plan
+			case plan != nil && k > 0 && k < len(asked[dir]):
+				ok = false
+			}
+		}
+		if len(asked[dir]) < len(sizes) && !slices.ContainsFunc(quotes[dir], func(q *big.Int) bool { return q != nil }) {
+			ok = false
+		}
+	}
+	return outputs, ok
+}
+
+// stands is whether the sizes asked for their quote answer for every one of points: the plan stands for the door
+// (spread), and both ends of every run were asked.
+func (s *pinned) stands(points, asked [2][]*big.Int) bool {
+	for dir, ends := range s.ends(points, false) {
+		if slices.ContainsFunc(ends, func(end *big.Int) bool {
+			_, found := slices.BinarySearchFunc(asked[dir], end, (*big.Int).Cmp)
+			return !found
+		}) {
+			return false
+		}
+	}
+	return s.planStands
+}
+
 // payers names how each of ends is paid, of the sizes points: two lenders of a kind can pay the same at the same charge.
 func (s *pinned) payers(points, ends [2][]*big.Int) string {
 	h := crypto.NewKeccakState()
@@ -269,14 +366,15 @@ func (s *pinned) payers(points, ends [2][]*big.Int) string {
 	return hexutil.Encode(h.Sum(nil)[:16])
 }
 
-// ends are, of points, the sizes at both ends of every run at the state's block.
-func (s *pinned) ends(points [2][]*big.Int) (ends [2][]*big.Int) {
+// ends are, of points, the sizes at both ends of every run at the state's block. A short read holds no size between
+// two of them, so there two ends on both sides of a gap can look like the inside of a run: each size is one.
+func (s *pinned) ends(points [2][]*big.Int, short bool) (ends [2][]*big.Int) {
 	for dir, sizes := range points {
 		for i, size := range sizes {
 			how, ok := s.paidBy(dir, i)
 			below, a := s.paidBy(dir, i-1)
 			above, b := s.paidBy(dir, i+1)
-			if ok && (!a || !b || below != how || above != how) {
+			if ok && (short || !a || !b || below != how || above != how) {
 				ends[dir] = append(ends[dir], size)
 			}
 		}
@@ -339,7 +437,7 @@ func (t *PoolTracker) readSteps(ctx context.Context, multicall common.Address, s
 					}
 				}
 			}
-			steps.ownReads(&t.stepGas, dir, s.stepPlans[dir])
+			steps.ownReads(&t.stepGas, dir, sizes, s.stepPlans[dir])
 		}
 		if asked = left; len(left[0])+len(left[1]) == 0 {
 			return nil

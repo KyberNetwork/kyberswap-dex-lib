@@ -145,7 +145,7 @@ func TestCreditListingIsQuotedWithEachSizesClass(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, onEthereum.custody, res.Gas, "the quote in, inside the custody")
 	limits := sim.CalculateLimit()
-	assert.Equal(t, bid[from-1][1].ToBig(), limits[sim.limitKey(1)], "the shared limit is the custody's last point")
+	assert.Equal(t, bid[from-1][1].ToBig(), limits[sim.limitKeys[1]], "the shared limit is the custody's last point")
 
 	// a simulator that reads only the ladders a state held before credit data quotes nothing
 	var old struct {
@@ -530,7 +530,7 @@ func TestCreditRoutePaysPastTheCustody(t *testing.T) {
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 	require.NoError(t, err)
 	inv := sharedLimit(sim)
-	assert.Equal(t, big.NewInt(3_000e6), inv.GetLimit(sim.limitKey(1)), "the custody, never the route's reach")
+	assert.Equal(t, big.NewInt(3_000e6), inv.GetLimit(sim.limitKeys[1]), "the custody, never the route's reach")
 
 	res, err := calc(sim, simWETH, simUSDC, big.NewInt(3e18), inv)
 	require.NoError(t, err)
@@ -771,17 +771,13 @@ func TestCreditListingRefusesAPartOfAnotherBlock(t *testing.T) {
 	st.set(slotAfter(n.time), 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 	cfg := ethConfig(st.URL)
 	p := ethListed(t, n, cfg)
-	parts := 0
+	var parts atomic.Int32
 	n.ignoreOverridesIf = func(data []byte) bool {
-		if !bytes.Contains(data, doorABI.Methods["quote"].ID) {
-			return false
-		}
-		parts++
-		return parts == 2
+		return bytes.Contains(data, doorABI.Methods["quote"].ID) && parts.Add(1) == 2
 	}
 	_, err := ethTracker(t, n, cfg, time.Now()).GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
 	require.ErrorIs(t, err, ErrMisplaced)
-	assert.Greater(t, parts, 1)
+	assert.Greater(t, parts.Load(), int32(1))
 }
 
 // A provider caps the requests of one JSON-RPC batch: a larger read goes in several.
@@ -798,7 +794,63 @@ func TestSendSplitsABatch(t *testing.T) {
 		assert.EqualValues(t, 1234, *b.Result.(*hexutil.Uint64))
 	}
 	assert.Equal(t, maxRequests, n.batchMost)
+}
+
+// Each eth_call of a read goes in a request of its own where several are asked at a time, that many of them at the node
+// at once, and one that the node does not answer fails the read.
+func TestSendAsksEachCallByItself(t *testing.T) {
+	const atOnce = 3
+	n := builderNode(t, creditChain(), 1234)
+	inner := n.Config.Handler
+	var asked, out, most atomic.Int32
+	full := make(chan struct{})
+	n.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		now := out.Add(1)
+		for m := most.Load(); now > m && !most.CompareAndSwap(m, now); m = most.Load() {
+		}
+		if asked.Add(1) == atOnce {
+			time.Sleep(20 * time.Millisecond) // one more than may be out would come now
+			close(full)
+		}
+		select {
+		case <-full:
+		case <-time.After(5 * time.Second): // fewer come at a time
+		}
+		out.Add(-1)
+		inner.ServeHTTP(w, r)
+	})
+	batch := func() (b []rpc.BatchElem) {
+		for range 2*atOnce + 1 {
+			elem, err := multicallElem(multicall3, []call{{abi: &frontABI, target: testFront, method: "clock"}},
+				big.NewInt(1234), override{}, new(hexutil.Bytes))
+			require.NoError(t, err)
+			b = append(b, elem)
+		}
+		return b
+	}
+	cfg := ethConfig(newStateServer(t).URL)
+	cfg.CallsAtOnce = atOnce
+	tr := ethTracker(t, n, cfg, time.Now())
+	sent := batch()
+	require.NoError(t, tr.send(context.Background(), sent))
+	for _, b := range sent {
+		require.NoError(t, b.Error)
+		assert.NotEmpty(t, *b.Result.(*hexutil.Bytes))
+	}
+	assert.Equal(t, 1, n.batchMost)
+	assert.Equal(t, len(sent), n.requestCounts()["eth_call"])
+	assert.Equal(t, 1, n.callTrips())
+	assert.EqualValues(t, atOnce, most.Load())
 	assert.EqualValues(t, maxCalls, tr.calls.Load())
+
+	n.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if asked.Add(-1) == atOnce {
+			http.Error(w, "busy", http.StatusBadGateway)
+			return
+		}
+		inner.ServeHTTP(w, r)
+	})
+	require.Error(t, tr.send(context.Background(), batch()))
 	for msg, is := range map[string]bool{"out of gas: gas required exceeds: 50000000": true, "OutOfGas": true,
 		"execution reverted": false, "header not found": false} {
 		assert.Equal(t, is, outOfGas(errors.New(msg)), msg)

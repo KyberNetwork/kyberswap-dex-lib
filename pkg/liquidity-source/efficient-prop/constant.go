@@ -33,7 +33,7 @@ const (
 	gasCustody  int64 = 131_450   // straight, on one with
 	gasOwnRoute int64 = 232_749   // by the pool's own swap
 	gasRoute    int64 = 411_359   // Morpho Blue
-	gasOther    int64 = 698_560   // Aave V3 and V4
+	gasOther    int64 = 698_560   // Aave V3
 	gasVenus    int64 = 1_274_309 // Venus, and a lender that isn't known (lenderAs)
 
 	// What a fill has to be given (gasLimitOf): what its dearest call needs in hand, and more. steps.go has a lender's by
@@ -70,9 +70,9 @@ const (
 
 	// refreshEvery is how long a /state fetch no url answered is kept, where blocks are a second apart or more.
 	refreshEvery = time.Second
-	// stillFor is how long a listing whose head answers the same is read at a few sizes before all are read again, for
-	// what the head doesn't show: a lender that lends more than it did.
-	stillFor = 10 * time.Second
+	// fullEvery is how often every size of a listing is asked for its quote where a few answer for the others
+	// (askRule).
+	fullEvery = 10 * time.Second
 
 	// stateShareWindow is how long one fetch of a front's /state answers serves the refreshes of its listings: they
 	// come together, a listing each, and one fetch a url stands for all of them.
@@ -116,6 +116,10 @@ const (
 
 	// maxRequests is the most requests one JSON-RPC batch holds, as a provider caps them, some at 100.
 	maxRequests = 50
+
+	// bnbCallsAtOnce is Config.CallsAtOnce on BNB Chain where it is unset, and maxCallsAtOnce the most it may be.
+	bnbCallsAtOnce = 4
+	maxCallsAtOnce = 16
 
 	// maxLadderPoints bounds one direction's ladder, so a malformed state cannot make a quote walk far.
 	maxLadderPoints = 64

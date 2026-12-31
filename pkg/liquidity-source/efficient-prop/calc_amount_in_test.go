@@ -1,17 +1,21 @@
 package efficientprop
 
 import (
+	"cmp"
 	"math/big"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/ladder"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
@@ -49,6 +53,72 @@ func requirePartialLeavesRoom(t *testing.T, sim *PoolSimulator, res *pool.CalcAm
 // roundedUp is a leg planned at amount that arrives just under 100 parts per million larger.
 func roundedUp(amount *big.Int) *big.Int {
 	return new(big.Int).Add(amount, new(big.Int).Div(amount, big.NewInt(10_001)))
+}
+
+// TestCalcAmountInIsTheLeastThatPays holds the inverse to a search of every input, on small ladders of up to two runs
+// whose custody or limit can end inside a span: the least input that pays, else the least that pays as much as the margin
+// leaves.
+func TestCalcAmountInIsTheLeastThatPays(t *testing.T) {
+	test.SkipCI(t) // twelve seconds under -race
+	rnd := rand.New(rand.NewSource(1))
+	var whole, partial, none int
+	for range 600 {
+		points := make([]Point, 1+rnd.Intn(6))
+		var top, most int
+		for k := range points {
+			top, most = top+2+rnd.Intn(4000), most+1+rnd.Intn(4000)
+			points[k] = pt(int64(top), int64(most))
+		}
+		sim := mustSim(t, [2][]Point{points, nil})
+		var err error
+		sim.curves[0], err = newStepCurve(points, rnd.Intn(len(points)+1), nil, nil)
+		require.NoError(t, err)
+		sim.custody[1].SetUint64(uint64(1 + rnd.Intn(most*3/2)))
+		inv := inverse{s: sim, c: &sim.curves[0], in: 0}
+		if rnd.Intn(2) == 0 {
+			inv.room = uint256.NewInt(uint64(1 + rnd.Intn(most*3/2)))
+		}
+
+		paid := make([]uint64, top+2) // by input, 0 where it is refused
+		var runs [][2]int             // the first and the last input of each run that is paid
+		for x := 1; x <= top; x++ {
+			f, err := sim.fill(0, uint256.NewInt(uint64(x)), inv.room)
+			if err != nil {
+				continue
+			}
+			if paid[x] = f.out.Uint64(); paid[x-1] == 0 {
+				runs = append(runs, [2]int{x, x})
+			}
+			runs[len(runs)-1][1] = x
+		}
+		slices.SortStableFunc(runs, func(a, b [2]int) int { return cmp.Compare(paid[b[1]], paid[a[1]]) })
+		for range 30 {
+			want := uint64(1 + rnd.Intn(most*5/4))
+			least := slices.IndexFunc(paid, func(out uint64) bool { return out >= want })
+			if least >= 0 {
+				whole++
+			}
+			for _, run := range runs {
+				if x := run[1] - (run[1]+partialFillMargin-1)/partialFillMargin; least < 0 && x >= run[0] {
+					least = run[0] + slices.IndexFunc(paid[run[0]:], func(out uint64) bool { return out >= paid[x] })
+					partial++
+				}
+			}
+			f, err := inv.least(uint256.NewInt(want))
+			if least < 0 {
+				none++
+				require.Error(t, err)
+				continue
+			}
+			require.NoError(t, err)
+			require.Equal(t, uint64(least), f.in.Uint64(), "%v from %d, %d of it held: the input that pays %d", points,
+				sim.curves[0].from, &sim.custody[1], want)
+			require.Equal(t, paid[least], f.out.Uint64())
+		}
+	}
+	assert.Greater(t, whole, 5000)
+	assert.Greater(t, partial, 2000)
+	assert.Positive(t, none)
 }
 
 func TestCanCalcAmountInRegistered(t *testing.T) {
@@ -150,6 +220,13 @@ func TestCalcAmountInGatesMatchCalcAmountOut(t *testing.T) {
 	_, err = calcIn(cloned, simUSDC, simWETH, bi("99900099900099900"), nil)
 	assert.NoError(t, err)
 
+	// Custody that doesn't pay the smallest size -> its own refusal, not ErrNoQuote.
+	poor := simPool(t, simLadders(), time.Now().Unix())
+	poor.Reserves = entity.PoolReserves{"100000000000000000000", "1000000"}
+	sim, err = NewPoolSimulator(pool.FactoryParams{EntityPool: poor})
+	require.NoError(t, err)
+	_, err = calcIn(sim, simWETH, simUSDC, big.NewInt(300e6), nil)
+	assert.ErrorIs(t, err, ladder.ErrInsufficientLiquidity)
 }
 
 // TestCalcAmountInExactPointsChordsPartialsAndPlateaus checks exact points, below-first-point,

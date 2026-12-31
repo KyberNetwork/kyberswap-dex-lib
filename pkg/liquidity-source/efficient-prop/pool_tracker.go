@@ -74,8 +74,8 @@ type PoolTracker struct {
 	sources sync.Map
 }
 
-// entrySettled is how long a price source's entry must have stood before it is kept: longer than a chain takes to settle
-// a block for good.
+// entrySettled is how far apart the reads are that must agree on a price source's entry before it is kept: longer than a
+// chain takes to settle a block for good.
 const entrySettled = 30 * time.Minute
 
 // sharedAnswers is one front's /state answers as last fetched. Its lock is held through a fetch, so the refreshes of
@@ -322,7 +322,7 @@ func (t *PoolTracker) GetNewPoolState(
 	return t.refresh(ctx, p, params, false)
 }
 
-// refresh is GetNewPoolState, all sizes read whatever the head answers where whole is set.
+// refresh is GetNewPoolState, without the short read where whole is set.
 func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.GetNewPoolStateParams,
 	whole bool) (entity.Pool, error) {
 	if len(p.Tokens) != 2 {
@@ -510,6 +510,13 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 	// (ladderLefts): the grid stays as it was
 	lefts, layout := ladderLefts(v, h.rungs, clock.sightMs())
 	rule := ruleOf(v, hooks, lanes, plan, steps)
+	var last Extra
+	if quoted && rule.few && p.Extra != "" {
+		_ = json.Unmarshal([]byte(p.Extra), &last)
+	}
+	always := rule.every
+	rule.every = always || last.due(t.now().Unix())
+	still := !whole && last.Head != "" && last.Head == h.sum && last.recent(t.now().Unix())
 	var first, later asks
 	var ask *askInputs
 	if quoted {
@@ -519,20 +526,15 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 		first, later = ask.asks(t, sizingPool(p, h.ce.getGuide()), rule)
 		first = h.prefetch.near(first)
 	}
-	// the head answers what it did when all sizes were last read: the ends of the ladders' runs are asked whether they stand,
+	// the head answers what it did when the last ladders were read: the ends of their runs are asked whether they stand,
 	// and the next size over each ladder's top whether its side fills more by now, as no word of the head says what a lender
 	// holds. Of a direction with no ladder every size is asked, as nothing says which it would fill first
-	var last Extra
-	if quoted && rule.few && h.sum != "" && p.Extra != "" {
-		_ = json.Unmarshal([]byte(p.Extra), &last)
-	}
-	still := !whole && last.Head != "" && last.Head == h.sum && t.now().Unix()-last.FullAt < int64(stillFor/time.Second)
 	if still {
-		sizes, ends := first[0], last.ends()
+		rule.short, rule.every = true, true
+		sizes, ends := first.points(), last.ends()
 		for dir, drawn := range sizes {
 			n := len(ends[dir])
 			if n == 0 {
-				ends[dir] = drawn
 				continue
 			}
 			top := ends[dir][n-1]
@@ -543,7 +545,9 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 		}
 		first, later = rule.asks(sizes, ends)
 	}
-	points, ahead := first[0], h.prefetch
+	points, ahead := first.points(), h.prefetch
+	// what was asked ahead may be every size's quote a little before that is due
+	rule.every = rule.every || len(first[0][0]) == len(points[0]) && len(first[0][1]) == len(points[1])
 	// on a front read at the head the window is known once the head's time is, but for a listing that reads a print: its
 	// samples are asked beside the pinned read
 	if quoted && !builder && h.headSec != 0 && !printed(v.Scopes) {
@@ -560,9 +564,16 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 			s.time, s.number = o0.time, o0.number
 		}
 	default:
-		if s, err = t.probe(ctx, multicall, door, tokens, first, block, clock, lanes, o0, plan, steps,
-			ahead); err != nil {
-			return p, err
+		for {
+			if s, err = t.probe(ctx, multicall, door, tokens, first, block, clock, lanes, o0, plan, steps,
+				ahead); err != nil {
+				return p, err
+			}
+			if !rule.few || rule.every || s.stands(points, first[0]) {
+				break
+			}
+			rule.every = true
+			first, _ = rule.asks(points, s.ends(points, false))
 		}
 	}
 	// a block-count clock that may read earlier at a later block: no few samples bound the window
@@ -642,7 +653,7 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 				var sg []int64
 				var runTiers []uint8
 				var gaps []int
-				holes := slices.Contains(kinds, lenderMoolah) || steps.twoLend[dir] || steps.incomplete[dir]
+				holes := steps.holes(dir)
 				extra.Ladders[dir], from[dir], sg, runTiers, gaps = collectStepRun(
 					points[dir], outputs[dir], ok, s.routed[dir], flippedDir, tiers, lent, gases, holes,
 				)
@@ -733,9 +744,18 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 				return t.refresh(ctx, p, params, true)
 			}
 			extra.Ladders, extra.Credit = last.Ladders, last.Credit
-			extra.Head, extra.FullAt, extra.Payers = last.Head, last.FullAt, last.Payers
-		} else if rule.few && h.sum != "" && extra.settled(&last) {
-			extra.Head, extra.FullAt, extra.Payers = h.sum, t.now().Unix(), s.payers(points, extra.ends())
+			extra.Head, extra.FullAt, extra.Few, extra.Payers = last.Head, last.FullAt, last.Few, last.Payers
+		} else if rule.few {
+			settled := extra.settled(&last)
+			if !rule.every {
+				extra.FullAt, extra.Few = last.FullAt, true
+			} else if settled {
+				extra.FullAt = t.now().Unix()
+				extra.Few = s.stands(points, withNext(points, lastEnds(&extra, points)))
+			}
+			if settled && h.sum != "" {
+				extra.Head, extra.Payers = h.sum, s.payers(points, extra.ends())
+			}
 		}
 		// valid to the end of the window sampled, never later: route finding checks no other bound once the
 		// simulator is built
@@ -811,6 +831,8 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 				}
 			}
 			next := &nextAsk{view: v}
+			// the next refresh is as far off as the last was
+			rule.every = always || extra.due(2*extra.ReadAt-last.ReadAt+1)
 			next.first, next.later = ask.asks(t, sizingPool(p, g), rule)
 			h.ce.setAsked(next, guide)
 		case mapped:
@@ -1066,8 +1088,12 @@ func (a *askInputs) sizes(t *PoolTracker, p entity.Pool) (points [2][]*big.Int) 
 
 // asks are what is asked of the sizes drawn on p's state (askRule.asks).
 func (a *askInputs) asks(t *PoolTracker, p entity.Pool, r askRule) (first, later asks) {
+	var last Extra
+	if p.Extra != "" {
+		_ = json.Unmarshal([]byte(p.Extra), &last)
+	}
 	points := a.sizes(t, p)
-	return r.asks(points, lastEnds(p.Extra, points))
+	return r.asks(points, lastEnds(&last, points))
 }
 
 // sizingPool is p, or where p's state holds no ladder (a refresh no answer covers writes none once the last state has
@@ -1099,6 +1125,8 @@ type pinned struct {
 	// routed is, where the sizes' classes were read (planRead), whether the front's plan routes each size (classify);
 	// nil where they were not
 	routed [2][]bool
+	// planStands is, where a few sizes were asked for their quote, whether the plan answers for the others (spread)
+	planStands bool
 	// stepPlans and stepOK are, where per-size swapSteps plans were read (stepRead), each size's decoded plan and
 	// whether it decoded validly.
 	stepPlans [2][]swapStepPlan
@@ -1110,10 +1138,11 @@ type pinned struct {
 }
 
 // probe reads the block's time, and on a block-count clock BaseTime's milliseconds, each guarded source's lane's hold
-// (lanes, HOLD_MS), and asks the door's quote at every size of both directions, in one read pinned to block (askAll).
-// Where plan is set (a listing with a credit mode), the front's plan of every size is asked beside its quote in the same
-// read, and each size classed by it (classify); where steps is, the pool's steps of a few sizes, which give the others
-// theirs (ask, readSteps). Where pf names samples not asked yet, they are asked in the same batch.
+// (lanes, HOLD_MS), and asks the door's quote at both directions' sizes, in one read pinned to block (askAll). Where
+// plan is set (a listing with a credit mode), the front's plan of every size is asked in the same read, gives those not
+// asked for their quote theirs (spread), and classes each (classify); where steps is, the pool's steps of a few sizes,
+// which give the others theirs (ask, readSteps). Where pf names samples not asked yet, they are asked in the same
+// batch.
 func (t *PoolTracker) probe(ctx context.Context, multicall, door common.Address, tokens [2]common.Address, ask asks,
 	block *big.Int, c frontClock, lanes []common.Address, o override, plan *planRead, steps *stepRead,
 	pf *prefetch) (s pinned, err error) {
@@ -1186,10 +1215,12 @@ func (t *PoolTracker) probe(ctx context.Context, multicall, door common.Address,
 		s.holdMs = max(s.holdMs, hold)
 	}
 	s.ms = c.moment(s.time, s.number, s.baseTimeMs)
-	points, got := ask[0], ask.split(rets[head:])
-	s.outputs = readQuotes(got[0], points)
+	points, got := ask.points(), ask.split(rets[head:])
+	s.outputs = readQuotes(got[0], ask[0])
 	if plan != nil {
-		s.outputs, s.routed = classify(s.outputs, readPlans(got[1], points))
+		planned := readPlans(got[1], points)
+		s.outputs, s.planStands = spread(points, ask[0], s.outputs, planned)
+		s.outputs, s.routed = classify(s.outputs, planned)
 	}
 	if steps != nil {
 		err = t.readSteps(ctx, multicall, &s, steps, tokens, points, ask[2], got[2], calls[:holds], rets[:holds], block, o)
@@ -1246,8 +1277,8 @@ func (t *PoolTracker) ends(v DoorView, s pinned, c frontClock) (ends [2]uint64) 
 // so the door's quote, sampled by an eth_call, is what a fill pays only on a source that answers every call alike
 // (README, Price sources). A listing bound to none, or to a source not approved, is not quoted; a word the node does
 // not answer fails the refresh. ids is the listing's source ids word, and entries the entries of source ids the refresh has
-// read at block already, by id. Another is read here, until it has stood for entrySettled: the front writes one once, and
-// only a block the chain takes back can change it.
+// read at block already, by id. Another is read here, until two reads entrySettled apart answered it, with no other answer
+// between them: the front writes one once, and only a block the chain takes back can change it.
 func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address, block *big.Int, ids *big.Int,
 	entries map[uint32]*big.Int) (approved bool, lanes []common.Address, err error) {
 	f := t.cfg.front(hexutil.Encode(front[:]))
@@ -1267,8 +1298,9 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 		id    uint32
 	}
 	type entry struct {
-		word  common.Hash
-		since time.Time
+		word    common.Hash
+		since   time.Time
+		settled bool
 	}
 	got := make([]*big.Int, len(bound))
 	var reads []eth.StorageRead
@@ -1276,7 +1308,7 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	for k, id := range bound {
 		if e, ok := entries[id]; ok {
 			got[k] = e
-		} else if e, ok := t.sources.Load(source{front, id}); ok && t.now().Sub(e.(entry).since) >= entrySettled {
+		} else if e, ok := t.sources.Load(source{front, id}); ok && e.(entry).settled {
 			got[k] = e.(entry).word.Big()
 		} else {
 			reads, at = append(reads, eth.StorageRead{Slot: sourceSlot(id)}), append(at, k)
@@ -1291,9 +1323,12 @@ func (t *PoolTracker) sourcesApproved(ctx context.Context, front common.Address,
 	for k, r := range reads {
 		got[at[k]] = r.Result.Big()
 		key := source{front, bound[at[k]]}
-		if e, ok := t.sources.Load(key); r.Result != (common.Hash{}) && (!ok || e.(entry).word != r.Result) {
-			t.sources.Store(key, entry{r.Result, t.now()})
+		now := t.now()
+		since := now
+		if e, ok := t.sources.Load(key); ok && e.(entry).word == r.Result {
+			since = e.(entry).since
 		}
+		t.sources.Store(key, entry{r.Result, since, r.Result != (common.Hash{}) && now.Sub(since) >= entrySettled})
 	}
 	for _, e := range got {
 		if !f.approves(common.BigToAddress(e)) {
@@ -1498,17 +1533,17 @@ func (t *PoolTracker) window(s pinned, c frontClock, ends [2]uint64, life printL
 	return w
 }
 
-// sampleWindow asks the door's quote again in each of the window's blocks, on the pinned block's state, in one batch, and
-// keeps per size the least output of every sample (nil where any refused). A sample asks first of the sizes that answer for
-// the others (askRule.asks, pinned.ends): where each of them fills there for no less and is paid the same way, so are all.
-// Where one is not, or where the rule has none, it asks of every size. Each sample reads
-// the block's time and number first, beside its quotes: a sample in which they are not the override's, from a node
-// that took the override and ignored it, is no sample, and one the node refuses fails the refresh. On a front read
-// through /state both fail it, save the carried block's (w.keep, one list for both directions), which then is none.
-// caps[dir] is the direction's quoting bound where a sample it needed was not read, or where a direction the window
-// keeps (w.keep) was refused every size there (0: none); on a guarded listing such an unread direction has no ladder.
-// Where plan is set (a listing with a credit mode), each sample asks the front's plan of a size beside its quote,
-// and a size whose class there is none, or not the pinned block's (s.routed), is no point.
+// sampleWindow asks the door's quote again in each of the window's blocks, on the pinned block's state, all at once,
+// and keeps per size the least output of every sample (nil where any refused). A sample asks first of the sizes that
+// answer for the others (askRule.asks, pinned.ends): where each of them fills there for no less and is paid the same
+// way, so are all. Where one is not, or where the rule has none, it asks of every size. Each sample reads the block's
+// time and number first, beside its quotes: a sample in which they are not the override's, from a node that took the
+// override and ignored it, is no sample, and one the node refuses fails the refresh. On a front read through /state
+// both fail it, save the carried block's (w.keep, one list for both directions), which then is none. caps[dir] is the
+// direction's quoting bound where a sample it needed was not read, or where a direction the window keeps (w.keep) was
+// refused every size there (0: none); on a guarded listing such an unread direction has no ladder. Where plan is set (a
+// listing with a credit mode), each sample asks the front's plan of a size beside its quote, and a size whose class
+// there is none, or not the pinned block's (s.routed), is no point.
 func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.Address, tokens [2]common.Address,
 	points [2][]*big.Int, block *big.Int, s pinned, w window, rule askRule, plan *planRead, steps *stepRead,
 	pf *prefetch) (outputs [2][]*big.Int, stepFlipped [2][]bool, caps [2]uint64, err error) {
@@ -1547,7 +1582,7 @@ func (t *PoolTracker) sampleWindow(ctx context.Context, multicall, door common.A
 			left[k].dir[dir] = true
 		}
 	}
-	_, few := rule.asks(points, s.ends(points))
+	_, few := rule.asks(points, s.ends(points, rule.short))
 	for pass, ask := range []asks{few, rule.all(points)} {
 		if len(left) == 0 {
 			break
@@ -1659,7 +1694,8 @@ func (s *pinned) holds(points [2][]*big.Int, there *pinned, sizes [2][]*big.Int,
 
 // keepLeast takes the sample there, of every size of direction dir, into outputs: the least output of each, nil where it
 // refuses one, or the front or the pool pays it another way there. flipped marks those the pool pays at another charge or
-// in another number of steps, while it fills them: the ladder goes on past them.
+// in another number of steps, while it fills them, or by any other step where it can refuse a size between two that it
+// fills (holes): the ladder goes on past them.
 func (t *PoolTracker) keepLeast(outputs []*big.Int, flipped []bool, s, there *pinned, dir int, steps *stepRead) {
 	charge := func(p *pinned, i int) int64 {
 		if !p.stepOK[dir][i] {
@@ -1680,8 +1716,9 @@ func (t *PoolTracker) keepLeast(outputs []*big.Int, flipped []bool, s, there *pi
 			if out != nil {
 				now = charge(there, i)
 			}
-			flipped[i] = was > 0 && now > 0 &&
-				(flipped[i] || was != now || s.stepPlans[dir][i].stepCount != there.stepPlans[dir][i].stepCount)
+			a, b := &s.stepPlans[dir][i], &there.stepPlans[dir][i]
+			flipped[i] = was > 0 && now > 0 && (flipped[i] || was != now || a.stepCount != b.stepCount ||
+				steps.holes(dir) && (a.step1 != b.step1 || a.step2 != b.step2))
 			if now <= 0 || flipped[i] {
 				out = nil
 			}
