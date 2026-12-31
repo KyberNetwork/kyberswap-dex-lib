@@ -275,9 +275,9 @@ that block:
   last, as no word says what a lender holds. What the others pay is the front's plan of them, the maker's price without
   the pool, which is asked at every size. Every size is asked for its quote in the same block where the door names
   another amount than the plan or refuses all that it was asked, or where a run ends at another size than it did; at the
-  latest after 10 s, at every refresh until one finds what the last one did; and on a listing that reads a print. With
-  two lenders of a pair, a size that the second alone gives, past one that the pool refuses, can so be found up to 10 s
-  late.
+  first refresh 10 s on, at every refresh until one finds what the last one did; and on a listing that reads a print. With
+  two lenders of a pair, a size that the second alone gives, past one that the pool refuses, can so be found 10 s and a
+  refresh interval late.
 - **Fewer where nothing moved.** While a front read at the head answers what it did, to the byte, a refresh asks the ends
   of the last ladders' runs alone, and the next size over each ladder's top, for their quote, their plan and their
   steps. The ladders stand where each of those answers as it did and is paid by the same lender. Else the refresh begins

@@ -50,6 +50,9 @@ type Extra struct {
 	// Idle is whether the listing is not quoted for a reason no new block lifts (its desk not approved, its tip cap,
 	// its pool or its pair's kind, not live).
 	Idle bool `json:"idle,omitempty"`
+	// ReadAt is the unix second of the last refresh, one that found the state standing included: the next is taken to
+	// be as far off as this one was from the last, so its head read asks the sizes that will be due then.
+	ReadAt int64 `json:"readAt,omitempty"`
 	// Builder is whether the listing's front is read through /state (Config's Front.Titan, a builder chain's): its
 	// ladders are sampled in the answer's target block, and the next where it carries, its Allowance is 0 (the
 	// allowance is AllowanceMs).

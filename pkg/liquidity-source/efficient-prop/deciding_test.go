@@ -421,6 +421,7 @@ func TestAListingThatStandsIsReadAtTheEndsOfItsRuns(t *testing.T) {
 	whole, since := 0, last.FullAt
 	for k := range 25 {
 		e, calls, trips := r.refresh(time.Second)
+		assert.Equal(t, r.now.Unix(), e.ReadAt)
 		assert.Equal(t, 2, trips, "refresh %d", k)
 		quotes, _ := asked(r.n, calls, doorQuote)
 		plans, _ := asked(r.n, calls, planSelector)

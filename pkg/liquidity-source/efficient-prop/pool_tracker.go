@@ -364,7 +364,8 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 	if h.block != nil && p.BlockNumber > h.block.Uint64() {
 		const most = int64(maxAge / time.Second)
 		if age := t.now().Unix() - p.Timestamp; -slotSeconds-most <= age && age <= most {
-			return p, nil
+			p.Extra, err = t.readNow(p.Extra)
+			return p, err
 		}
 	}
 	// the same head under the same override as a refresh that priced it: its result stands, while its desk's approval
@@ -373,8 +374,8 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 		if ok, err := t.deskApproved(ctx, f, h.held.desk); err == nil && ok == h.held.approved {
 			p.Reserves, p.BlockNumber, p.Timestamp = slices.Clone(h.held.reserves), h.held.blockNumber,
 				h.held.timestamp
-			p.Extra = h.held.extra
-			return p, nil
+			p.Extra, err = t.readNow(h.held.extra)
+			return p, err
 		}
 		// its approval changed: read again, the held result left aside
 		if h, o0, mapped, err = t.readBuilderHead(ctx, f, p, staticExtra, tokens, maxIn, due, true); err != nil {
@@ -454,7 +455,8 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 	if (!poolKnown || builder && !mapped) && !extra.Idle && (h.deskLive || !builder) && v.Flags&flagsDark == 0 {
 		var held Extra
 		if json.Unmarshal([]byte(p.Extra), &held) == nil && held.standsAt(uint64(t.now().UnixMilli())) {
-			return p, nil
+			p.Extra, err = t.readNow(p.Extra)
+			return p, err
 		}
 	}
 	// nothing fills under the listing's dark flags (the controls' verdict among them), and nothing is quoted where the
@@ -780,6 +782,7 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 		extra.Idle = true
 	}
 
+	extra.ReadAt = t.now().Unix()
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
 		return p, err
@@ -840,6 +843,20 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 		}
 	}
 	return p, nil
+}
+
+// readNow is extra, a state a refresh found standing, as read now (Extra.ReadAt).
+func (t *PoolTracker) readNow(extra string) (string, error) {
+	var e Extra
+	if err := json.Unmarshal([]byte(extra), &e); err != nil {
+		return extra, err
+	}
+	e.ReadAt = t.now().Unix()
+	b, err := json.Marshal(e)
+	if err != nil {
+		return extra, err
+	}
+	return string(b), nil
 }
 
 // deskApproved is whether desk, a listing's desk on front f, is an approved one (approvedDesks): its contract is the

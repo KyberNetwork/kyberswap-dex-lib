@@ -1097,7 +1097,7 @@ func TestAListingWaitingForItsUpdateIsNotIdle(t *testing.T) {
 }
 
 // A refresh that finds the head and the answer it priced already, or a node a block behind, hands on the state that
-// stands.
+// stands as read now.
 func TestBuilderStateThatStandsIsHandedOn(t *testing.T) {
 	r := newHeadRig(t)
 	r.now = time.Unix(int64(r.n.time)+1, 0)
@@ -1107,6 +1107,7 @@ func TestBuilderStateThatStandsIsHandedOn(t *testing.T) {
 	require.NotEmpty(t, extraOf(t, first).Ladders[0])
 	stands := func(msg string) {
 		t.Helper()
+		assert.Equal(t, r.now.Unix(), extraOf(t, r.p).ReadAt, msg)
 		assert.Equal(t, extraOf(t, first).Ladders, extraOf(t, r.p).Ladders, msg)
 		assert.Equal(t, first.Timestamp, r.p.Timestamp, msg)
 		assert.Equal(t, first.BlockNumber, r.p.BlockNumber, msg)
@@ -1661,7 +1662,13 @@ func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
 		stands := func(msg string) {
 			t.Helper()
 			r.refresh()
-			assert.Equal(t, held, r.p, msg)
+			assert.Equal(t, r.now.Unix(), extraOf(t, r.p).ReadAt, msg)
+			want := extraOf(t, held)
+			want.ReadAt = r.now.Unix()
+			assert.Equal(t, want, extraOf(t, r.p), msg)
+			got := r.p
+			got.Extra = held.Extra
+			assert.Equal(t, held, got, msg)
 		}
 		stands("the same head")
 		r.newHead()
