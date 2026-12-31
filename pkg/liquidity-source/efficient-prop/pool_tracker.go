@@ -778,6 +778,9 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 			}
 			extra.ValidUntilMs = w.targetMs
 		}
+		if builder {
+			extra.StaleMostMs = extra.staleMost(p.Extra)
+		}
 	}
 
 	// on a front read at the head (a storage build) a tip cap of 0 stands no word, so its listing quotes nothing until

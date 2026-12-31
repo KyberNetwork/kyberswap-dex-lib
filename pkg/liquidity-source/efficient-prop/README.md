@@ -222,7 +222,10 @@ that block:
   With `StaleCheck` off, no age gate applies.
 - **Stale cut.** On a front read through `/state`, a quote is whole for 4.5 s past its state's target block (a refresh
   interval and a `/state` read), then cut linearly by 0.55 bps a second, at most 5.25 bps on Ethereum and 5.75 on
-  BNB Chain. The age is taken as the simulator is built. With `StaleCheck` off nothing is cut.
+  BNB Chain. The age is taken as the simulator is built. With `StaleCheck` off nothing is cut. The cut stops at as much
+  as the listing's own price moves (`staleMostMs`): the larger of its last step between two refreshes and the bound
+  before, which fades by a quarter in 12 s. So it stays whole on a pair that moves fast, is smaller on one that moves
+  less, and is close to nothing on one that stands.
 
 ## Refresh
 

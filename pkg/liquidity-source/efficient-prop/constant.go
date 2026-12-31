@@ -68,6 +68,10 @@ const (
 	staleCutNum   = 21
 	staleCutDiv   = 380_000_000
 
+	// staleMostFade is how fast a state's bound on that cut (Extra.StaleMostMs) fades, ms: three quarters of it stay
+	// after 12 s, whatever the chain's block time.
+	staleMostFade = 36_000
+
 	// refreshEvery is how long a /state fetch no url answered is kept, where blocks are a second apart or more.
 	refreshEvery = time.Second
 	// fullEvery is how often every size of a listing is asked for its quote where a few answer for the others

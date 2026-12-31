@@ -153,6 +153,9 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	if params.Opts.StaleCheck && extra.ValidUntilMs != 0 {
 		age := time.Now().UnixMilli() - int64(extra.ValidUntilMs) - staleLeniency.Milliseconds()
 		s.staleMs = uint64(max(age, 0))
+		if most := extra.StaleMostMs; most != nil {
+			s.staleMs = min(s.staleMs, *most)
+		}
 	}
 	if g := extra.Gas; g != nil {
 		s.gas = *g
