@@ -36,17 +36,18 @@ func staleOut(t *testing.T, sim *PoolSimulator) *big.Int {
 	return res.TokenAmountOut.Amount
 }
 
-// A quote is whole within the leniency, loses 0.75 bps a second past it, and is never cut without StaleCheck.
+// A quote is whole for 4.5 s past its target block, loses 0.55 bps a second after that, 5.25 bps at Ethereum's oldest
+// (14 s: maxAge less the allowance), and is never cut without StaleCheck.
 func TestStaleCut(t *testing.T) {
 	t.Parallel()
 	full := staleOut(t, staleSim(t, 0, true))
-	assert.Equal(t, full, staleOut(t, staleSim(t, 1500*time.Millisecond, true)), "within the leniency")
-	assert.Equal(t, full, staleOut(t, staleSim(t, 6*time.Second, false)), "indexing cuts nothing")
+	assert.Equal(t, full, staleOut(t, staleSim(t, 4300*time.Millisecond, true)), "within the leniency")
+	assert.Equal(t, full, staleOut(t, staleSim(t, 14*time.Second, false)), "indexing cuts nothing")
 
-	sim := staleSim(t, 6*time.Second, true) // 4 s past the leniency: 3 bps, and the test's own run time
-	cut := new(big.Int).Sub(full, staleOut(t, sim))
 	bps := func(x float64) float64 { f, _ := full.Float64(); return f * x / 1e4 }
-	got, _ := cut.Float64()
-	assert.InDelta(t, bps(3), got, bps(0.1))
-	testutil.TestCalcAmountIn(t, sim, 16)
+	for age, want := range map[time.Duration]float64{6500 * time.Millisecond: 1.105, 13900 * time.Millisecond: 5.195} {
+		got, _ := new(big.Int).Sub(full, staleOut(t, staleSim(t, age, true))).Float64()
+		assert.InDelta(t, bps(want), got, bps(0.1), age) // and the test's own run time
+	}
+	testutil.TestCalcAmountIn(t, staleSim(t, 8*time.Second, true), 16)
 }

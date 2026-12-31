@@ -62,7 +62,7 @@ type Config struct {
 	// (InclusionAllowanceMs). Refused on BNB Chain, whose block is under a second.
 	InclusionAllowance uint64 `json:"inclusionAllowance,omitempty"`
 	// InclusionAllowanceMs is the same on a builder chain in milliseconds, which it takes in place of
-	// InclusionAllowance: it is taken off the 10 s past its block that a state is quoted for. Zero: InclusionAllowance
+	// InclusionAllowance: it is taken off the 15 s past its block that a state is quoted for. Zero: InclusionAllowance
 	// where that is set, else the chain's (1,000 on Ethereum, 100 on BNB Chain). It must be under the chain's block
 	// time and at least the chain's least (1,000 on Ethereum, 50 on BNB Chain); set on any other chain, it is refused.
 	InclusionAllowanceMs uint64 `json:"inclusionAllowanceMs,omitempty"`

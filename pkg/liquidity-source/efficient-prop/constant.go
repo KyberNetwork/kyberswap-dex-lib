@@ -59,27 +59,21 @@ const (
 	// maxAge bounds quoting a sampled ladder, beside its word's end (Extra.ValidUntil). A listing's operator re-posts
 	// its word every few seconds, so a ladder sampled longer ago prices a book that has moved. On a front read through
 	// /state (Front.Titan), whose maker writes a word for each block, it is the only bound (Extra.validAt).
-	maxAge = 10 * time.Second
+	maxAge = 15 * time.Second
 
-	// staleLeniency is how long past its target block a state read through /state is quoted whole: one refresh
-	// interval (1 s) and one /state read (1 s). Past it the quote is cut linearly, staleCutNum/staleCutDiv of the
-	// output a millisecond: 0.75 bps a second, so 5.25 bps at Ethereum's oldest, about the p95 overquote two blocks on.
-	staleLeniency = 2 * time.Second
-	staleCutNum   = 3
-	staleCutDiv   = 40_000_000
+	// staleLeniency is how long past its target block a state read through /state is quoted whole: a refresh interval
+	// (3 s), a /state read (1 s) and some slack. Past it the quote is cut linearly, staleCutNum/staleCutDiv of the output
+	// a millisecond: 0.55 bps a second, so 5.25 bps at Ethereum's oldest (maxAge less its 1 s allowance).
+	staleLeniency = 4500 * time.Millisecond
+	staleCutNum   = 21
+	staleCutDiv   = 380_000_000
 
-	// refreshEvery is how often the tracker asks for a listing's refresh (NextUpdateAt), event or none.
+	// refreshEvery is how long a /state fetch no url answered is kept, where blocks are a second apart or more.
 	refreshEvery = time.Second
 	// fullEvery is how often every size of a listing is asked for its quote where a few answer for the others
 	// (askRule).
 	fullEvery = 10 * time.Second
 
-	// idleRefreshEvery is the same for a listing whose state holds no ladder (dark, retired, its desk not
-	// approved): nothing of it is quoted, so it is read less often until it is. It is no multiple of Ethereum's 12 s
-	// slot, so an idle listing is not sampled at one moment of every slot, where a desk that publishes later in the
-	// slot would never be seen. On BNB Chain both are several blocks: a refresh is asked for in whole seconds, and a
-	// state whose block has passed asks for its next at once (NextUpdateAt).
-	idleRefreshEvery = 5 * time.Second
 	// stateShareWindow is how long one fetch of a front's /state answers serves the refreshes of its listings: they
 	// come together, a listing each, and one fetch a url stands for all of them.
 	stateShareWindow = 250 * time.Millisecond

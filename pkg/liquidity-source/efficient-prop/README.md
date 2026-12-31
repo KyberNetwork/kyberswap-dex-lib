@@ -111,8 +111,8 @@ pinned to, and a listing the list above would quote is:
 | The pool answers | The listing is |
 |---|---|
 | version 5, and a `complianceConfig()` no swap is asked under: no hook, a deposit list (`hookType` 0), or a mask with neither the swap caller's bit (`1 << 1`) nor the swap recipient's (`1 << 2`) | quoted |
-| version 5, and a compliance hook of `hookType` 1 whose mask has either swap bit | not quoted, and read every 5 s |
-| any other version | as version 5 where `poolCodeVersions` names it, else not quoted, and read every 5 s |
+| version 5, and a compliance hook of `hookType` 1 whose mask has either swap bit | not quoted |
+| any other version | as version 5 where `poolCodeVersions` names it, else not quoted |
 | a view that reverts, or answers anything but its own layout to the byte (short, long, an address or a number out of range) | left as the last refresh had it, to that state's end |
 
 Each listing is held to its own pool's answers, so one pool's costs no other listing its quote.
@@ -215,24 +215,19 @@ that block:
   the same listings, so a source that quotes one of them belongs in no route with this one.
 - **Other takers.** A fill that lands behind another taker's on the same side starts further down the side's levels. It
   pays less than quoted, which the route's minimum output bounds, or reverts (`NotEnoughDepth`) at the taker's gas.
-- `StaleCheck`: route finding refuses a ladder older than 10 s. On a front read at the head it also stops
+- `StaleCheck`: route finding refuses a ladder older than 15 s. On a front read at the head it also stops
   `inclusionAllowance` seconds before the ladder's `validUntil`, never past the word's end; on one read through `/state`
-  it stops the allowance before the 10 s are over (Ethereum, Validity). It goes by its own host's clock: one that runs
+  it stops the allowance before the 15 s are over (Ethereum, Validity). It goes by its own host's clock: one that runs
   behind the chain by more than the allowance quotes past a word's end, and one that runs ahead quotes for less time.
   With `StaleCheck` off, no age gate applies.
-- **Stale cut.** On a front read through `/state`, a quote is whole for 2 s past its state's target block (a refresh
-  interval and a `/state` read), then cut linearly by 0.75 bps a second, at most 5.25 bps on Ethereum and 5.93 on
+- **Stale cut.** On a front read through `/state`, a quote is whole for 4.5 s past its state's target block (a refresh
+  interval and a `/state` read), then cut linearly by 0.55 bps a second, at most 5.25 bps on Ethereum and 5.75 on
   BNB Chain. The age is taken as the simulator is built. With `StaleCheck` off nothing is cut.
 
 ## Refresh
 
-- **Schedule.** The tracker implements `NextUpdateAt`: one second after the state's block time, or after its read
-  (`readAt`) where that is later; on Ethereum a second after its read; on BNB Chain, whose second is two blocks and
-  more, at once. It depends on the state alone, so it falls due whether it is asked once or many times. What that asks
-  of the urls and the node is bounded by the router's scheduler tick and by the front's shared `/state` fetch and head
-  probe (100 ms on BNB Chain). A listing not quoted for a standing reason (its desk not approved, its tip cap, its
-  credit mode, tied, its pool's version or compliance hook, not live) is read every 5 s. A retired listing never fills
-  again, and its `timestamp` stays its last live block's.
+- **Schedule.** The service refreshes each listing on the dex's interval. A retired listing never fills again, and its
+  `timestamp` stays its last live block's.
 - **Logs.** The event parser (a `poolfactory` decoder) maps the logs that move a listing to its door, a batch at a time
   (`Decode`, which maps the last of a contract's logs of one event that name the same listing, desk or caller) or one
   log at a time (`DecodePoolAddressesFromFactoryLog`, which maps the first of them in each block where a log carries its
@@ -280,9 +275,9 @@ that block:
   last, as no word says what a lender holds. What the others pay is the front's plan of them, the maker's price without
   the pool, which is asked at every size. Every size is asked for its quote in the same block where the door names
   another amount than the plan or refuses all that it was asked, or where a run ends at another size than it did; at the
-  latest after 10 s, at every refresh until one finds what the last one did; and on a listing that reads a print. With
-  two lenders of a pair, a size that the second alone gives, past one that the pool refuses, can so be found up to 10 s
-  late.
+  first refresh 10 s on, at every refresh until one finds what the last one did; and on a listing that reads a print. With
+  two lenders of a pair, a size that the second alone gives, past one that the pool refuses, can so be found 10 s and a
+  refresh interval late.
 - **Fewer where nothing moved.** While a front read at the head answers what it did, to the byte, a refresh asks the ends
   of the last ladders' runs alone, and the next size over each ladder's top, for their quote, their plan and their
   steps. The ladders stand where each of those answers as it did and is paid by the same lender. Else the refresh begins
@@ -580,7 +575,7 @@ over. So on chain 1 the source reads the state the next block will hold:
   too and the lower output of each size kept.
 - **Validity.** The maker writes a new word for each block. A route is found on a state some seconds old and lands
   blocks later, where its fill reads that block's word. So a state is quoted until a newer one replaces it, for at most
-  10 s past its own block (`validUntilMs`) less the allowance (`allowanceMs`: `inclusionAllowance`, 1 s by default
+  15 s past its own block (`validUntilMs`) less the allowance (`allowanceMs`: `inclusionAllowance`, 1 s by default
   here). A refresh that no answer covers, which each new head begins with, leaves the state it finds, unless the head
   itself stops the listing: its desk stopped or no longer approved, the listing retired, frozen, paused by its maker or
   refused for its controls, or one of the standing reasons (Refresh) as last read. A pause of the whole front shows in
@@ -589,7 +584,7 @@ over. So on chain 1 the source reads the state the next block will hold:
 - **The `NoWord` exposure.** A fill that lands in a block without the maker's update reverts at the front (`NoWord`),
   and the taker pays the reverted transaction's gas. The route's minimum output does not prevent it. A maker that stops
   posting without a word on chain, or whose pool is paused while none of its updates comes, is quoted until its last
-  state ends: up to 10 s past that state's block, which on Ethereum is up to 12 s after its read.
+  state ends: up to 15 s past that state's block, which on Ethereum is up to 12 s after its read.
 - **Simulating a route.** A plain `eth_call` or `eth_estimateGas` runs in the head block, where a maker's update stands
   only if that block holds one: a route through a listing reverts, or fills at the price of a block that is over. Run it
   as the tracker runs its samples: in the next block, with that block's state overrides from the `/state` answer.
@@ -663,7 +658,7 @@ Chain's own clock:
   where the listing and its word carry, the block after, 450 ms on; each size keeps its least output. Where the node
   refuses the second after or runs it elsewhere, the refresh fails and the state held stands. So a word is
   quoted in every block only where it lives 2 s past that block: of the lives a desk can sign, 4 s or more.
-- **Validity.** As on Ethereum: a state is quoted until a newer one replaces it, for at most 10 s past its block, by
+- **Validity.** As on Ethereum: a state is quoted until a newer one replaces it, for at most 15 s past its block, by
   when the chain is some 22 blocks on. The allowance (`inclusionAllowanceMs`) is 100 ms by default; one of a block or
   more is refused, as is one under 50 ms. `validUntil`, in whole seconds, is the last second wholly before the time of
   the block (of the one it carries into, where the word carries) less the allowance.

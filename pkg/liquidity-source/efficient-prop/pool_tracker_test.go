@@ -1148,7 +1148,7 @@ func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 }
 
 // A listing the front retired never fills again: its state keeps the time of the last block it was live in, by which the
-// service archives a pool that is done, and its refreshes stay idleRefreshEvery apart. Every other listing not quoted,
+// service archives a pool that is done, so it stops moving. Every other listing not quoted,
 // its pool paused or its desk not approved, takes its block's time as a quoted one does.
 func TestTrackerRenewsTheTimeOfALiveListingAlone(t *testing.T) {
 	for _, c := range []struct {
@@ -1182,7 +1182,6 @@ func TestTrackerRenewsTheTimeOfALiveListingAlone(t *testing.T) {
 		}
 		unserved(t, p, c.name)
 		assert.Equal(t, live, p.Timestamp, c.name)
-		assert.Equal(t, now.Unix()+int64(idleRefreshEvery/time.Second), tr.NextUpdateAt(p), c.name)
 	}
 }
 

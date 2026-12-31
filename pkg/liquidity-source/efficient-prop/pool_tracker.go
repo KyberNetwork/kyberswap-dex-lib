@@ -152,8 +152,7 @@ func namedURL(f *Front, k int) string {
 // under stateEvery old and none of the refresh's logs is of a block past due's then (due: the newest block of the logs
 // that asked for it, 0 for none), so the listings of one front refreshed together share one fetch a url. A fetch its
 // caller cut short is not kept. One no url answered is an error, kept for refreshEvery where blocks are a second apart
-// or more: the refresh it fails leaves the state it had, which is due at once (NextUpdateAt), and asks the urls no more
-// often for it.
+// or more: the refresh it fails leaves the state it had, and the urls are asked no more often for it.
 func (t *PoolTracker) stateAnswers(ctx context.Context, f *Front, due uint64) ([]answer, error) {
 	if f.StateMethod == methodStream {
 		return streamAnswers(t.streams[f.Address]), nil
@@ -846,7 +845,7 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 	return p, nil
 }
 
-// readNow is extra, a state a refresh found standing, as read now: its next refresh is counted from this one.
+// readNow is extra, a state a refresh found standing, as read now (Extra.ReadAt).
 func (t *PoolTracker) readNow(extra string) (string, error) {
 	var e Extra
 	if err := json.Unmarshal([]byte(extra), &e); err != nil {
@@ -858,46 +857,6 @@ func (t *PoolTracker) readNow(extra string) (string, error) {
 		return extra, err
 	}
 	return string(b), nil
-}
-
-// NextUpdateAt asks for the next refresh refreshEvery after the state's block time, or after its read (Extra.ReadAt)
-// where that is later: a desk re-posts its word every few seconds, and the side's board moves with every fill, which
-// the logs the parser maps (EventParser) bring sooner where the service follows them. So no state is asked to stand
-// past its ValidUntil but one whose word ends in its own block's second, which route finding never quotes (it stops the
-// inclusion allowance before ValidUntil); asking for that state's refresh at once would repeat the same block's read.
-//
-// A state read through /state (Extra.Builder) holds a target block whose second is ahead of the wall clock, and a new
-// answer, a higher block, comes with each block: its refresh is asked for refreshEvery from its read (Extra.ReadAt), so
-// a new answer is quoted within a second of its publication. On a chain whose blocks are under a second apart (BNB
-// Chain), where a second is two blocks and more, a state that is not idle is asked for at once: its block is gone
-// within the second, and the front's shared /state fetch and head probe (builderClock.shareWindow) bound what that asks
-// of the urls and the node.
-//
-// The read counts where the head's second is behind it: in the last second of a two-second block, on a chain that makes a
-// block only when a transaction comes, or at a node that is behind. Counted from the block's second alone, the refresh
-// would be due again at once, on every tick of the service.
-//
-// An idle state (Extra.Idle), one not quoted for a reason no new block lifts, is asked for idleRefreshEvery on
-// instead, on either kind of front. A listing with no ladder for its block alone (no answer for the head's next block
-// yet, a word that ended) is not idle, and keeps the schedule above: its next answer is a block away.
-func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
-	var e Extra
-	err := json.Unmarshal([]byte(p.Extra), &e)
-	every := refreshEvery
-	if err == nil && e.Idle {
-		every = idleRefreshEvery
-	}
-	if err == nil && e.Builder {
-		if !e.Idle && t.cfg.clock().blockMs < 1000 {
-			return e.ReadAt
-		}
-		return e.ReadAt + int64(every/time.Second)
-	}
-	from := p.Timestamp
-	if err == nil {
-		from = max(from, e.ReadAt)
-	}
-	return from + int64(every/time.Second)
 }
 
 // deskApproved is whether desk, a listing's desk on front f, is an approved one (approvedDesks): its contract is the
@@ -1006,8 +965,6 @@ func (t *PoolTracker) readHead(ctx context.Context, p entity.Pool, se StaticExtr
 	}
 	return h, nil
 }
-
-var _ pool.IPoolTrackerWithSchedule = (*PoolTracker)(nil)
 
 // probeSizes is one direction's sizes: the shared ladder grid (a sweep by the input token's decimals at first,
 // then a grid dense at the last ladder's knee), plus twice and four times the last ladder's top, so a listing whose
