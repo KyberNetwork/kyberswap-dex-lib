@@ -1666,8 +1666,8 @@ func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
 		stands("the same head")
 		r.newHead()
 		stands("a new head")
-		// its block's time and ten seconds, less the allowance of one
-		r.now = time.Unix(int64(slotTime(slotAfter(r.n.time)))+9, 0).Add(-stateShareWindow)
+		// its block's time and fifteen seconds, less the allowance of one
+		r.now = time.Unix(int64(slotTime(slotAfter(r.n.time)))+14, 0).Add(-stateShareWindow)
 		stands("its last moment")
 		r.refresh()
 		unserved(t, r.p, "past its end")
@@ -1701,8 +1701,8 @@ func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
 		e := extraOf(t, r.p)
 		require.NotEmpty(t, e.Ladders[0])
 		require.Greater(t, e.ValidUntil, slotTime(slot), "the block it carries into is sampled")
-		assert.True(t, e.validAt(slotTime(slot)*1000+9_000))
-		assert.False(t, e.validAt(slotTime(slot)*1000+9_001), "ten seconds past its own block, less the allowance")
+		assert.True(t, e.validAt(slotTime(slot)*1000+14_000))
+		assert.False(t, e.validAt(slotTime(slot)*1000+14_001), "fifteen seconds past its own block, less the allowance")
 	})
 	t.Run("an update that quotes nothing", func(t *testing.T) {
 		r := quoted(t)
@@ -1739,8 +1739,8 @@ func TestBuilderURLDownForMinutes(t *testing.T) {
 	assert.LessOrEqual(t, r.n.requestCounts()["eth_getBlockByNumber"]-probes, 1, "the node's head")
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: r.p})
 	require.NoError(t, err)
-	assert.True(t, sim.validAtMs(end+9_000))
-	assert.False(t, sim.validAtMs(end+9_001), "dark from its own end on")
+	assert.True(t, sim.validAtMs(end+14_000))
+	assert.False(t, sim.validAtMs(end+14_001), "dark from its own end on")
 
 	r.st.status.Store(0)
 	r.n.block, r.n.time = 1235, r.n.time+slotSeconds

@@ -190,7 +190,7 @@ func msCalls(n *node) int {
 // On BNB Chain a /state answer's slot is its block number, and names no second: the target block, the head's next, is
 // at the head's milliseconds (the node's milliTimestamp) plus one 450 ms block. The refresh samples the door there,
 // at that block's second, and a second later too, a block that comes late, each size keeping its lower output. The
-// state holds the target block's time in ms, and route finding quotes it for ten seconds more, less 100 ms (BNB Chain's
+// state holds the target block's time in ms, and route finding quotes it for fifteen seconds more, less 100 ms (BNB Chain's
 // allowance): a route search works on a state some seconds old, by when BNB Chain is many blocks on.
 func TestBNBSamplesTheTargetBlockAtTheHeadsMillisecondsPlusOneBlock(t *testing.T) {
 	chain := bnbChain()
@@ -219,8 +219,8 @@ func TestBNBSamplesTheTargetBlockAtTheHeadsMillisecondsPlusOneBlock(t *testing.T
 	assert.Equal(t, uint64(100_000_000), e.TipCapWei)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	assert.True(t, sim.validAtMs(targetMs+9_900), "ten seconds past the target block, less the allowance")
-	assert.False(t, sim.validAtMs(targetMs+9_901))
+	assert.True(t, sim.validAtMs(targetMs+14_900), "fifteen seconds past the target block, less the allowance")
+	assert.False(t, sim.validAtMs(targetMs+14_901))
 
 	seconds := map[uint64]int{}
 	for _, q := range quotesAfter(n, before) {
@@ -887,12 +887,12 @@ func TestBNBHeadMillisecondsOutsideItsSecondAreNotRead(t *testing.T) {
 }
 
 // A route search works on a state some seconds old, by when BNB Chain is many blocks on: the state read at a head is
-// quoted for the ten seconds after it, though its own block came 450 ms after the head, and no longer.
+// quoted for the fifteen seconds after it, though its own block came 450 ms after the head, and no longer.
 func TestBNBQuotesAStateSecondsOld(t *testing.T) {
 	for _, c := range []struct {
 		ageMs  uint64
 		quoted bool
-	}{{500, true}, {2_100, true}, {4_000, true}, {7_300, true}, {11_000, false}} {
+	}{{500, true}, {2_100, true}, {4_000, true}, {7_300, true}, {12_000, true}, {16_000, false}} {
 		headMs := uint64(time.Now().UnixMilli()) - c.ageMs
 		n := bnbNode(t, bnbChain(), 1234, headMs, true, nil)
 		st := newStateServer(t)

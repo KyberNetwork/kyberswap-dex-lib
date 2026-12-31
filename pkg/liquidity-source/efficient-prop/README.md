@@ -215,13 +215,13 @@ that block:
   the same listings, so a source that quotes one of them belongs in no route with this one.
 - **Other takers.** A fill that lands behind another taker's on the same side starts further down the side's levels. It
   pays less than quoted, which the route's minimum output bounds, or reverts (`NotEnoughDepth`) at the taker's gas.
-- `StaleCheck`: route finding refuses a ladder older than 10 s. On a front read at the head it also stops
+- `StaleCheck`: route finding refuses a ladder older than 15 s. On a front read at the head it also stops
   `inclusionAllowance` seconds before the ladder's `validUntil`, never past the word's end; on one read through `/state`
-  it stops the allowance before the 10 s are over (Ethereum, Validity). It goes by its own host's clock: one that runs
+  it stops the allowance before the 15 s are over (Ethereum, Validity). It goes by its own host's clock: one that runs
   behind the chain by more than the allowance quotes past a word's end, and one that runs ahead quotes for less time.
   With `StaleCheck` off, no age gate applies.
-- **Stale cut.** On a front read through `/state`, a quote is whole for 2 s past its state's target block (a refresh
-  interval and a `/state` read), then cut linearly by 0.75 bps a second, at most 5.25 bps on Ethereum and 5.93 on
+- **Stale cut.** On a front read through `/state`, a quote is whole for 4.5 s past its state's target block (a refresh
+  interval and a `/state` read), then cut linearly by 0.55 bps a second, at most 5.25 bps on Ethereum and 5.75 on
   BNB Chain. The age is taken as the simulator is built. With `StaleCheck` off nothing is cut.
 
 ## Refresh
@@ -559,7 +559,7 @@ over. So on chain 1 the source reads the state the next block will hold:
   too and the lower output of each size kept.
 - **Validity.** The maker writes a new word for each block. A route is found on a state some seconds old and lands
   blocks later, where its fill reads that block's word. So a state is quoted until a newer one replaces it, for at most
-  10 s past its own block (`validUntilMs`) less the allowance (`allowanceMs`: `inclusionAllowance`, 1 s by default
+  15 s past its own block (`validUntilMs`) less the allowance (`allowanceMs`: `inclusionAllowance`, 1 s by default
   here). A refresh that no answer covers, which each new head begins with, leaves the state it finds, unless the head
   itself stops the listing: its desk stopped or no longer approved, the listing retired, frozen, paused by its maker or
   refused for its controls, or one of the standing reasons (Refresh) as last read. A pause of the whole front shows in
@@ -568,7 +568,7 @@ over. So on chain 1 the source reads the state the next block will hold:
 - **The `NoWord` exposure.** A fill that lands in a block without the maker's update reverts at the front (`NoWord`),
   and the taker pays the reverted transaction's gas. The route's minimum output does not prevent it. A maker that stops
   posting without a word on chain, or whose pool is paused while none of its updates comes, is quoted until its last
-  state ends: up to 10 s past that state's block, which on Ethereum is up to 12 s after its read.
+  state ends: up to 15 s past that state's block, which on Ethereum is up to 12 s after its read.
 - **Simulating a route.** A plain `eth_call` or `eth_estimateGas` runs in the head block, where a maker's update stands
   only if that block holds one: a route through a listing reverts, or fills at the price of a block that is over. Run it
   as the tracker runs its samples: in the next block, with that block's state overrides from the `/state` answer.
@@ -642,7 +642,7 @@ Chain's own clock:
   where the listing and its word carry, the block after, 450 ms on; each size keeps its least output. Where the node
   refuses the second after or runs it elsewhere, the refresh fails and the state held stands. So a word is
   quoted in every block only where it lives 2 s past that block: of the lives a desk can sign, 4 s or more.
-- **Validity.** As on Ethereum: a state is quoted until a newer one replaces it, for at most 10 s past its block, by
+- **Validity.** As on Ethereum: a state is quoted until a newer one replaces it, for at most 15 s past its block, by
   when the chain is some 22 blocks on. The allowance (`inclusionAllowanceMs`) is 100 ms by default; one of a block or
   more is refused, as is one under 50 ms. `validUntil`, in whole seconds, is the last second wholly before the time of
   the block (of the one it carries into, where the word carries) less the allowance.
