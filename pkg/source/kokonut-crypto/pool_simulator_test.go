@@ -29,7 +29,7 @@ func TestCalcAmountOut(t *testing.T) {
 				Decimals: 18,
 			},
 		},
-		Extra:       "{\"A\":\"400000\",\"D\":\"1981441302805325624637942\",\"gamma\":\"145000000000000\",\"priceScale\":\"1745382367410361004355\",\"lastPrices\":\"1641929899604339515825\",\"priceOracle\":\"1641934566575895837347\",\"feeGamma\":\"230000000000000\",\"midFee\":\"10000000\",\"outFee\":\"100000000\",\"futureAGammaTime\":0,\"futureA\":\"400000\",\"futureGamma\":\"145000000000000\",\"initialAGammaTime\":0,\"initialA\":\"400000\",\"initialGamma\":\"145000000000000\",\"lastPricesTimestamp\":1694139013,\"lpSupply\":\"23698540246446124166400\",\"xcpProfit\":\"1000781771675844506\",\"virtualPrice\":\"1000654903935132927\",\"allowedExtraProfit\":\"2000000000000\",\"adjustmentStep\":\"146000000000000\",\"maHalfTime\":\"600\"}",
+		Extra:       "{\"A\":\"400000\",\"D\":\"1981441302805325624637942\",\"gamma\":\"145000000000000\",\"priceScale\":\"1745382367410361004355\",\"lastPrices\":\"1641929899604339515825\",\"priceOracle\":\"1641934566575895837347\",\"feeGamma\":\"230000000000000\",\"midFee\":\"10000000\",\"outFee\":\"100000000\",\"futureAGammaTime\":0,\"futureA\":\"400000\",\"futureGamma\":\"145000000000000\",\"initialAGammaTime\":0,\"initialA\":\"400000\",\"initialGamma\":\"145000000000000\",\"lastPricesTimestamp\":1694139013,\"lpSupply\":\"23698540246446124166400\",\"xcpProfit\":\"1000781771675844506\",\"virtualPrice\":\"1000654903935132927\",\"allowedExtraProfit\":\"2000000000000\",\"adjustmentStep\":\"146000000000000\",\"maHalfTime\":\"600\",\"minRemainingPostRebalanceRatio\":\"8000000000\"}",
 		StaticExtra: "{\"lpToken\":\"0x5b15fc22233315d4f4064a00268e5efc95795a23\",\"precisionMultipliers\":[\"1000000000000\",\"1\"]}",
 	})
 

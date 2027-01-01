@@ -9,6 +9,8 @@ import (
 var (
 	uniPoolFactoryABI abi.ABI
 	uniPoolPairABI    abi.ABI
+	uniPoolVaultABI   abi.ABI
+	aavePoolABI       abi.ABI
 )
 
 func init() {
@@ -18,6 +20,8 @@ func init() {
 	}{
 		{&uniPoolFactoryABI, factoryABIJson},
 		{&uniPoolPairABI, pairABIJson},
+		{&uniPoolVaultABI, vaultABIJson},
+		{&aavePoolABI, aavePoolABIJson},
 	} {
 		parsed, err := abi.JSON(bytes.NewReader(b.data))
 		if err != nil {

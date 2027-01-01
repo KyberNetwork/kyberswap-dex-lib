@@ -1,0 +1,8 @@
+[
+  {"type":"function","name":"quote","stateMutability":"view","inputs":[{"name":"assetId","type":"uint8"},{"name":"kaufen","type":"bool"},{"name":"amountIn","type":"uint256"},{"name":"feePpm","type":"uint32"}],"outputs":[{"name":"amountOut","type":"uint256"}]},
+  {"type":"function","name":"pausiert","stateMutability":"view","inputs":[{"name":"assetId","type":"uint8"}],"outputs":[{"name":"","type":"bool"}]},
+  {"type":"function","name":"allesPausiert","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"bool"}]},
+  {"type":"function","name":"token","stateMutability":"view","inputs":[{"name":"assetId","type":"uint8"}],"outputs":[{"name":"","type":"address"}]},
+  {"type":"function","name":"usdg","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]},
+  {"type":"function","name":"bestand","stateMutability":"view","inputs":[{"name":"t","type":"address"}],"outputs":[{"name":"","type":"uint256"}]}
+]

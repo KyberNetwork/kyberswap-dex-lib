@@ -1,6 +1,7 @@
 package saddle
 
 import (
+	"context"
 	"fmt"
 	"math/big"
 	"math/rand"
@@ -69,7 +70,7 @@ func quoteOf(sim pool.IPoolSimulator, in pool.CalcAmountOutParams) (q quote) {
 			q = quote{err: fmt.Sprint("panic: ", r)}
 		}
 	}()
-	res, err := sim.CalcAmountOut(in)
+	res, err := pool.DefaultCalcAmtOut(context.Background(), sim, in.TokenAmountIn, in.TokenOut, nil)
 	if err != nil {
 		return quote{err: err.Error()}
 	}
@@ -173,7 +174,7 @@ func TestEquivalence_Sequences(t *testing.T) {
 				res, err := legacy.CalcAmountOut(in)
 				require.NoError(t, err)
 				update := pool.UpdateBalanceParams{TokenAmountIn: in.TokenAmountIn, TokenAmountOut: *res.TokenAmountOut,
-					Fee: *res.Fee, SwapInfo: res.SwapInfo}
+					Fee: *res.Fee, SwapInfo: pool.FeeSwapInfo{Fee: res.Fee}}
 				legacy = legacy.CloneState().(*legacyPoolSimulator)
 				legacy.UpdateBalance(update)
 				port = port.CloneState().(*PoolSimulator)
@@ -288,7 +289,7 @@ func BenchmarkSaddle(b *testing.B) {
 			b.Run(c.name+"/"+name, func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					if _, err := sim.CalcAmountOut(c.in); err != nil {
+					if _, err := pool.DefaultCalcAmtOut(context.Background(), sim, c.in.TokenAmountIn, c.in.TokenOut, nil); err != nil {
 						b.Fatal(err)
 					}
 				}

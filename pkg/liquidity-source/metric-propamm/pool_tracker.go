@@ -105,12 +105,13 @@ func (t *PoolTracker) getNewPoolState(ctx context.Context, p entity.Pool) (entit
 	}
 
 	unswappable := false
+	var blockNumber uint64
 	var staticExtra StaticExtra
 	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err == nil && staticExtra.SwapWhitelistingEnabled {
 		unswappable = true
 	} else if t.ethrpcClient != nil {
 		var slot0 [32]byte
-		if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
+		if resp, err := t.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 			ABI:    poolABI,
 			Target: p.Address,
 			Method: "extsload",
@@ -118,8 +119,11 @@ func (t *PoolTracker) getNewPoolState(ctx context.Context, p entity.Pool) (entit
 		}, []any{&slot0}).Aggregate(); err != nil {
 			logger.WithFields(logger.Fields{"dexType": DexType, "pool": p.Address}).
 				Warnf("failed to read on-chain pause state: %v", err)
-		} else if slot0[31] != 0 {
-			unswappable = true
+		} else {
+			unswappable = slot0[31] != 0
+			if resp.BlockNumber != nil {
+				blockNumber = resp.BlockNumber.Uint64()
+			}
 		}
 	}
 
@@ -136,13 +140,16 @@ func (t *PoolTracker) getNewPoolState(ctx context.Context, p entity.Pool) (entit
 			fetchErr = fmt.Errorf("bid_ask API error: %s", res.String())
 		}
 	}
-	return t.buildPool(p, extensions, unswappable, &ba, fetchErr)
+	return t.buildPool(p, extensions, unswappable, &ba, fetchErr, blockNumber)
 }
 
 // buildPool turns a fetched quote (or the reason there is none) into the pool state.
+// blockNumber is the chain head of this round's on-chain read (0 if none); it only ever raises BlockNumber,
+// because pool-service drops a save whose block is lower than the stored one.
 func (t *PoolTracker) buildPool(
-	p entity.Pool, extensions int, unswappable bool, ba *bidAsk, fetchErr error,
+	p entity.Pool, extensions int, unswappable bool, ba *bidAsk, fetchErr error, blockNumber uint64,
 ) (entity.Pool, error) {
+	p.BlockNumber = max(p.BlockNumber, blockNumber)
 	poolAddr := strings.ToLower(p.Address)
 	if !unswappable && fetchErr == nil && !ba.quotable() {
 		logger.WithFields(logger.Fields{"dexType": DexType, "pool": poolAddr, "status": ba.PriceProviderStatus}).

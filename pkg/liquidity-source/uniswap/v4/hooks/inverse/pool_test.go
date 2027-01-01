@@ -13,6 +13,8 @@ import (
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
 
 func TestV4DispatchAndSequentialUpdate(t *testing.T) {
@@ -73,9 +75,9 @@ func testSequentialDispatch(t *testing.T, addr common.Address, vs []vector, init
 		}
 		amount := pool.TokenAmount{Token: in, Amount: v.Input.ToBig()}
 		before := newHook(s).PoolState()
-		_, e := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: in, Amount: new(big.Int).Lsh(n(1), 128)}, TokenOut: out})
+		_, e := testutil.CalcAmountOutNative(sim, pool.TokenAmount{Token: in, Amount: new(big.Int).Lsh(n(1), 128)}, out, nil)
 		require.Error(t, e)
-		result, e := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: amount, TokenOut: out})
+		result, e := testutil.CalcAmountOutNative(sim, amount, out, nil)
 		require.NoError(t, e)
 		// Neither a failed nor a successful quote may consume mutable pool state.
 		require.Equal(t, before.SqrtPriceX96, sim.V3Pool.SqrtRatioX96)
@@ -86,12 +88,12 @@ func testSequentialDispatch(t *testing.T, addr common.Address, vs []vector, init
 		}
 		require.Equal(t, v.Output.Dec(), result.TokenAmountOut.Amount.String())
 		// CalcAmountIn reverses exact-in, so the vector's output needs at most its input
-		resIn, e := sim.CalcAmountIn(pool.CalcAmountInParams{TokenIn: in, TokenAmountOut: pool.TokenAmount{Token: out, Amount: v.Output.ToBig()}})
+		resIn, e := testutil.CalcAmountInNative(sim, pool.CalcAmountInParams{TokenIn: in, TokenAmountOut: pool.TokenAmount{Token: out, Amount: v.Output.ToBig()}})
 		require.NoError(t, e)
 		require.LessOrEqual(t, resIn.TokenAmountIn.Amount.Cmp(v.Input.ToBig()), 0)
 		require.Empty(t, sim.GetMetaInfo(in, out).(uniswapv4.PoolMetaInfo).HookData)
 		require.Equal(t, s.BlockNumber, sim.GetMetaInfo(in, out).(uniswapv4.PoolMetaInfo).BlockNumber)
-		sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: amount, TokenAmountOut: *result.TokenAmountOut, Fee: *result.Fee, SwapInfo: result.SwapInfo})
+		sim.UpdateState(pool.UpdateStateParams{TokenAmountIn: pool.TokenAmt{Token: in, Amount: v.Input}, TokenAmountOut: pool.TokenAmt{Token: out, Amount: *big256.FromBig(result.TokenAmountOut.Amount)}, SwapInfo: result.SwapInfo})
 		s = v.After
 		expected := newHook(s).PoolState()
 		require.Equal(t, expected.SqrtPriceX96, sim.V3Pool.SqrtRatioX96)

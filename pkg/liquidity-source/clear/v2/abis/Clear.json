@@ -1,0 +1,337 @@
+[
+  {
+    "type": "event",
+    "name": "NewClearReserve",
+    "anonymous": false,
+    "inputs": [
+      {
+        "name": "index",
+        "type": "uint256",
+        "indexed": true
+      },
+      {
+        "name": "implementation",
+        "type": "address",
+        "indexed": true
+      },
+      {
+        "name": "reserveType",
+        "type": "uint8",
+        "indexed": false
+      },
+      {
+        "name": "reserve",
+        "type": "address",
+        "indexed": false
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "indexed": false
+      },
+      {
+        "name": "symbol",
+        "type": "string",
+        "indexed": false
+      },
+      {
+        "name": "tokens",
+        "type": "address[]",
+        "indexed": false
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "oracle",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "factory",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "paused",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "totalSupply",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "swapSpreadMinBps",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "rebalanceTriggerBps",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "targetBaseLpBps",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "rebalanceDeviationBps",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "nativeScale",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "nativeIou",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "baseLpIou",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "accountedBalance",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "a",
+        "type": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "assets",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "a",
+        "type": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "supported",
+        "type": "bool"
+      },
+      {
+        "name": "decimals",
+        "type": "uint8"
+      },
+      {
+        "name": "scale",
+        "type": "uint256"
+      },
+      {
+        "name": "iou",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "oracleConfiguration",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "a",
+        "type": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "enabled",
+        "type": "bool"
+      },
+      {
+        "name": "assetDecimals",
+        "type": "uint8"
+      },
+      {
+        "name": "oracleDecimals",
+        "type": "uint8"
+      },
+      {
+        "name": "redemptionPrice",
+        "type": "uint256"
+      },
+      {
+        "name": "priceTTL",
+        "type": "uint256"
+      },
+      {
+        "name": "lastUpdateTimestamp",
+        "type": "uint256"
+      },
+      {
+        "name": "price",
+        "type": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "getAssets",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address[]"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "nativeToken",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "previewRebalance",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "tokenIn",
+        "type": "address"
+      },
+      {
+        "name": "tokenOut",
+        "type": "address"
+      },
+      {
+        "name": "amountIn",
+        "type": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "amountOut",
+        "type": "uint256"
+      },
+      {
+        "name": "triggered",
+        "type": "bool"
+      }
+    ]
+  },
+  {
+    "type": "function",
+    "name": "maxRebalanceAmountIn",
+    "stateMutability": "view",
+    "inputs": [
+      {
+        "name": "tokenIn",
+        "type": "address"
+      },
+      {
+        "name": "tokenOut",
+        "type": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256"
+      }
+    ]
+  }
+]

@@ -3,7 +3,6 @@ package stabull
 import (
 	"context"
 	"math/big"
-	"os"
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 )
 
 // TestPoolTracker_ComprehensiveStateUpdate tests complete RPC-based state update
@@ -23,9 +23,7 @@ import (
 // ✓ oracle rates (x2): from EACAggregatorProxy.latestAnswer() method
 // ✓ weights: 50/50 for 2-token pools (hardcoded, as all Stabull pools are equal-weighted)
 func TestPoolTracker_ComprehensiveStateUpdate(t *testing.T) {
-	if os.Getenv("CI") != "" || testing.Short() {
-		t.Skip("Skipping integration test")
-	}
+	test.SkipCI(t)
 
 	tests := []struct {
 		name             string

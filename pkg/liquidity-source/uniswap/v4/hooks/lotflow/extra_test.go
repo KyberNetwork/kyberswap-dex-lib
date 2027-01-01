@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 )
 
 // F5: a malformed or schema-skewed hook extra (pool-service input) must never panic an entry point.
@@ -69,7 +71,7 @@ func entryPoints(h *Hook, swapInfo any) map[string]string {
 	for _, zfo := range []bool{true, false} {
 		row[fmt.Sprintf("BeforeSwap zfo=%v", zfo)] = tryCall(10*time.Second, func() {
 			_, _ = h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zfo,
-				AmountSpecified: big.NewInt(1_000_000_000)})
+				AmountSpecified: uint256.NewInt(1_000_000_000)})
 		})
 		row[fmt.Sprintf("SqrtPriceLimit zfo=%v", zfo)] = tryCall(5*time.Second, func() { h.SqrtPriceLimit(zfo) })
 	}
@@ -152,7 +154,7 @@ func TestMalformedExtrasDoNotPanic(t *testing.T) {
 	}
 	ctrl, c := integrationHook(t, base)
 	r, err := ctrl.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: c.Input.ZeroForOne,
-		AmountSpecified: c.Input.AmountIn.Copy()})
+		AmountSpecified: big256.FromBig(c.Input.AmountIn.Copy())})
 	require.NoError(t, err, "control quote")
 	for name, row := range map[string]map[string]string{"control": entryPoints(hookFromJSON(mut(base,
 		func(map[string]any) {})), r.SwapInfo)} {
@@ -214,7 +216,7 @@ func fuzzEntryPoints(h *Hook, amt *big.Int, zfo bool) string {
 				panic("NUMERIC: " + err.Error())
 			}
 		}
-		r, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zfo, AmountSpecified: amt})
+		r, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zfo, AmountSpecified: big256.FromBig(amt)})
 		numeric(err)
 		_, err = h.priceLimit(zfo)
 		numeric(err)
@@ -225,7 +227,7 @@ func fuzzEntryPoints(h *Hook, amt *big.Int, zfo bool) string {
 		if err == nil && r != nil {
 			c.UpdateBalance(r.SwapInfo)
 			for _, z := range []bool{!zfo, zfo} {
-				_, err = c.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: z, AmountSpecified: amt})
+				_, err = c.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: z, AmountSpecified: big256.FromBig(amt)})
 				numeric(err)
 			}
 		}
@@ -399,36 +401,16 @@ func marketOfF(c *Case) *Market {
 	return m
 }
 
-// decodeExtra's recover has a real reproducer, but only in sequence: goccy/go-json v0.10.5 decodes from
-// a pooled buffer, and on a short truncated input with an escape inside a key (FuzzHookExtra corpus
-// 8e6fd1838d839f3e, `{"mArket":{"Mq\2`) it can index past the input into what a previous, longer
-// document left there: index out of range in skipWhiteSpace (internal/decoder/context.go:49). In
-// a fresh process the input decodes to an error; after a ~10 KB extra it panics in a fraction of runs
-// (so it is not asserted alone here: earlier tests in the binary leave long documents in the pool). The
-// loop counts the panics of the raw decoder (the instrument must fire) and requires decodeExtra to
-// return an error every time. Under -race the raw decoder did not panic in 600 runs (go1.26.2), so the
-// instrument is required to fire only without it.
+// decodeExtra must turn a short truncated extra with an escape in a key (FuzzHookExtra corpus
+// 8e6fd1838d839f3e) into an error even right after a long extra: goccy/go-json v0.10.5 read past such an
+// input into its pooled buffer and panicked there.
 func TestDecodeExtraRecoversDecoderPanic(t *testing.T) {
 	long := validExtraBytes(t, "testdata/fixtures/navjit2-buy-1kusd.json")
 	short := []byte("{\"mArket\":{\"Mq\\2")
-	raw := func(b []byte) (panicked bool) {
-		defer func() { panicked = recover() != nil }()
-		_ = uniswapv4.HookExtra(b).Unmarshal(&Extra{})
-		return false
-	}
-	panics := 0
 	for range 200 {
 		var x Extra
 		require.NoError(t, decodeExtra(long, &x))
-		if raw(short) {
-			panics++
-		}
-		require.NoError(t, decodeExtra(long, &x))
 		require.NotPanics(t, func() { require.Error(t, decodeExtra(short, &Extra{})) })
 		require.False(t, hookFromJSON(short).Tracked)
-	}
-	t.Logf("raw decoder panics after a long extra: %d/200 (race build %v)", panics, raceBuild)
-	if !raceBuild {
-		require.Positive(t, panics, "the reproducer must reproduce")
 	}
 }

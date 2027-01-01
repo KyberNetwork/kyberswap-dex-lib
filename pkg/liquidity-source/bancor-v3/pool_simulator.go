@@ -72,7 +72,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params poolpkg.CalcAmountOutParams) (*poolpkg.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params poolpkg.CalcAmtOutParams) (*poolpkg.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := params.TokenAmountIn, params.TokenOut
 
 	sourceToken, targetToken, isSourceNative, isTargetNative, err := s.transformTokens(tokenAmountIn.Token, tokenOut)
@@ -84,31 +84,19 @@ func (s *PoolSimulator) CalcAmountOut(params poolpkg.CalcAmountOutParams) (*pool
 		return nil, err
 	}
 
-	sourceAmount, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow {
-		return nil, ErrOverflow
-	}
-
-	amountOut, feeAmount, tradeInfo, err := s.tradeBySourceAmount(
+	amountOut, _, tradeInfo, err := s.tradeBySourceAmount(
 		sourceToken,
 		targetToken,
-		sourceAmount,
+		&tokenAmountIn.Amount,
 		number.Number_1,
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	return &poolpkg.CalcAmountOutResult{
-		TokenAmountOut: &poolpkg.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &poolpkg.TokenAmount{
-			Token:  tokenOut, // fee is applied on the target token https://github.com/bancorprotocol/contracts-v3/blob/4d3070bf3a759106ec8e6c9ab5ad5d71ff15f3ee/contracts/pools/PoolCollection.sol#L1534
-			Amount: feeAmount.ToBig(),
-		},
-		Gas: defaultGas.Swap,
+	return &poolpkg.CalcAmtOutResult{
+		TokenAmountOut: &poolpkg.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		Gas:            defaultGas.Swap,
 		SwapInfo: SwapInfo{
 			IsSourceNative: isSourceNative,
 			IsTargetNative: isTargetNative,

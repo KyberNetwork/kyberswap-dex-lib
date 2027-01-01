@@ -56,23 +56,22 @@ func NewPoolSimulator(p entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	if !s.CanSwap {
 		return nil, ErrCannotSwap
 	}
 
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
+	amountIn := &params.TokenAmountIn.Amount
 
 	var (
 		amountOut   *uint256.Int
-		fee         *uint256.Int
 		grossAmount *uint256.Int
 	)
 
 	isBuy := strings.EqualFold(tokenIn, s.Info.Tokens[0])
 	if isBuy {
-		amountOut, fee, grossAmount = s.getAssetAmountForBuyAsset(amountIn)
+		amountOut, _, grossAmount = s.getAssetAmountForBuyAsset(amountIn)
 
 		if amountOut.Sign() <= 0 {
 			return nil, ErrInvalidAmount
@@ -81,6 +80,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			return nil, ErrInsufficientAvailableExogenousAssetLiquidity
 		}
 	} else {
+		var fee *uint256.Int
 		amountOut, fee = s.getGhoAmountForSellAsset(amountIn)
 		grossAmount = new(uint256.Int).Add(amountOut, fee)
 
@@ -92,17 +92,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		}
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  s.Info.Tokens[0],
-			Amount: fee.ToBig(),
-		},
-		Gas:      lo.Ternary(isBuy, getAssetAmountForBuyAssetGas+buyAssetGas, sellAssetGas),
-		SwapInfo: &SwapInfo{IsBuy: isBuy, GrossAmount: grossAmount},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		Gas:            lo.Ternary(isBuy, getAssetAmountForBuyAssetGas+buyAssetGas, sellAssetGas),
+		SwapInfo:       &SwapInfo{IsBuy: isBuy, GrossAmount: grossAmount},
 	}, nil
 }
 

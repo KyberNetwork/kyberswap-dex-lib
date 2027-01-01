@@ -1,3 +1,7 @@
 [
-{"type":"function","name":"getTotalAssetsValuation","stateMutability":"view","inputs":[{"name":"externalAssets","type":"uint256"}],"outputs":[{"name":"","type":"uint256"}]}
+{"type":"function","name":"getTotalAssetsValuation","stateMutability":"view","inputs":[{"name":"externalAssets","type":"uint256"}],"outputs":[{"name":"","type":"uint256"}]},
+{"type":"function","name":"getWhitelistedAssets","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address[]"}]},
+{"type":"function","name":"REFERENCE_ASSET_DECIMALS","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint8"}]},
+{"type":"function","name":"getOracleAddress","stateMutability":"view","inputs":[{"name":"assetAddr","type":"address"}],"outputs":[{"name":"","type":"address"}]},
+{"type":"function","name":"maxOracleUpdatesDuration","stateMutability":"view","inputs":[{"name":"","type":"address"}],"outputs":[{"name":"","type":"uint256"}]}
 ]

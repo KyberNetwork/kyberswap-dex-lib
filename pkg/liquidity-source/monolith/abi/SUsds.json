@@ -1,0 +1,7 @@
+[
+{"type":"function","name":"chi","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint192"}]},
+{"type":"function","name":"rho","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint64"}]},
+{"type":"function","name":"ssr","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},
+{"type":"function","name":"totalSupply","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},
+{"type":"function","name":"balanceOf","stateMutability":"view","inputs":[{"name":"","type":"address"}],"outputs":[{"name":"","type":"uint256"}]}
+]

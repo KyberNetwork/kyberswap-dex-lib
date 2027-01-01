@@ -1,10 +1,8 @@
 package lotflow
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -12,15 +10,17 @@ import (
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
-	wire "github.com/KyberNetwork/msgpack/v5"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/ethclient/gethclient"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -31,39 +31,6 @@ func integrationHook(t *testing.T, path string) (*Hook, *Case) {
 	h := hookOf(t, c, marketOf(t, c))
 	h.TrackedAt = time.Now().Unix()
 	return h, c
-}
-
-func TestHookIntegrationMsgpackMarket(t *testing.T) {
-	for _, path := range []string{"testdata/fixtures/navjit2-buy-1kusd.json", "testdata/mq/mq-buy-1kusd.json"} {
-		h, c := integrationHook(t, path)
-		if m := h.Market.Mq; m != nil {
-			// an RPC-tracked market carries lazy observation loaders; they must not reach the wire
-			fetch := func(int) (Observation, error) { return Observation{}, errors.New("not on the wire") }
-			m.ConvTwap.Fetch = fetch
-			for i := range h.Market.Constituents {
-				if q := h.Market.Constituents[i].Mq; q != nil && q.Twap != nil {
-					q.Twap.Fetch = fetch
-				}
-			}
-		}
-		var buf bytes.Buffer
-		en := wire.NewEncoder(&buf)
-		en.IncludeUnexported(true)
-		en.SetForceAsArray(true)
-		require.NoError(t, en.Encode(h.Extra), path)
-		de := wire.NewDecoder(&buf)
-		de.IncludeUnexported(true)
-		de.SetForceAsArray(true)
-		var back Extra
-		require.NoError(t, de.Decode(&back), path)
-		got, err := (&Hook{Extra: back}).BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true,
-			ZeroForOne: c.Input.ZeroForOne, AmountSpecified: c.Input.AmountIn.Copy()})
-		require.NoError(t, err, path)
-		want, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true,
-			ZeroForOne: c.Input.ZeroForOne, AmountSpecified: c.Input.AmountIn.Copy()})
-		require.NoError(t, err, path)
-		require.Equal(t, want.DeltaUnspecified, got.DeltaUnspecified, path)
-	}
 }
 
 func integrationPool(t *testing.T, h *Hook) entity.Pool {
@@ -101,17 +68,6 @@ func integrationPool(t *testing.T, h *Hook) entity.Pool {
 		Extra: string(extra), StaticExtra: string(static)}
 }
 
-// FixturePoolForTest exposes the test-only fixture builder to the external serialization test.
-func FixturePoolForTest(t *testing.T, mq bool) entity.Pool {
-	t.Helper()
-	path := "testdata/a5/amznaapl-buy-1kusd-standing.json"
-	if mq {
-		path = "testdata/mq/mq-buy-1kusd.json"
-	}
-	h, _ := integrationHook(t, path)
-	return integrationPool(t, h)
-}
-
 func TestHookIntegrationPriceLimit(t *testing.T) {
 	for _, path := range []string{
 		"testdata/fixtures/navjit2-buy-1kusd.json",
@@ -137,8 +93,8 @@ func TestHookIntegrationPriceLimit(t *testing.T) {
 					Prefund: true, SqrtPriceLimitX96: meta.PriceLimit.ToBig()})
 				require.NoError(t, err)
 				require.Zero(t, want.Venue.AmountIn.Cmp(amount), "test trade fills completely at the encoded limit")
-				got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: pool.TokenAmount{Token: in, Amount: amount}, TokenOut: out})
+				got, err := testutil.CalcAmountOutNative(sim,
+					pool.TokenAmount{Token: in, Amount: amount}, out, nil)
 				require.NoError(t, err)
 				require.Zero(t, got.TokenAmountOut.Amount.Cmp(want.AmountOut), "quote uses the executor limit")
 				// the complete simulator (outer v4 base gas + hook gas) totals the swap's gas, not +BaseGas
@@ -166,7 +122,7 @@ func TestHookIntegrationPriceLimitWithinBand(t *testing.T) {
 	}
 	h.Market.Venue.UsdgIs0 = false
 	_, err = h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: false,
-		AmountSpecified: big.NewInt(1_000_000)})
+		AmountSpecified: uint256.NewInt(1_000_000)})
 	require.ErrorIs(t, err, ErrCurrencyOrder)
 }
 
@@ -175,7 +131,7 @@ func TestHookIntegrationRefusesPriceLimitedFill(t *testing.T) {
 	_, err := QuoteConservative(h.cfg(), h.Market, inputOf(c))
 	require.NoError(t, err, "the unbounded fixture fills")
 	_, err = h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true,
-		AmountSpecified: c.Input.AmountIn.Copy()})
+		AmountSpecified: big256.FromBig(c.Input.AmountIn.Copy())})
 	require.Error(t, err, "do not quote an unbounded fill when the executor uses the NAV band")
 }
 
@@ -211,7 +167,7 @@ func TestHookIntegrationSpreadGuard(t *testing.T) {
 					amount, want = new(big.Int).Mul(big.NewInt(100), bigE18), tc.wantSell
 				}
 				r, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: v.ZeroForOne(buy),
-					AmountSpecified: amount})
+					AmountSpecified: big256.FromBig(amount)})
 				switch want {
 				case fill:
 					require.NoError(t, err, "buy=%v", buy)
@@ -282,7 +238,7 @@ func TestHookIntegrationInvalidNavClearsOldQuotes(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, entity.PoolReserves{"0", "0"}, reserves)
 		_, err = instance.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true,
-			ZeroForOne: true, AmountSpecified: big.NewInt(1_000_000)})
+			ZeroForOne: true, AmountSpecified: uint256.NewInt(1_000_000)})
 		require.ErrorIs(t, err, ErrNotTracked)
 	}
 }
@@ -313,7 +269,7 @@ func TestHookIntegrationMqUpdateBalance(t *testing.T) {
 	clone := h.CloneState().(*Hook)
 	initial := new(big.Int).Set(clone.Market.Mq.Conv.SqrtPriceX96)
 	r, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true,
-		AmountSpecified: c.Input.AmountIn.Copy()})
+		AmountSpecified: big256.FromBig(c.Input.AmountIn.Copy())})
 	require.NoError(t, err)
 	// Replay the executed legs, including the leftover sells, to obtain the conversion pool
 	// state independently of World/UpdateBalance. The second basket swap must start there.
@@ -350,7 +306,7 @@ func TestHookIntegrationMqUpdateBalance(t *testing.T) {
 func TestHookIntegrationConcurrentQuotes(t *testing.T) {
 	for _, path := range []string{"testdata/fixtures/navjit2-buy-1kusd.json", "testdata/mq/mq-buy-1kusd.json"} {
 		h, c := integrationHook(t, path)
-		params := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: c.Input.AmountIn.Copy()}
+		params := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: big256.FromBig(c.Input.AmountIn.Copy())}
 		before, err := json.Marshal(h.Extra)
 		require.NoError(t, err)
 		want, err := h.BeforeSwap(params)
@@ -381,11 +337,10 @@ func TestHookIntegrationStaleCheck(t *testing.T) {
 	h, _ := integrationHook(t, "testdata/fixtures/navjit2-buy-1kusd.json")
 	h.TrackedAt = time.Now().Unix() - MaxAgeSec - 1
 	for _, stale := range []bool{false, true} {
-		sim, err := pool.Factory(uniswapv4.DexType)(pool.FactoryParams{EntityPool: integrationPool(t, h),
+		sim, err := pool.FactoryPoolSim(uniswapv4.DexType)(pool.FactoryParams{EntityPool: integrationPool(t, h),
 			ChainID: valueobject.ChainIDRobinhood, Opts: pool.FactoryOpts{StaleCheck: stale}})
 		require.NoError(t, err)
-		_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
-			TokenAmountIn: pool.TokenAmount{Token: h.Usdg, Amount: big.NewInt(1_000_000)}, TokenOut: h.Lot})
+		_, err = sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: h.Usdg, Amount: *uint256.NewInt(1_000_000)}, TokenOut: h.Lot})
 		if stale {
 			require.ErrorIs(t, err, ErrStale)
 		} else {
@@ -412,11 +367,10 @@ func TestHookIntegrationStaleCheckUsesLiveness(t *testing.T) {
 			require.NoError(t, err)
 			p.Extra = string(raw)
 
-			sim, err := pool.Factory(uniswapv4.DexType)(pool.FactoryParams{EntityPool: p,
+			sim, err := pool.FactoryPoolSim(uniswapv4.DexType)(pool.FactoryParams{EntityPool: p,
 				ChainID: valueobject.ChainIDRobinhood, Opts: pool.FactoryOpts{StaleCheck: true}})
 			require.NoError(t, err)
-			_, err = sim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: h.Usdg, Amount: big.NewInt(1_000_000)}, TokenOut: h.Lot})
+			_, err = sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: h.Usdg, Amount: *uint256.NewInt(1_000_000)}, TokenOut: h.Lot})
 			if tc.stale {
 				require.ErrorIs(t, err, ErrStale)
 			} else {
@@ -447,7 +401,7 @@ func TestTrackPublishesOnlyValidExtras(t *testing.T) {
 			empty++
 			require.False(t, c.IsFill(), "%s: the chain fills a state Track published as empty", c.ID)
 			_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: c.Input.ZeroForOne,
-				AmountSpecified: c.Input.AmountIn.Copy()})
+				AmountSpecified: big256.FromBig(c.Input.AmountIn.Copy())})
 			require.ErrorIs(t, err, ErrNotTracked, c.ID)
 		}
 		if strings.HasSuffix(c.ID, "gldHookedOnly") {

@@ -3,7 +3,6 @@ package pools
 import (
 	"encoding/binary"
 	"fmt"
-	"slices"
 	"strconv"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -47,7 +46,6 @@ func NewPoolKey(token0, token1 common.Address, config PoolConfig) *PoolKey {
 
 func (k *PoolKey) CloneState() *PoolKey {
 	cloned := *k
-	cloned.Config.compressed = slices.Clone(k.Config.compressed)
 	return &cloned
 }
 
@@ -106,16 +104,13 @@ type PoolConfig struct {
 	Fee         uint64         `json:"fee"`
 	TickSpacing uint32         `json:"tickSpacing"`
 	Extension   common.Address `json:"extension"`
-
-	compressed []byte
 }
 
-func (c *PoolConfig) Compressed() []byte {
-	if c.compressed == nil {
-		c.compressed = append(c.compressed, c.Extension.Bytes()...)
-		c.compressed = binary.BigEndian.AppendUint64(c.compressed, c.Fee)
-		c.compressed = binary.BigEndian.AppendUint32(c.compressed, c.TickSpacing)
-	}
-
-	return c.compressed
+// Compressed recomputes on every call: no cache, so shared simulators stay race-free.
+func (c *PoolConfig) Compressed() common.Hash {
+	var compressed common.Hash
+	copy(compressed[:20], c.Extension.Bytes())
+	binary.BigEndian.PutUint64(compressed[20:28], c.Fee)
+	binary.BigEndian.PutUint32(compressed[28:32], c.TickSpacing)
+	return compressed
 }

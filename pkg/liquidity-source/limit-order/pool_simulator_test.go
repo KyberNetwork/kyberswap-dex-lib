@@ -1,8 +1,10 @@
 package limitorder
 
 import (
+	"context"
 	"fmt"
 	"math/big"
+	"sync"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -860,7 +862,7 @@ func TestPool_CalcAmountOut(t *testing.T) {
 			p, err := NewPoolSimulator(tt.poolEntity)
 			assert.Equal(t, nil, err)
 			got, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				limit := swaplimit.NewInventory("", p.CalculateLimit())
+				limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit())))
 				return p.CalcAmountOut(
 					pool.CalcAmountOutParams{
 						TokenAmountIn: tt.args.tokenAmountIn,
@@ -961,7 +963,7 @@ func TestPool_CalcAmountOut_v2(t *testing.T) {
 
 	for _, tc := range testcases {
 		t.Run(tc.name, func(t *testing.T) {
-			limit := swaplimit.NewInventory("", sims[tc.pool].CalculateLimit())
+			limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit())))
 			res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "A",
@@ -1068,7 +1070,7 @@ func TestPool_UpdateBalance(t *testing.T) {
 
 	for _, tc := range testcases {
 		resetSim()
-		limit := swaplimit.NewInventory("", sims[tc.pool].CalculateLimit())
+		limit := swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit()))
 		for i, swap := range tc.swaps {
 			t.Run(fmt.Sprintf("%v swap %d", tc.name, i), func(t *testing.T) {
 				cloned := sims[tc.pool].CloneState()
@@ -1078,7 +1080,7 @@ func TestPool_UpdateBalance(t *testing.T) {
 						Amount: bignumber.NewBig10(swap.amountIn),
 					},
 					TokenOut: "B",
-					Limit:    limit,
+					Limit:    pool.AsSwapLimitBig(limit),
 				}
 				res, err := sims[tc.pool].CalcAmountOut(calcAmountOutParams)
 
@@ -1091,7 +1093,7 @@ func TestPool_UpdateBalance(t *testing.T) {
 
 				assert.Equal(t, swap.expAmountOut, res.TokenAmountOut.Amount.String())
 
-				clonedRes, err := cloned.CalcAmountOut(calcAmountOutParams)
+				clonedRes, err := pool.DefaultCalcAmtOut(context.Background(), cloned, calcAmountOutParams.TokenAmountIn, calcAmountOutParams.TokenOut, limit)
 				require.Nil(t, err)
 				assert.Equal(t, res.TokenAmountOut, clonedRes.TokenAmountOut)
 
@@ -1116,10 +1118,10 @@ func TestPool_UpdateBalance(t *testing.T) {
 					TokenAmountOut: *res.TokenAmountOut,
 					Fee:            *res.Fee,
 					SwapInfo:       res.SwapInfo,
-					SwapLimit:      limit,
+					SwapLimitBig:   pool.AsSwapLimitBig(limit),
 				})
 
-				clonedRes, err = cloned.CalcAmountOut(calcAmountOutParams)
+				clonedRes, err = pool.DefaultCalcAmtOut(context.Background(), cloned, calcAmountOutParams.TokenAmountIn, calcAmountOutParams.TokenOut, limit)
 				require.Nil(t, err)
 				assert.Equal(t, res.TokenAmountOut, clonedRes.TokenAmountOut)
 			})
@@ -1229,7 +1231,7 @@ func TestPool_Inventory(t *testing.T) {
 
 	for _, tc := range testcases {
 		resetSim()
-		limit := swaplimit.NewInventory("", sims[tc.pool].CalculateLimit())
+		limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit())))
 		for i, swap := range tc.swaps {
 			t.Run(fmt.Sprintf("%v swap %d", tc.name, i), func(t *testing.T) {
 				res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
@@ -1271,7 +1273,7 @@ func TestPool_Inventory(t *testing.T) {
 					TokenAmountOut: *res.TokenAmountOut,
 					Fee:            *res.Fee,
 					SwapInfo:       res.SwapInfo,
-					SwapLimit:      limit,
+					SwapLimitBig:   limit,
 				})
 			})
 		}
@@ -1355,7 +1357,7 @@ func TestPool_CalcAmountOut_TakerAssetFee(t *testing.T) {
 
 	for _, tc := range testcases {
 		t.Run(tc.name, func(t *testing.T) {
-			limit := swaplimit.NewInventory("", sims[tc.pool].CalculateLimit())
+			limit := pool.AsSwapLimitBig(swaplimit.NewInventory("", swaplimit.ToU256Balances(sims[tc.pool].CalculateLimit())))
 			res, err := sims[tc.pool].CalcAmountOut(pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{
 					Token:  "A",
@@ -1463,7 +1465,7 @@ func TestPool_FilterAllowedSenders(t *testing.T) {
 			Amount: parseBigInt("400"),
 		},
 		TokenOut: "B",
-		Limit:    swaplimit.NewInventoryWithAllowedSenders("", p.CalculateLimit(), "0xf081470f5C6FBCCF48cC4e5B82Dd926409DcdD67"),
+		Limit:    pool.AsSwapLimitBig(swaplimit.NewInventoryWithAllowedSenders("", swaplimit.ToU256Balances(p.CalculateLimit()), "0xf081470f5C6FBCCF48cC4e5B82Dd926409DcdD67")),
 	})
 	assert.Equal(t, ErrCannotFulfillAmountIn, err)
 
@@ -1473,7 +1475,7 @@ func TestPool_FilterAllowedSenders(t *testing.T) {
 			Amount: parseBigInt("300"),
 		},
 		TokenOut: "B",
-		Limit:    swaplimit.NewInventoryWithAllowedSenders("", p.CalculateLimit(), "0xf081470f5C6FBCCF48cC4e5B82Dd926409DcdD67"),
+		Limit:    pool.AsSwapLimitBig(swaplimit.NewInventoryWithAllowedSenders("", swaplimit.ToU256Balances(p.CalculateLimit()), "0xf081470f5C6FBCCF48cC4e5B82Dd926409DcdD67")),
 	})
 	assert.Equal(t, "300", res.TokenAmountOut.Amount.String())
 }
@@ -1503,4 +1505,185 @@ func TestFallbackThreshold_MatchesBigFloatCompare(t *testing.T) {
 	ten := uint256.NewInt(10)
 	threshold := fallbackThreshold(ten)
 	assert.Equal(t, uint64(14), threshold.Uint64())
+}
+
+func TestPool_CalcAmtOut_MatchesCalcAmountOut(t *testing.T) {
+	t.Parallel()
+	type testorder struct {
+		id              int64
+		makingAmount    string
+		takingAmount    string
+		feePct          uint32
+		isTakerAssetFee bool
+	}
+	pools := map[string][]testorder{
+		"taker-fee":  {{1001, "10000000", "12000000", 100, true}, {1002, "10000000", "10000000", 100, true}},
+		"maker-fee":  {{1001, "10000000", "12000000", 100, false}, {1002, "10000000", "10000000", 100, false}},
+		"mixed-fee":  {{1001, "10000000", "12000000", 100, true}, {1002, "10000000", "10000000", 100, false}},
+		"no-fee":     {{1001, "7", "5", 0, false}, {1002, "1000000000000000000", "3", 0, false}},
+		"single-big": {{1001, "50000000000000000000000000", "49522200853987088", 100, true}},
+	}
+	amounts := []string{"0", "1", "2", "10000", "12000000", "22220000", "22220003", "1000000000000000000",
+		"50017422862526959", "1000000000000000000000000000000", "1606938044258990275541962092341162602522202993782792835301375"}
+
+	var filled int
+	for name, orders := range pools {
+		extra := Extra{BuyOrders: lo.Map(orders, func(o testorder, _ int) *order {
+			return &order{
+				ID:                    o.id,
+				MakingAmount:          bignumber.NewBig10(o.makingAmount),
+				TakingAmount:          bignumber.NewBig10(o.takingAmount),
+				AvailableMakingAmount: bignumber.NewBig10(o.makingAmount),
+				MakerBalanceAllowance: bignumber.NewBig10("100000000000000000000000000000000000000000"),
+				MakerTokenFeePercent:  o.feePct,
+				IsTakerAssetFee:       o.isTakerAssetFee,
+			}
+		})}
+		sExtra, _ := json.Marshal(extra)
+		p, err := NewPoolSimulator(entity.Pool{
+			Tokens:      []*entity.PoolToken{{Address: "A"}, {Address: "B"}},
+			Reserves:    entity.PoolReserves{"0", "0"},
+			StaticExtra: `{"ContractAddress":""}`,
+			Extra:       string(sExtra),
+		})
+		require.NoError(t, err)
+
+		for _, tokenIn := range []string{"A", "B"} {
+			tokenOut := "B"
+			if tokenIn == "B" {
+				tokenOut = "A"
+			}
+			for _, amt := range amounts {
+				for _, withLimit := range []bool{false, true} {
+					var limit pool.SwapLimit
+					if withLimit {
+						limit = swaplimit.NewInventory("", swaplimit.ToU256Balances(p.CalculateLimit()))
+					}
+					amtIn := bignumber.NewBig10(amt)
+					want, wantErr := p.CalcAmountOut(pool.CalcAmountOutParams{
+						TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: amtIn},
+						TokenOut:      tokenOut,
+						Limit:         pool.AsSwapLimitBig(limit),
+					})
+					var amtIn256 uint256.Int
+					require.False(t, amtIn256.SetFromBig(amtIn))
+					got, gotErr := p.CalcAmtOut(pool.CalcAmtOutParams{
+						TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: amtIn256},
+						TokenOut:      tokenOut,
+						Limit:         limit,
+					})
+					label := fmt.Sprintf("%s %s->%s amt=%s limit=%v", name, tokenIn, tokenOut, amt, withLimit)
+					require.Equal(t, wantErr, gotErr, label)
+					if wantErr != nil {
+						continue
+					}
+					filled++
+					assert.Equal(t, want.TokenAmountOut.Amount.String(), got.TokenAmountOut.Amount.Dec(), label+" amountOut")
+					assert.Equal(t, want.Gas, got.Gas, label+" gas")
+					assert.Nil(t, want.RemainingTokenAmountIn, label+" remaining")
+					assert.Nil(t, got.RemainingTokenAmountIn, label+" remaining")
+					assert.Equal(t, want.SwapInfo, got.SwapInfo, label+" swapInfo")
+				}
+			}
+		}
+	}
+	assert.Greater(t, filled, 0, "parity must cover quotes that fill")
+}
+
+// newSimWithBuyOrders builds a pool of n buy orders, best first: order i sells 100 B for 1000*i A.
+func newSimWithBuyOrders(t testing.TB, n int) *PoolSimulator {
+	orders := make([]*order, n)
+	for i := range orders {
+		orders[i] = &order{
+			ID:                    int64(i + 1),
+			Maker:                 fmt.Sprintf("maker%d", i),
+			MakerAsset:            "B",
+			TakerAsset:            "A",
+			MakingAmount:          big.NewInt(100),
+			TakingAmount:          big.NewInt(int64(1000 * (i + 1))),
+			AvailableMakingAmount: big.NewInt(100),
+			MakerBalanceAllowance: big.NewInt(1e18),
+			FilledMakingAmount:    big.NewInt(0),
+			FilledTakingAmount:    big.NewInt(0),
+		}
+	}
+	extra, err := json.Marshal(Extra{BuyOrders: orders})
+	require.NoError(t, err)
+	sim, err := NewPoolSimulator(entity.Pool{
+		Tokens:      []*entity.PoolToken{{Address: "A"}, {Address: "B"}},
+		Reserves:    entity.PoolReserves{"0", "0"},
+		StaticExtra: `{"ContractAddress":""}`,
+		Extra:       string(extra),
+	})
+	require.NoError(t, err)
+	return sim
+}
+
+// The router backs a pool up with CloneState before each swap and restores the backup when the route is
+// dropped, so filling orders on a clone must leave the original's orders, and so its quotes, as they were:
+// the swap fills the best order, and a filled order shared with the original would push its next quote to
+// the worse second order.
+func TestPool_CloneState(t *testing.T) {
+	t.Parallel()
+	sim := newSimWithBuyOrders(t, 3)
+	params := pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1000)},
+		TokenOut:      "B",
+		Limit:         NewInventory(sim.CalculateLimit()),
+	}
+	testutil.TestCloneState(t, sim, params, swapLimitFromBig(params.Limit))
+}
+
+// Clones share the original's orders, so clones swapping on several goroutines may only read them:
+// -race reports any write to a shared order, and the original's quote must not move meanwhile.
+func TestPool_CloneStateConcurrent(t *testing.T) {
+	t.Parallel()
+	orig := newSimWithBuyOrders(t, 3)
+	// A fresh inventory per swap: goroutines must not share or drain one.
+	params := func() pool.CalcAmountOutParams {
+		return pool.CalcAmountOutParams{
+			TokenAmountIn: pool.TokenAmount{Token: "A", Amount: big.NewInt(1000)},
+			TokenOut:      "B",
+			Limit:         NewInventory(orig.CalculateLimit()),
+		}
+	}
+	want, err := orig.CalcAmountOut(params())
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			for range 50 {
+				// The second swap fills an order the first one has already copied.
+				testutil.SwapOp(params(), params())(t, orig.CloneState())
+			}
+		})
+	}
+	wg.Go(func() {
+		for range 200 {
+			got, err := orig.CalcAmountOut(params())
+			if err != nil {
+				t.Errorf("the original failed to quote while clones swapped: %v", err)
+				return
+			}
+			if got.TokenAmountOut.Amount.Cmp(want.TokenAmountOut.Amount) != 0 {
+				t.Errorf("the original quoted %v while clones swapped, want %v", got.TokenAmountOut.Amount,
+					want.TokenAmountOut.Amount)
+				return
+			}
+		}
+	})
+	wg.Wait()
+}
+
+func BenchmarkPool_CloneState(b *testing.B) {
+	for _, n := range []int{10, 100, 1000} {
+		sim := newSimWithBuyOrders(b, n)
+		b.Run(fmt.Sprintf("orders=%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = sim.CloneState()
+			}
+		})
+	}
 }

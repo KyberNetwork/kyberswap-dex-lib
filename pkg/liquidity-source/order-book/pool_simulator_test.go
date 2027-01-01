@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +19,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/swaplimit"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 var entityPool = entity.Pool{
@@ -32,6 +34,31 @@ var entityPool = entity.Pool{
 	},
 
 	Extra: "{\"l\":[null,[[0,0.9991504223059631],[500.2249999999999,0.9991504223059631],[3501.5749999999994,0.9991504223059631],[9504.274999999998,0.9991504223059628],[18508.324999999997,0.9991504223059632],[30513.725,0.9990275390775962],[45520.474999999984,0.9988769463564154],[63528.57499999998,0.998190713968263],[84538.025,0.9987006696901404],[108548.82500000001,0.9987006696901407]]]}",
+}
+
+// clear-rfq gas is measured, not the 68331 default; a missing gasByDex entry would silently under-cost it.
+func TestPoolSimulator_ClearRFQGas(t *testing.T) {
+	clearPool := entityPool
+	clearPool.Exchange = "clear-rfq"
+	poolSimulator, err := NewPoolSimulator(pool.FactoryParams{EntityPool: clearPool})
+	require.NoError(t, err)
+	assert.Equal(t, Gas{Base: 589176}, poolSimulator.Gas)
+}
+
+// Rave fills cost about half as much off ethereum, so its gas depends on the chain.
+func TestPoolSimulator_RaveGasByChain(t *testing.T) {
+	rave := entityPool
+	rave.Exchange = "pmm-20"
+	for chainID, gas := range map[valueobject.ChainID]int64{
+		valueobject.ChainIDEthereum:  674064,
+		valueobject.ChainIDBase:      367778,
+		valueobject.ChainIDBSC:       505886,
+		valueobject.ChainIDRobinhood: 407472,
+	} {
+		poolSimulator, err := NewPoolSimulator(pool.FactoryParams{EntityPool: rave, ChainID: chainID})
+		require.NoError(t, err)
+		assert.Equal(t, Gas{Base: gas}, poolSimulator.Gas, chainID)
+	}
 }
 
 func TestPoolSimulator_NewPool(t *testing.T) {
@@ -144,13 +171,13 @@ func TestPoolSimulator_GetAmountOut(t *testing.T) {
 
 			var limit pool.SwapLimit
 			if !errors.Is(tt.expectedErr, ErrNoSwapLimit) {
-				limit = swaplimit.NewInventory("pmm-1", poolSimulator.CalculateLimit())
+				limit = swaplimit.NewInventory("pmm-1", swaplimit.ToU256Balances(poolSimulator.CalculateLimit()))
 			}
 
 			params := pool.CalcAmountOutParams{
 				TokenAmountIn: pool.TokenAmount{Token: tt.tokenIn, Amount: tt.amountIn},
 				TokenOut:      tt.tokenOut,
-				Limit:         limit,
+				Limit:         pool.AsSwapLimitBig(limit),
 			}
 
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
@@ -171,6 +198,15 @@ func TestPoolSimulator_GetAmountOut(t *testing.T) {
 							tt.expectedAmountOut.String(),
 							result.TokenAmountOut.Amount.String())
 					}
+					native, err := poolSimulator.CalcAmtOut(pool.CalcAmtOutParams{
+						TokenAmountIn: pool.TokenAmt{Token: tt.tokenIn, Amount: *uint256.MustFromBig(tt.amountIn)},
+						TokenOut:      tt.tokenOut,
+						Limit:         limit,
+					})
+					require.NoError(t, err)
+					assert.Equal(t, result.TokenAmountOut.Amount.String(), native.TokenAmountOut.Amount.Dec(),
+						"native CalcAmtOut must match CalcAmountOut")
+					assert.Equal(t, result.Gas, native.Gas, "native gas must match")
 				}
 			}
 		})
@@ -249,7 +285,7 @@ func TestPoolSimulator_MultiSwap(t *testing.T) {
 			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entityPool})
 			require.NoError(t, err)
 
-			limit := swaplimit.NewInventory("pmm-1", sim.CalculateLimit())
+			limit := pool.AsSwapLimitBig(swaplimit.NewInventory("pmm-1", swaplimit.ToU256Balances(sim.CalculateLimit())))
 
 			var errSequential error
 			for range tt.numberOfSwaps {
@@ -271,7 +307,7 @@ func TestPoolSimulator_MultiSwap(t *testing.T) {
 					TokenAmountOut: pool.TokenAmount{},
 					Fee:            pool.TokenAmount{},
 					SwapInfo:       nil,
-					SwapLimit:      limit,
+					SwapLimitBig:   limit,
 				})
 			}
 
@@ -281,7 +317,7 @@ func TestPoolSimulator_MultiSwap(t *testing.T) {
 			sim2, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entityPool2})
 			require.NoError(t, err)
 
-			limit2 := swaplimit.NewInventory("pmm-1", sim2.CalculateLimit())
+			limit2 := pool.AsSwapLimitBig(swaplimit.NewInventory("pmm-1", swaplimit.ToU256Balances(sim2.CalculateLimit())))
 
 			totalAmount := new(big.Int).Mul(tt.amountPerSwap, big.NewInt(int64(tt.numberOfSwaps)))
 

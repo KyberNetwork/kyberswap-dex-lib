@@ -119,6 +119,20 @@ func (t *PoolSimulator) cachedD(xp []uint256.Int) (*uint256.Int, error) {
 	return &c.d, nil
 }
 
+// currentD sets D to D of xp at amp, taken from the cache when it holds both. Use it for the current reserves' xp
+// (D0 of the liquidity functions, virtual price); trial balances or another amp only miss the cache.
+func (t *PoolSimulator) currentD(xp []uint256.Int, amp *uint256.Int, D *uint256.Int) error {
+	if amp != nil && amp.Eq(&t.dCache.amp) {
+		if d, err := t.cachedD(xp); err != nil {
+			return err
+		} else if d != nil {
+			D.Set(d)
+			return nil
+		}
+	}
+	return t.getD(xp, amp, D)
+}
+
 // D invariant calculation in non-overflowing integer operations iteratively
 // - `D`: output
 func (t *PoolSimulator) getD(xp []uint256.Int, amp *uint256.Int, D *uint256.Int) error {
@@ -339,12 +353,14 @@ func (t *PoolSimulator) GetDyByX(
 	//   FEE_DENOMINATOR
 	// )
 	var dynamicFee, dyFee uint256.Int
-	t.DynamicFee(
+	if err := t.DynamicFee(
 		number.Div(number.SafeAdd(&xp[i], x), number.Number_2),
 		number.Div(number.SafeAdd(&xp[j], &y), number.Number_2),
 		t.Extra.SwapFee,
 		&dynamicFee,
-	)
+	); err != nil {
+		return err
+	}
 	dyFee.Div(
 		number.SafeMul(dy, &dynamicFee),
 		FeeDenominator,
@@ -394,12 +410,14 @@ func (t *PoolSimulator) GetDx(
 	dyWithFee := number.Add(number.Div(number.SafeMul(dy, &t.Extra.RateMultipliers[j]), Precision), number.Number_1)
 
 	var dynamicFee uint256.Int
-	t.DynamicFee(
+	if err := t.DynamicFee(
 		&xp[i],
 		&xp[j],
 		t.Extra.SwapFee,
 		&dynamicFee,
-	)
+	); err != nil {
+		return err
+	}
 
 	adminFee.Set(&dynamicFee)
 
@@ -436,32 +454,30 @@ func (t *PoolSimulator) GetDx(
 	return nil
 }
 
-func (t *PoolSimulator) DynamicFee(xpi *uint256.Int, xpj *uint256.Int, swapFee *uint256.Int, feeOutput *uint256.Int) {
+func (t *PoolSimulator) DynamicFee(xpi *uint256.Int, xpj *uint256.Int, swapFee *uint256.Int, feeOutput *uint256.Int) error {
 	_offpeg_fee_multiplier := t.Extra.OffpegFeeMultiplier
 	if _offpeg_fee_multiplier == nil || _offpeg_fee_multiplier.Cmp(FeeDenominator) <= 0 {
 		feeOutput.Set(swapFee)
-		return
+		return nil
 	}
 
 	// xps2: uint256 = (xpi + xpj) ** 2
 	sum := number.SafeAdd(xpi, xpj)
 	prod := number.SafeMul(xpi, xpj)
 	xps2 := number.SafeMul(sum, sum)
+	// (mult - FEE_DENOMINATOR) * 4 * prod can exceed 256 bits; the chain reverts, so return ErrOverflow.
+	var numerator uint256.Int
+	if _, overflow := numerator.MulOverflow(number.SafeMul(number.Sub(_offpeg_fee_multiplier, FeeDenominator), number.Number_4), prod); overflow {
+		return ErrOverflow
+	}
 	feeOutput.Div(
 		number.Mul(_offpeg_fee_multiplier, swapFee),
 		number.Add(
-			number.Div(
-				number.SafeMul(
-					number.SafeMul(
-						number.Sub(_offpeg_fee_multiplier, FeeDenominator),
-						number.Number_4,
-					),
-					prod,
-				), xps2,
-			),
+			number.Div(&numerator, xps2),
 			FeeDenominator,
 		),
 	)
+	return nil
 }
 
 // Calculate addition or reduction in token supply from a deposit or withdrawal
@@ -478,7 +494,7 @@ func (t *PoolSimulator) CalculateTokenAmountU256(
 	var xp = XpMem(t.Extra.RateMultipliers, t.Reserves)
 
 	// Initial invariant
-	err := t.getD(xp, a, &d0)
+	err := t.currentD(xp, a, &d0)
 	if err != nil {
 		return err
 	}
@@ -488,6 +504,10 @@ func (t *PoolSimulator) CalculateTokenAmountU256(
 		if deposit {
 			number.SafeAddZ(&t.Reserves[i], &amounts[i], &newBalances[i])
 		} else {
+			// Withdrawing more than the reserve is ErrNegativeResult, not a panic (same rule as D1 below).
+			if t.Reserves[i].Lt(&amounts[i]) {
+				return ErrNegativeResult
+			}
 			number.SafeSubZ(&t.Reserves[i], &amounts[i], &newBalances[i])
 		}
 	}
@@ -528,10 +548,16 @@ func (t *PoolSimulator) CalculateTokenAmountU256(
 			xs.Div(number.SafeMul(&t.Extra.RateMultipliers[i], &xs), Precision)
 
 			// _dynamic_fee_i = self._dynamic_fee(xs, ys, base_fee, fee_multiplier)
-			t.DynamicFee(&xs, &ys, baseFee, &_dynamic_fee_i)
+			if err := t.DynamicFee(&xs, &ys, baseFee, &_dynamic_fee_i); err != nil {
+				return err
+			}
 
 			// new_balances[i] -= _dynamic_fee_i * difference / FEE_DENOMINATOR
 			fee := number.Div(number.SafeMul(&_dynamic_fee_i, &difference), FeeDenominator)
+			// A fee larger than the new balance is ErrNegativeResult, not a panic (same rule as the withdraw check).
+			if newBalances[i].Lt(fee) {
+				return ErrNegativeResult
+			}
 			number.SafeSubZ(&newBalances[i], fee, &newBalances[i])
 
 			// record fee so we can update balance later
@@ -573,13 +599,19 @@ func (t *PoolSimulator) CalculateWithdrawOneCoinU256(tokenAmount *uint256.Int, i
 	// * Get current D
 	// * Solve Eqn against y_i for D - _token_amount
 	var D0, D1, newY, newYD uint256.Int
-	err := t.getD(xp, amp, &D0)
+	err := t.currentD(xp, amp, &D0)
 	if err != nil {
 		return err
 	}
 	var totalSupply = &t.LpSupply
 	// D1: uint256 = D0 - _burn_amount * D0 / total_supply
-	number.SafeSubZ(&D0, number.Div(number.SafeMul(tokenAmount, &D0), totalSupply), &D1)
+	// A negative D1 is ErrNegativeResult (decision D): legacy computed it in signed math, uint256 cannot hold it.
+	var burnD0 uint256.Int
+	burnD0.Div(number.SafeMul(tokenAmount, &D0), totalSupply)
+	if D0.Lt(&burnD0) {
+		return ErrNegativeResult
+	}
+	number.SafeSubZ(&D0, &burnD0, &D1)
 	err = t.getYD(amp, i, xp, &D1, &newY)
 	if err != nil {
 		return err
@@ -608,7 +640,9 @@ func (t *PoolSimulator) CalculateWithdrawOneCoinU256(tokenAmount *uint256.Int, i
 		}
 
 		// dynamic_fee = self._dynamic_fee(xavg, ys, base_fee)
-		t.DynamicFee(&xavg, ys, baseFee, &dynamicFee)
+		if err := t.DynamicFee(&xavg, ys, baseFee, &dynamicFee); err != nil {
+			return err
+		}
 
 		// xp_reduced[j] = xp_j - unsafe_div(dynamic_fee * dx_expected, FEE_DENOMINATOR)
 		number.SafeSubZ(&xp[j], number.Div(number.SafeMul(&dynamicFee, &dxExpected), FeeDenominator), &xpReduced[j])
@@ -700,7 +734,6 @@ func (t *PoolSimulator) ApplyRemoveLiquidityOneCoinU256(i int, tokenAmount, dy, 
 		&t.Reserves[i],
 		number.SafeAdd(dy, number.Div(number.SafeMul(dyFee, t.Extra.AdminFee), FeeDenominator)),
 		&t.Reserves[i])
-	number.FillBig(&t.Reserves[i], t.Info.Reserves[i]) // always sync back update to t.Info, will be removed later
 	t.LpSupply.Sub(&t.LpSupply, tokenAmount)
 	t.cacheD()
 	return nil
@@ -710,7 +743,6 @@ func (t *PoolSimulator) ApplyAddLiquidity(amounts, feeAmounts []uint256.Int, min
 	for i := 0; i < t.NumTokens; i++ {
 		number.SafeAddZ(&t.Reserves[i], &amounts[i], &t.Reserves[i])
 		number.SafeSubZ(&t.Reserves[i], &feeAmounts[i], &t.Reserves[i])
-		number.FillBig(&t.Reserves[i], t.Info.Reserves[i]) // always sync back update to t.Info, will be removed later
 	}
 
 	t.LpSupply.Add(&t.LpSupply, mintAmount)
@@ -722,7 +754,7 @@ func (t *PoolSimulator) ApplyAddLiquidity(amounts, feeAmounts []uint256.Int, min
 func (t *PoolSimulator) GetVirtualPriceU256(vPrice *uint256.Int, D *uint256.Int) error {
 	var xp = XpMem(t.Extra.RateMultipliers, t.Reserves)
 	var A = t._A()
-	var err = t.getD(xp, A, D)
+	var err = t.currentD(xp, A, D)
 	if err != nil {
 		return err
 	}

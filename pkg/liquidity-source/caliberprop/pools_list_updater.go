@@ -3,6 +3,7 @@ package caliberprop
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/big"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poollist "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/list"
@@ -22,20 +24,68 @@ import (
 type PoolsListUpdater struct {
 	config       *Config
 	ethrpcClient *ethrpc.Client
+	addresses    []string
 }
 
-var _ = poollist.RegisterFactoryCE(DexType, NewPoolsListUpdater)
+var _ = poollist.RegisterFactoryCE1(DexType, NewPoolsListUpdater)
 
-func NewPoolsListUpdater(cfg *Config, client *ethrpc.Client) *PoolsListUpdater {
-	return &PoolsListUpdater{config: cfg, ethrpcClient: client}
+func NewPoolsListUpdater(cfg *Config, client *ethrpc.Client) (*PoolsListUpdater, error) {
+	addresses := lo.Compact(append([]string{cfg.Address}, cfg.Addresses...))
+	if len(addresses) == 0 {
+		return nil, errors.New("caliber-prop: no contract address configured")
+	}
+	for _, address := range addresses {
+		if !common.IsHexAddress(address) {
+			return nil, fmt.Errorf("caliber-prop: invalid contract address %q", address)
+		}
+	}
+	addresses = lo.UniqBy(addresses, common.HexToAddress)
+	return &PoolsListUpdater{config: cfg, ethrpcClient: client, addresses: addresses}, nil
 }
 
 func (l *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte) ([]entity.Pool, []byte, error) {
-	address := l.config.Address
-	var start uint16
-	if len(metadataBytes) == 2 { // max 1000 pairs
-		start = binary.BigEndian.Uint16(metadataBytes)
+	offsets, err := l.decodeOffsets(metadataBytes)
+	if err != nil {
+		return nil, nil, err
 	}
+
+	var pools []entity.Pool
+	for _, address := range l.addresses {
+		addr := common.HexToAddress(address)
+		key := hexutil.Encode(addr[:])
+		newPools, err := l.listPools(ctx, address, offsets[key])
+		if err != nil {
+			return nil, nil, fmt.Errorf("list pools of %s: %w", address, err)
+		}
+		pools = append(pools, newPools...)
+		offsets[key] += uint16(len(newPools))
+	}
+
+	metadataBytes, err = json.Marshal(offsets)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pools, metadataBytes, nil
+}
+
+// decodeOffsets returns the listed pair count per contract. A 2-byte cursor is the former
+// single-address format and belongs to the first address.
+func (l *PoolsListUpdater) decodeOffsets(metadataBytes []byte) (map[string]uint16, error) {
+	offsets := make(map[string]uint16, len(l.addresses))
+	switch len(metadataBytes) {
+	case 0:
+	case 2:
+		addr := common.HexToAddress(l.addresses[0])
+		offsets[hexutil.Encode(addr[:])] = binary.BigEndian.Uint16(metadataBytes)
+	default:
+		if err := json.Unmarshal(metadataBytes, &offsets); err != nil {
+			return nil, fmt.Errorf("unmarshal metadata: %w", err)
+		}
+	}
+	return offsets, nil
+}
+
+func (l *PoolsListUpdater) listPools(ctx context.Context, address string, start uint16) ([]entity.Pool, error) {
 	var pairIds []common.Hash
 	if _, err := l.ethrpcClient.NewRequest().SetContext(ctx).AddCall(&ethrpc.Call{
 		ABI:    caliberABI,
@@ -43,17 +93,17 @@ func (l *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		Method: methodGetAllPairIds,
 		Params: []any{big.NewInt(int64(start)), maxFetchPairCount},
 	}, []any{&pairIds}).Call(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	addr := common.HexToAddress(address)
 	tokenPairs, err := l.fetchPairs(ctx, addr, pairIds)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	staticExtra, err := json.Marshal(StaticExtra{Address: address})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	pools := make([]entity.Pool, 0, len(pairIds))
 	for i, pairId := range pairIds {
@@ -81,8 +131,7 @@ func (l *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		})
 	}
 
-	metadataBytes = binary.BigEndian.AppendUint16(metadataBytes[:0], start+uint16(len(pairIds)))
-	return pools, metadataBytes, nil
+	return pools, nil
 }
 
 func (l *PoolsListUpdater) fetchPairs(ctx context.Context, address common.Address,

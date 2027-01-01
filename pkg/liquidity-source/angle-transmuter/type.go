@@ -44,12 +44,19 @@ type (
 	TransmuterState struct {
 		Collaterals           map[string]CollateralState `json:"collaterals,omitempty"`
 		TotalStablecoinIssued *uint256.Int               `json:"totalStablecoinIssued,omitempty"`
+		Normalizer            *uint256.Int               `json:"normalizer,omitempty"`
+		NormalizedStables     *uint256.Int               `json:"normalizedStables,omitempty"`
+		// IsAngle marks deployments whose normalizer lives in Angle's TransmuterStorage slot:
+		// Angle's Swapper has no CannotBurnAllStableIssued guard (burning exactly all issued is
+		// allowed) and its hard-cap check prices the mint output denormalized, unlike Parallel's.
+		IsAngle bool `json:"isAngle,omitempty"`
 	}
 
 	CollateralState struct {
 		IsManaged                 bool         `json:"isManaged"`
 		IsMintLive                bool         `json:"isMintLive"`
 		IsBurnLive                bool         `json:"isBurnLive"`
+		OnlyWhitelisted           bool         `json:"onlyWhitelisted,omitempty"`
 		Balance                   *uint256.Int `json:"balance"`
 		NormalizedStables         *uint256.Int `json:"normalizedStables"`
 		Fees                      Fees         `json:"fees"`

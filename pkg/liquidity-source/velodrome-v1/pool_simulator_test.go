@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 
@@ -358,6 +359,8 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					Amount: bignumber.NewBig10("33762029")},
 				Fee: poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 					Amount: bignumber.NewBig10("16881")},
+				SwapInfo: poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
+					Amount: bignumber.NewBig10("16881")}},
 			},
 			expectedReserves: []*uint256.Int{uint256.MustFromDecimal("31213381009513059821"),
 				uint256.MustFromDecimal("63540472511")},
@@ -390,6 +393,8 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					Amount: bignumber.NewBig10("3655170221820867")},
 				Fee: poolpkg.TokenAmount{Token: "0x4200000000000000000000000000000000000006",
 					Amount: bignumber.NewBig10("1827585110910")},
+				SwapInfo: poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x4200000000000000000000000000000000000006",
+					Amount: bignumber.NewBig10("1827585110910")}},
 			},
 			expectedReserves: []*uint256.Int{uint256.MustFromDecimal("31224008122087593110"),
 				uint256.MustFromDecimal("63518846467")},
@@ -420,6 +425,8 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					Amount: bignumber.NewBig10("36283954")},
 				Fee: poolpkg.TokenAmount{Token: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58",
 					Amount: bignumber.NewBig10("18141")},
+				SwapInfo: poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58",
+					Amount: bignumber.NewBig10("18141")}},
 			},
 			expectedReserves: []*uint256.Int{uint256.MustFromDecimal("2015819715"),
 				uint256.MustFromDecimal("1741283234")},
@@ -450,6 +457,8 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 					Amount: bignumber.NewBig10("302268108")},
 				Fee: poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
 					Amount: bignumber.NewBig10("151134")},
+				SwapInfo: poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607",
+					Amount: bignumber.NewBig10("151134")}},
 			},
 			expectedReserves: []*uint256.Int{uint256.MustFromDecimal("6412990622"),
 				uint256.MustFromDecimal("6349217936")},
@@ -558,12 +567,23 @@ func TestPoolSimulator_AeroV2OnChain(t *testing.T) {
 		{volatile, tkB, usd6, "400000000000000000000000", "754294615042"},
 	}
 	for _, tc := range cases {
-		sim, err := NewPoolSimulator(tc.pool)
+		// the same pool with balanceOf(pair) equal to the reserves must quote the on-chain getAmountOut too
+		withBalances := tc.pool
+		var extra PoolExtra
+		assert.NoError(t, json.Unmarshal([]byte(tc.pool.Extra), &extra))
+		extra.Balance0, extra.Balance1 = bignumber.NewBig10(tc.pool.Reserves[0]), bignumber.NewBig10(tc.pool.Reserves[1])
+		extraBytes, err := json.Marshal(extra)
 		assert.NoError(t, err)
-		res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
-			TokenAmountIn: poolpkg.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.amountIn)}, TokenOut: tc.out})
-		if assert.NoError(t, err, tc.pool.Exchange+" "+tc.amountIn) {
-			assert.Equal(t, tc.expectOut, res.TokenAmountOut.Amount.String(), tc.pool.Exchange+" "+tc.amountIn)
+		withBalances.Extra = string(extraBytes)
+
+		for _, p := range []entity.Pool{tc.pool, withBalances} {
+			sim, err := NewPoolSimulator(p)
+			assert.NoError(t, err)
+			res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
+				TokenAmountIn: poolpkg.TokenAmount{Token: tc.in, Amount: bignumber.NewBig10(tc.amountIn)}, TokenOut: tc.out})
+			if assert.NoError(t, err, tc.pool.Exchange+" "+tc.amountIn) {
+				assert.Equal(t, tc.expectOut, res.TokenAmountOut.Amount.String(), tc.pool.Exchange+" "+tc.amountIn)
+			}
 		}
 	}
 }

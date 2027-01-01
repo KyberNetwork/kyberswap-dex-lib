@@ -10,4 +10,6 @@ var (
 	ErrInvalidLiquidity  = errors.New("invalid liquidity")
 	ErrInvalidDeltaOut   = errors.New("invalid delta out") // L
 	ErrEmptyBins         = errors.New("maverick pool has no bin")
+
+	ErrInsufficientBalance = errors.New("amount out exceeds pool balance")
 )

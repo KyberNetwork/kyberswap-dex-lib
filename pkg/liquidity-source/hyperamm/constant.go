@@ -33,4 +33,6 @@ var (
 	ErrInsufficientReserve = errors.New("hyperamm: insufficient reserve")
 	ErrZeroFairPrice       = errors.New("hyperamm: zero fair price")
 	ErrStale               = errors.New("hyperamm: pool state is stale")
+	ErrFeeCurveIncomplete  = errors.New("hyperamm: fee curve incomplete")
+	ErrZeroDecimals        = errors.New("hyperamm: token decimals is zero")
 )

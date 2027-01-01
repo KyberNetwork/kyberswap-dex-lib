@@ -49,6 +49,8 @@ const (
 	ChainIDRobinhood       ChainID = 4663
 	ChainIDElysium         ChainID = 99901
 	ChainIDArc             ChainID = 5042
+	ChainIDFraxtal         ChainID = 252
+	ChainIDInk             ChainID = 57073
 
 	// ChainIDSolana is currently used in case of store price to db, that we should transform token addr into lowercase or not.
 	ChainIDSolana ChainID = 0
@@ -97,6 +99,8 @@ var ChainNameMap = map[ChainID]string{
 	ChainIDRobinhood:       "robinhood",
 	ChainIDElysium:         "elysium",
 	ChainIDArc:             "arc",
+	ChainIDFraxtal:         "fraxtal",
+	ChainIDInk:             "ink",
 
 	ChainIDSolana: "solana",
 }

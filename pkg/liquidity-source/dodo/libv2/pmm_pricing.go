@@ -173,6 +173,19 @@ func _RAboveSellQuoteToken(state PMMState, payQuoteAmount *uint256.Int) *uint256
 
 // ============ Helper functions ============
 
+// AdjustedState returns a copy of state with its target adjusted by AdjustedTarget, or nil when the adjustment
+// fails (its safe math panics). The adjustment depends on the state alone, so a simulator can compute it once per
+// state instead of once per quote.
+func AdjustedState(state PMMState) (adjusted *PMMState) {
+	defer func() {
+		if recover() != nil {
+			adjusted = nil
+		}
+	}()
+	AdjustedTarget(&state)
+	return &state
+}
+
 // AdjustedTarget https://github.com/DODOEX/contractV2/blob/c58c067c4038437610a9cc8aef8f8025e2af4f63/contracts/lib/PMMPricing.sol#L226
 func AdjustedTarget(state *PMMState) {
 	switch state.R {

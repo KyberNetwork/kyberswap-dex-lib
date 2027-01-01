@@ -1,6 +1,7 @@
 package integral
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -11,7 +12,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/algebra/integral/abis"
-	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
@@ -56,6 +56,19 @@ func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error
 	}
 }
 
+// DecodePoolAddressesFromFactoryLog files a factory log under the pool it creates, so the same
+// message also reads the new pool's state. Without it the log is filed under the factory.
+func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, event ethtypes.Log) ([]string, error) {
+	if len(event.Topics) == 0 || !f.IsEventSupported(event.Topics[0]) {
+		return nil, nil
+	}
+	p, err := f.DecodePoolCreated(event)
+	if err != nil {
+		return nil, err
+	}
+	return []string{p.Address}, nil
+}
+
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	_, ok := f.poolCreatedEventIds[event]
 	return ok
@@ -76,8 +89,8 @@ func (f *PoolFactory) newPool(p *abis.FactoryPool, blockNbr uint64) (*entity.Poo
 		"0", "0",
 	}
 
-	staticExtraBytes, err := json.Marshal(uniswapv3.StaticExtra{
-		PoolId: poolAddress,
+	staticExtraBytes, err := json.Marshal(StaticExtra{
+		UseBasePluginV2: f.config.UseBasePluginV2,
 	})
 	if err != nil {
 		return nil, err
@@ -110,8 +123,8 @@ func (f *PoolFactory) newCustomPool(p *abis.FactoryCustomPool, blockNbr uint64) 
 		"0", "0",
 	}
 
-	staticExtraBytes, err := json.Marshal(uniswapv3.StaticExtra{
-		PoolId: poolAddress,
+	staticExtraBytes, err := json.Marshal(StaticExtra{
+		UseBasePluginV2: f.config.UseBasePluginV2,
 	})
 	if err != nil {
 		return nil, err

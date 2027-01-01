@@ -1,16 +1,15 @@
 package algebrav1
 
 import (
+	"context"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
-	"github.com/goccy/go-json"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/algebra/v1/abis"
-	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/poolfactory"
 )
 
@@ -39,6 +38,19 @@ func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error
 	return f.newPool(p, event.BlockNumber)
 }
 
+// DecodePoolAddressesFromFactoryLog files a factory log under the pool it creates, so the same
+// message also reads the new pool's state. Without it the log is filed under the factory.
+func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, event ethtypes.Log) ([]string, error) {
+	if len(event.Topics) == 0 || !f.IsEventSupported(event.Topics[0]) {
+		return nil, nil
+	}
+	p, err := f.DecodePoolCreated(event)
+	if err != nil {
+		return nil, err
+	}
+	return []string{p.Address}, nil
+}
+
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	_, ok := f.poolCreatedEventIds[event]
 	return ok
@@ -59,13 +71,6 @@ func (f *PoolFactory) newPool(p *abis.FactoryPool, blockNumber uint64) (*entity.
 		"0", "0",
 	}
 
-	staticExtraBytes, err := json.Marshal(uniswapv3.StaticExtra{
-		PoolId: poolAddress,
-	})
-	if err != nil {
-		return nil, err
-	}
-
 	return &entity.Pool{
 		Address:     poolAddress,
 		Exchange:    f.config.DexID,
@@ -73,7 +78,6 @@ func (f *PoolFactory) newPool(p *abis.FactoryPool, blockNumber uint64) (*entity.
 		Timestamp:   time.Now().Unix(),
 		Reserves:    reserves,
 		Tokens:      []*entity.PoolToken{&token0, &token1},
-		StaticExtra: string(staticExtraBytes),
 		BlockNumber: blockNumber,
 	}, nil
 }

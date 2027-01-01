@@ -17,6 +17,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -27,9 +28,7 @@ const machimaFactory = "0xADd30837a707cCE4567eEa2C27d0617270d54C75"
 // tax, zero reserves — and only later calls GetNewPoolState with the pool's own logs. So the check
 // that matters is whether that second step turns the bare record into something quotable.
 func TestEventCreatedPoolIsUsable(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping fork test in short mode")
-	}
+	test.SkipCI(t)
 	rpcURL := os.Getenv("BASE_RPC_URL")
 	if rpcURL == "" {
 		t.Skip("BASE_RPC_URL not set")
@@ -159,9 +158,7 @@ func toEthLogs(logs []ethtypes.Log) []ethtypes.Log { return logs }
 // Mint is processed. That refresh must not error (it would mark the pool failed and spam logs) and
 // must leave the pool merely un-routable, not corrupt.
 func TestEventCreatedPoolBeforeItsMint(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping fork test in short mode")
-	}
+	test.SkipCI(t)
 	rpcURL := os.Getenv("BASE_RPC_URL")
 	if rpcURL == "" {
 		t.Skip("BASE_RPC_URL not set")

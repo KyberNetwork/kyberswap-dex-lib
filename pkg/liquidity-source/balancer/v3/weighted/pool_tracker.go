@@ -81,6 +81,12 @@ func (t *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
+	minTokenBalances, err := ResolveMinTokenBalances(p.Extra, res.Version, res.MinTokenBalances)
+	if err != nil {
+		l.WithFields(klog.Fields{"error": err}).Error("failed to resolve weighted pool version")
+		return p, err
+	}
+
 	extra := Extra{Extra: &shared.Extra{}}
 	extra.EnableHookAdjustedAmounts = res.HooksConfigData.EnableHookAdjustedAmounts
 	extra.ShouldCallComputeDynamicSwapFee = res.HooksConfigData.ShouldCallComputeDynamicSwapFee
@@ -93,6 +99,7 @@ func (t *PoolTracker) getNewPoolState(
 	extra.TokenRates = shared.FromBigs(res.PoolData.TokenRates)
 	extra.Buffers = res.Buffers()
 	extra.NormalizedWeights = shared.FromBigs(res.NormalizedWeights)
+	extra.MinTokenBalances = minTokenBalances
 
 	extraBytes, err := json.Marshal(extra)
 	if err != nil {
@@ -104,7 +111,7 @@ func (t *PoolTracker) getNewPoolState(
 	p.Extra = string(extraBytes)
 	p.Timestamp = time.Now().Unix()
 
-	if res.IsPoolDisabled || !shared.IsHookSupported(staticExtra.HookType) {
+	if res.IsPoolDisabled || !shared.IsHookSupported(staticExtra.HookType) || staticExtra.HasUnreviewedRateProvider {
 		// set all reserves to 0 to disable pool
 		p.Reserves = lo.Map(p.Reserves, func(_ string, _ int) string { return "0" })
 	} else {
@@ -160,7 +167,15 @@ func (t *PoolTracker) queryRPCData(ctx context.Context, p *entity.Pool, staticEx
 		ABI:    PoolABI,
 		Target: poolAddress,
 		Method: PoolMethodGetNormalizedWeights,
-	}, []any{&rpcRes.NormalizedWeights})
+	}, []any{&rpcRes.NormalizedWeights}).AddCall(&ethrpc.Call{
+		ABI:    PoolABI,
+		Target: poolAddress,
+		Method: PoolMethodVersion,
+	}, []any{&rpcRes.Version}).AddCall(&ethrpc.Call{
+		ABI:    PoolABI,
+		Target: poolAddress,
+		Method: PoolMethodGetMinTokenBalances,
+	}, []any{&rpcRes.MinTokenBalances})
 	rpcRes.Buffers = shared.GetBufferTokens(func(c *ethrpc.Call, o []any) { req.AddCall(c, o) }, t.config.ChainID, t.config.DexID, staticExtra.BufferTokens)
 
 	res, err := req.TryBlockAndAggregate()

@@ -1,6 +1,7 @@
 package velodromev2
 
 import (
+	"context"
 	"fmt"
 	"math/big"
 	"testing"
@@ -137,7 +138,7 @@ func TestPoolSimulator_getAmountOut(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := testutil.MustConcurrentSafe(t, func() (*poolpkg.CalcAmountOutResult, error) {
-				return tc.poolSimulator.CalcAmountOut(poolpkg.CalcAmountOutParams{TokenAmountIn: tc.tokenAmountIn, TokenOut: tc.tokenOut})
+				return poolpkg.DefaultCalcAmtOut(context.Background(), tc.poolSimulator, tc.tokenAmountIn, tc.tokenOut, nil)
 			})
 
 			if tc.expectedAmountOut != nil {
@@ -252,6 +253,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x7F5c764cBc14f9669B88837ca1490cCa17c31607", Amount: bignumber.NewBig10("243341685")},
 				TokenAmountIn:  poolpkg.TokenAmount{Token: "0x9560e827aF36c94D2Ac33a39bCE1Fe78631088Db", Amount: bignumber.NewBig10("4843761042147587964077")},
 				Fee:            poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("337620")},
+				SwapInfo:       poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("337620")}},
 			},
 			expectedReserves: []*big.Int{bignumber.NewBig10("2458001241841"), bignumber.NewBig10("48442454182518027228401219")},
 		},
@@ -276,6 +278,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x9560e827aF36c94D2Ac33a39bCE1Fe78631088Db", Amount: bignumber.NewBig10("658590483453928603087")},
 				TokenAmountIn:  poolpkg.TokenAmount{Token: "0x7F5c764cBc14f9669B88837ca1490cCa17c31607", Amount: bignumber.NewBig10("33762029")},
 				Fee:            poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("337620")},
+				SwapInfo:       poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("337620")}},
 			},
 			expectedReserves: []*big.Int{bignumber.NewBig10("2458278007935"), bignumber.NewBig10("48436951830992425712171675")},
 		},
@@ -300,6 +303,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x3e29d3a9316dab217754d13b28646b76607c5f04", Amount: bignumber.NewBig10("8040168956751976")},
 				TokenAmountIn:  poolpkg.TokenAmount{Token: "0x6806411765af15bddd26f8f544a34cc40cb9838b", Amount: bignumber.NewBig10("7070085324939016")},
 				Fee:            poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("3535042662469")},
+				SwapInfo:       poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("3535042662469")}},
 			},
 			expectedReserves: []*big.Int{bignumber.NewBig10("165355462722213136438"), bignumber.NewBig10("70714386564557132793")},
 		},
@@ -324,6 +328,7 @@ func TestPoolSimulator_UpdateBalance(t *testing.T) {
 				TokenAmountOut: poolpkg.TokenAmount{Token: "0x6806411765af15bddd26f8f544a34cc40cb9838b", Amount: bignumber.NewBig10("6210478971090850")},
 				TokenAmountIn:  poolpkg.TokenAmount{Token: "0x3e29d3a9316dab217754d13b28646b76607c5f04", Amount: bignumber.NewBig10("7070085324939016")},
 				Fee:            poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("3535042662469")},
+				SwapInfo:       poolpkg.FeeSwapInfo{Fee: &poolpkg.TokenAmount{Token: "0x7f5c764cbc14f9669b88837ca1490cca17c31607", Amount: bignumber.NewBig10("3535042662469")}},
 			},
 			expectedReserves: []*big.Int{bignumber.NewBig10("165370569441452164961"), bignumber.NewBig10("70701109535303765396")},
 		},

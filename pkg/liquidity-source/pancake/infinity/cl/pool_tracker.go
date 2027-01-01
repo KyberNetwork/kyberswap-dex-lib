@@ -21,11 +21,11 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/shared"
-	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/ephemeral"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 	graphqlpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/graphql"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/metrics"
@@ -39,6 +39,7 @@ type PoolTracker struct {
 	config        *Config
 	ethrpcClient  *ethrpc.Client
 	graphqlClient *graphqlpkg.Client
+	lensGuard     *ephemeral.Guard
 }
 
 var poolFilterer = lo.Must(abi.NewPancakeInfinityPoolManagerFilterer(common.Address{}, nil))
@@ -52,7 +53,26 @@ func NewPoolTracker(
 		config:        config,
 		ethrpcClient:  ethrpcClient,
 		graphqlClient: graphqlClient,
+		lensGuard:     ephemeral.NewGuard(config.LensGuard),
 	}
+}
+
+var _ poolpkg.IPoolTrackerWithSchedule = (*PoolTracker)(nil)
+
+// NextUpdateAt returns the unix time the hook wants the pool updated again, or 0. No RPC.
+func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
+	var staticExtra StaticExtra
+	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
+		return 0
+	}
+	cfg := *t.config
+	cfg.StableHookFactories = nil // keep GetHook from classifying stable hooks on-chain
+	hookParam := &HookParam{Cfg: &cfg, RpcClient: t.ethrpcClient, Pool: &p}
+	hook, _ := GetHook(staticExtra.HooksAddress, hookParam)
+	if h, ok := hook.(HookWithSchedule); ok {
+		return h.NextTrackAt(hookParam)
+	}
+	return 0
 }
 
 // fetchOnchainState fetches liquidity/slot0 via RPC and constructs the hook.
@@ -80,7 +100,7 @@ func (t *PoolTracker) fetchOnchainState(
 	hookParam := &HookParam{Cfg: t.config, RpcClient: t.ethrpcClient, Pool: p, BlockNumber: bBlockNumber}
 	hook, _ := GetHook(hookAddress, hookParam)
 
-	if _, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(bBlockNumber).AddCall(&ethrpc.Call{
+	res, err := t.ethrpcClient.NewRequest().SetContext(ctx).SetBlockNumber(bBlockNumber).AddCall(&ethrpc.Call{
 		ABI:    shared.CLPoolManagerABI,
 		Target: t.config.CLPoolManagerAddress,
 		Method: shared.CLPoolManagerMethodGetLiquidity,
@@ -90,13 +110,23 @@ func (t *PoolTracker) fetchOnchainState(
 		Target: t.config.CLPoolManagerAddress,
 		Method: shared.CLPoolManagerMethodGetSlot0,
 		Params: []any{common.HexToHash(p.Address)},
-	}, []any{&result.Slot0}).Aggregate(); err != nil {
+	}, []any{&result.Slot0}).Aggregate()
+	if err != nil {
 		return result, hook, hookParam, err
+	}
+	if res.BlockNumber != nil && res.BlockNumber.IsUint64() && res.BlockNumber.Sign() > 0 {
+		result.StateBlock = res.BlockNumber.Uint64()
+		// With no block asked for, the hook reads below get the block of the state read above. A hook
+		// that does not pass HookParam.BlockNumber to its own calls still reads at latest.
+		if blockNumber == 0 {
+			hookParam.BlockNumber = res.BlockNumber
+		}
 	}
 
 	protocolFee, lpFee := uint64(result.Slot0.ProtocolFee&_MASK12), uint64(result.Slot0.LpFee)
 	if shared.IsDynamicFee(staticExtra.Fee) {
 		lpFee = uint64(hook.GetDynamicFee(ctx, hookParam, uint32(lpFee)))
+		result.Slot0.LpFee = uint32(lpFee) // the LP fee Extra.pF combines the protocol fee with
 	}
 	// https://github.com/pancakeswap/infinity-core/blob/6d0b5ee/src/libraries/ProtocolFeeLibrary.sol#L52
 	result.SwapFee = uint32(protocolFee + lpFee - (protocolFee * lpFee / 1_000_000))
@@ -115,26 +145,55 @@ func (t *PoolTracker) fetchOnchainState(
 // estimate when the hook has a more accurate source.
 func (t *PoolTracker) resolveHookState(
 	ctx context.Context, hook Hook, hookParam *HookParam, result *FetchRPCResult, ticks []Tick,
-) error {
+) ([]Tick, error) {
 	reserve0, reserve1 := uniswapv4.EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
 	hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
 
+	// Track reads this update's state (auto-calibration quotes it against the no-fee simulator),
+	// with the hook state of the last update.
+	hookParam.Pool.SwapFee = float64(result.SwapFee)
+	var prior Extra
+	if hookParam.Pool.Extra != "" {
+		_ = json.Unmarshal([]byte(hookParam.Pool.Extra), &prior)
+	}
+	extra := result.toExtra(ticks, 0)
+	extra.HookExtra = prior.HookExtra
+	if extraBytes, err := json.Marshal(extra); err == nil {
+		hookParam.Pool.Extra = string(extraBytes)
+	}
+
 	var err error
 	if result.HookExtra, err = hook.Track(ctx, hookParam); err != nil {
-		return err
+		return nil, err
 	}
 	hookParam.Pool.Exchange = hook.GetExchange()
+	if h, ok := hook.(HookWithTicks); ok {
+		result.Liquidity, ticks = h.Ticks(int(result.Slot0.Tick.Int64()))
+		reserve0, reserve1 = uniswapv4.EstimateReservesFromTicks(result.Slot0.SqrtPriceX96, ticks)
+		hookParam.Pool.Reserves = entity.PoolReserves{reserve0.String(), reserve1.String()}
+	}
 
 	hookParam.HookExtra = result.HookExtra
 	hookReserves, err := hook.GetReserves(ctx, hookParam)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if hookReserves != nil {
 		hookParam.Pool.Reserves = hookReserves
 	}
 	result.Reserves = rescaleNativeReserves(valueobject.ChainID(hookParam.Cfg.ChainID), hookParam.Pool)
-	return nil
+	return ticks, nil
+}
+
+// hookOwnsTicks reports whether the pool's hook is a HookWithTicks, so the PoolManager's ticks are never read.
+func (t *PoolTracker) hookOwnsTicks(p entity.Pool) bool {
+	var staticExtra StaticExtra
+	if err := json.Unmarshal([]byte(p.StaticExtra), &staticExtra); err != nil {
+		return false
+	}
+	hook, _ := GetHook(staticExtra.HooksAddress, &HookParam{Cfg: t.config, Pool: &p})
+	_, ok := hook.(HookWithTicks)
+	return ok
 }
 
 // rescaleNativeReserves converts a native-flagged reserve from its real on-chain decimals to
@@ -167,6 +226,40 @@ func (t *PoolTracker) BootstrapPoolState(
 	})
 
 	l.Info("Start getting new state of pancake-infinity-cl pool")
+
+	if t.hookOwnsTicks(p) {
+		return t.GetNewPoolState(ctx, p, param)
+	}
+
+	if t.config.UseLens {
+		lensPool, _, err := t.bootstrapFromLens(ctx, p, param, nil, l)
+		if err == nil {
+			return lensPool, nil
+		}
+		// A node that cannot serve a lens read at all, as one ignoring a pinned block (HyperEVM's)
+		// does for a read across blocks, has the pool bootstrapped without the lens rather than left
+		// unsaved; any other failure is the bootstrap's own, to be tried again.
+		if !ephemeral.Unreadable(err) {
+			return lensPool, err
+		}
+		l.WithFields(logger.Fields{"error": err}).Warn("failed to bootstrap the pool through the lens, bootstrapping it without")
+		return t.bootstrapWithoutLens(ctx, p, param)
+	}
+
+	return t.bootstrapPool(ctx, p, param)
+}
+
+// bootstrapPool reads the pool's state without the lens. FetchPoolTicks reads its ticks again at
+// the block of that state, unless the lens is on.
+func (t *PoolTracker) bootstrapPool(
+	ctx context.Context,
+	p entity.Pool,
+	param poolpkg.GetNewPoolStateParams,
+) (entity.Pool, error) {
+	l := logger.WithFields(logger.Fields{
+		"poolAddress": p.Address,
+		"dexID":       t.config.DexID,
+	})
 
 	var (
 		rpcData   *FetchRPCResult
@@ -231,23 +324,95 @@ func (t *PoolTracker) BootstrapPoolState(
 		ticks = append(ticks, tick)
 	}
 
-	if err := t.resolveHookState(ctx, hook, hookParam, rpcData, ticks); err != nil {
+	return t.withState(ctx, p, rpcData, hook, hookParam, ticks, param, 0, l)
+}
+
+// bootstrapWithoutLens bootstraps the pool without the lens and reads its ticks again at the block
+// of its state, as FetchPoolTicks does when the lens is off: with the lens on, FetchPoolTicks
+// leaves them as they are.
+func (t *PoolTracker) bootstrapWithoutLens(ctx context.Context, p entity.Pool,
+	param poolpkg.GetNewPoolStateParams) (entity.Pool, error) {
+	p, err := t.bootstrapPool(ctx, p, param)
+	if err != nil {
+		return p, err
+	}
+	return t.refetchTicks(ctx, p)
+}
+
+var _ poolpkg.IPoolTrackerWithBootstrap = (*PoolTracker)(nil)
+
+// NextBootstrapAt is when the guard would take the lens read of a pool still without state, its read
+// declined or failed: it may see no log for a long time, and only an update gives it its state.
+// 0 for a pool with its state, or with the lens off.
+func (t *PoolTracker) NextBootstrapAt(p entity.Pool) int64 {
+	if t.config.UseLens && !tickspkg.HasState(p) {
+		return t.lensGuard.ReadyAt(p.Address, time.Now()).Unix()
+	}
+	return 0
+}
+
+var _ poolpkg.IPoolTrackerWithReset = (*PoolTracker)(nil)
+
+// ResetPoolState drops the pool's state for its next update to read it whole through the lens, at
+// a block no lower than block. Without the lens nothing can read it whole, and the pool is kept.
+func (t *PoolTracker) ResetPoolState(p entity.Pool, block uint64) (entity.Pool, bool) {
+	if !t.config.UseLens {
+		return p, false
+	}
+	return tickspkg.WithoutState(p, block), true
+}
+
+// bootstrapFromLens reads the pool's price, liquidity and ticks through the lens, then the rest of
+// its state, its fee and its hook's, at the same block. It returns the pool with the block the lens
+// read it at.
+func (t *PoolTracker) bootstrapFromLens(ctx context.Context, p entity.Pool, param poolpkg.GetNewPoolStateParams,
+	block *big.Int, l logger.Logger) (entity.Pool, uint64, error) {
+	snap, err := t.snapshot(ctx, p.Address, block)
+	if err != nil {
+		l.WithFields(logger.Fields{
+			"error": err,
+		}).Warn("failed to read pool through the lens")
+		return entity.Pool{}, 0, err
+	}
+
+	rpcData, hook, hookParam, err := t.fetchOnchainState(ctx, &p, snap.block)
+	if err != nil {
+		l.WithFields(logger.Fields{
+			"error": err,
+		}).Error("failed to fetch data from RPC")
+		return entity.Pool{}, 0, err
+	}
+	if rpcData.Liquidity.Cmp(snap.liquidity) != 0 || rpcData.Slot0.Tick.Int64() != int64(snap.tick) {
+		return entity.Pool{}, 0, fmt.Errorf("pool %s at block %d: RPC and lens disagree on liquidity or tick",
+			p.Address, snap.block)
+	}
+	// The stored spacing comes from the pool key the pool factory decoded, which the simulator steps
+	// ticks by; the lens read it from CLPoolManager's copy of the key.
+	if rpcData.TickSpacing != snap.tickSpacing {
+		return entity.Pool{}, 0, fmt.Errorf("pool %s: stored tick spacing %d, CLPoolManager's %d",
+			p.Address, rpcData.TickSpacing, snap.tickSpacing)
+	}
+
+	p, err = t.withState(ctx, p, rpcData, hook, hookParam, snap.ticks, param, snap.block, l)
+	return p, snap.block, err
+}
+
+// withState resolves the hook's state over the fetched state and ticks and writes them into p.
+// lensBlock is the block the lens read the state and ticks whole at, 0 when they came another way.
+func (t *PoolTracker) withState(ctx context.Context, p entity.Pool, rpcData *FetchRPCResult, hook Hook,
+	hookParam *HookParam, ticks []Tick, param poolpkg.GetNewPoolStateParams, lensBlock uint64,
+	l logger.Logger) (entity.Pool, error) {
+	ticks, err := t.resolveHookState(ctx, hook, hookParam, rpcData, ticks)
+	if err != nil {
 		l.WithFields(logger.Fields{
 			"error": err,
 		}).Error("failed to resolve hook state")
 		return entity.Pool{}, err
 	}
+	// The hook names the pool's exchange on the pool hookParam points at, the caller's, not p.
+	p.Exchange = hookParam.Pool.Exchange
 
-	extraBytes, err := json.Marshal(Extra{
-		Extra: &uniswapv3.Extra{
-			Liquidity:    rpcData.Liquidity,
-			TickSpacing:  rpcData.TickSpacing,
-			SqrtPriceX96: rpcData.Slot0.SqrtPriceX96,
-			Tick:         rpcData.Slot0.Tick,
-			Ticks:        ticks,
-		},
-		HookExtra: rpcData.HookExtra,
-	})
+	extraBytes, err := json.Marshal(rpcData.toExtra(ticks, lensBlock))
 	if err != nil {
 		l.WithFields(logger.Fields{
 			"error": err,
@@ -259,7 +424,7 @@ func (t *PoolTracker) BootstrapPoolState(
 	p.Timestamp = max(p.Timestamp, int64(lo.LastOrEmpty(param.Logs).BlockTimestamp))
 	p.Reserves = rpcData.Reserves
 	p.Extra = string(extraBytes)
-	p.BlockNumber = max(p.BlockNumber, lo.LastOrEmpty(param.Logs).BlockNumber)
+	p.BlockNumber = max(p.BlockNumber, lensBlock, lo.LastOrEmpty(param.Logs).BlockNumber)
 
 	l.Infof("Finish updating state of pool")
 	return p, nil
@@ -438,6 +603,22 @@ func transformTickRespToTick(tickResp ticklens.TickResp) (Tick, error) {
 }
 
 func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, param poolpkg.GetNewPoolStateParams) (entity.Pool, error) {
+	if t.hookOwnsTicks(p) {
+		return t.updateState(ctx, p, tickspkg.TicksBasedPool{}, param.Logs, param.BlockHeaders)
+	}
+
+	if t.config.UseLens && !tickspkg.HasState(p) {
+		l := logger.WithFields(logger.Fields{"address": p.Address, "exchange": p.Exchange})
+		return tickspkg.StateFromLens(ctx, t.lensGuard, p, param,
+			func(ctx context.Context, block *big.Int) (entity.Pool, uint64, error) {
+				return t.bootstrapFromLens(ctx, p, param, block, l)
+			},
+			func(ctx context.Context) (entity.Pool, error) {
+				return t.bootstrapWithoutLens(ctx, p, param)
+			},
+			l), nil
+	}
+
 	ticksBasedPool, err := t.newTicksBasedPool(ctx, p, param.Logs)
 	if err != nil {
 		logger.WithFields(logger.Fields{
@@ -467,17 +648,22 @@ func (t *PoolTracker) newTicksBasedPool(
 		}).Error("failed to transform entity pool to ticks based pool")
 		return ticksBasedPool, err
 	}
+	held := ticksBasedPool.Holds(logs, p.BlockNumber)
 
-	ticks, err := t.fetchTicksFromLogs(ctx, p.Address, logs)
+	// Ticks are read whole at the batch's block, never at one older than the pool's own: logs that
+	// arrive late, from a retry or a backfill of a gap, would otherwise put the ticks they touch back
+	// to their values at that older block, below a lens snapshot that already holds newer ones. A
+	// reorg is read at its own blocks (see tickspkg.ReadBlock).
+	blockNumber := tickspkg.ReadBlock(logs, held)
+	ticksBasedPool.BlockNumber = blockNumber
+
+	ticks, err := t.fetchTicksFromLogs(ctx, p.Address, logs, blockNumber)
 	if err != nil {
 		l.WithFields(logger.Fields{
 			"error": err,
 		}).Error("failed to FetchTicksFromLogs")
 		return ticksBasedPool, err
 	}
-
-	blockNumber := eth.GetBlockNumberFromLogs(logs)
-	ticksBasedPool.BlockNumber = blockNumber
 
 	if len(ticks) == 0 {
 		return ticksBasedPool, nil
@@ -492,6 +678,21 @@ func (t *PoolTracker) newTicksBasedPool(
 		l.WithFields(logger.Fields{
 			"numTicks": len(ticksBasedPool.Ticks),
 		}).Info("fetch all ticks for pool")
+
+		// Through the guard, so the update never waits for the lens: when the guard declines the
+		// read, or it fails, the stored ticks are refetched as without the lens.
+		if t.config.UseLens {
+			ran, err := t.lensGuard.Try(ctx, p.Address, func(ctx context.Context) error {
+				return t.replaceTicksFromLens(ctx, &ticksBasedPool)
+			})
+			if ran && err == nil {
+				return ticksBasedPool, nil
+			}
+			l.WithFields(logger.Fields{
+				"ran":   ran,
+				"error": err,
+			}).Warn("ticks not read through the lens; refetching the stored ones")
+		}
 
 		ticks, err = t.fetchAllTicksForPool(ctx, ticksBasedPool, ticks)
 		if err != nil {
@@ -517,10 +718,31 @@ func (t *PoolTracker) newTicksBasedPool(
 	return ticksBasedPool, nil
 }
 
+// replaceTicksFromLens reads every initialized tick of the pool at its block through the lens and
+// replaces its set with them. Refetching the stored indices cannot find a tick the stored set never
+// had; the lens reads them all, and checks them against the pool's liquidity.
+func (t *PoolTracker) replaceTicksFromLens(ctx context.Context, ticksBasedPool *tickspkg.TicksBasedPool) error {
+	snap, err := t.snapshot(ctx, ticksBasedPool.Address, new(big.Int).SetUint64(ticksBasedPool.BlockNumber))
+	if err != nil {
+		return err
+	}
+	ticksBasedPool.Ticks = make(map[int]tickspkg.Tick, len(snap.ticks))
+	for _, tick := range snap.ticks {
+		ticksBasedPool.Ticks[tick.Index] = tickspkg.Tick{
+			TickIdx:        tick.Index,
+			LiquidityGross: tick.LiquidityGross,
+			LiquidityNet:   tick.LiquidityNet,
+		}
+	}
+	ticksBasedPool.LensBlock = max(ticksBasedPool.LensBlock, snap.block)
+	return nil
+}
+
 func (t *PoolTracker) fetchTicksFromLogs(
 	ctx context.Context,
 	address string,
 	logs []ethtypes.Log,
+	blockNumber uint64,
 ) ([]tickspkg.Tick, error) {
 	l := logger.WithFields(logger.Fields{
 		"address": address,
@@ -541,8 +763,6 @@ func (t *PoolTracker) fetchTicksFromLogs(
 	if len(tickIndexes) == 0 {
 		return nil, nil
 	}
-
-	blockNumber := eth.GetBlockNumberFromLogs(logs)
 
 	return t.queryRPCTicksByIndexes(ctx, address, tickIndexes, blockNumber)
 }
@@ -740,23 +960,15 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 		return p, errors.New("sqrtPriceX96 is 0")
 	}
 
-	if err := t.resolveHookState(ctx, hook, hookParam, rpcState, entityPoolTicks); err != nil {
+	entityPoolTicks, err = t.resolveHookState(ctx, hook, hookParam, rpcState, entityPoolTicks)
+	if err != nil {
 		l.WithFields(logger.Fields{
 			"error": err,
 		}).Error("failed to resolve hook state")
 		return p, err
 	}
 
-	extraBytes, err := json.Marshal(Extra{
-		Extra: &uniswapv3.Extra{
-			Liquidity:    rpcState.Liquidity,
-			SqrtPriceX96: rpcState.Slot0.SqrtPriceX96,
-			TickSpacing:  rpcState.TickSpacing,
-			Tick:         rpcState.Slot0.Tick,
-			Ticks:        entityPoolTicks,
-		},
-		HookExtra: rpcState.HookExtra,
-	})
+	extraBytes, err := json.Marshal(rpcState.toExtra(entityPoolTicks, ticksBasedPool.LensBlock))
 	if err != nil {
 		l.WithFields(logger.Fields{
 			"error": err,
@@ -774,6 +986,16 @@ func (t *PoolTracker) updateState(ctx context.Context, p entity.Pool, ticksBased
 }
 
 func (t *PoolTracker) FetchPoolTicks(ctx context.Context, p entity.Pool) (entity.Pool, error) {
+	// The lens read the ticks at the block it read the state, which is what reading them again is
+	// for; a bootstrap that fell back from the lens read them again itself.
+	if t.config.UseLens || t.hookOwnsTicks(p) {
+		return p, nil
+	}
+	return t.refetchTicks(ctx, p)
+}
+
+// refetchTicks reads the pool's stored ticks again at the block of its state.
+func (t *PoolTracker) refetchTicks(ctx context.Context, p entity.Pool) (entity.Pool, error) {
 	// Extract current ticks from entity pool extra
 	var extra Extra
 	if len(p.Extra) > 0 {

@@ -16,11 +16,9 @@ type Config struct {
 	// and the swap entrypoint the executor calls.
 	Address string `json:"address"`
 
-	// Vault is the actual liquidity-holding/quoting engine Address forwards
-	// to under the hood -- a hardcoded bytecode literal inside Address's
-	// contract (confirmed via decompilation), not discoverable through any
-	// getter. Reserves are read from Vault's own token balances, not
-	// Address's (which never holds funds itself).
+	// Vault is the TideFi interface contract Address forwards to. Despite the
+	// name it holds no funds: reserves are the token balances of the engine
+	// its getEngine() returns, which TideFi can repoint at any time.
 	Vault string `json:"vault"`
 
 	// TakerAPIURL is the Taker API websocket endpoint; AuthToken is its

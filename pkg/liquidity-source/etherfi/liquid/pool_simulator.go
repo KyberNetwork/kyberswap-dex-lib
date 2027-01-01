@@ -89,8 +89,13 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrShareLocked
 	}
 
+	// Index 0 is the share token, which can only be minted, never deposited.
 	indexIn := s.GetTokenIndex(param.TokenAmountIn.Token)
-	if indexIn == -1 || indexIn-1 >= len(s.extra.AssetData) || indexIn-1 >= len(s.extra.RateInQuote) {
+	if indexIn < 1 || indexIn-1 >= len(s.extra.AssetData) || indexIn-1 >= len(s.extra.RateInQuote) {
+		return nil, ErrInvalidToken
+	}
+
+	if s.GetTokenIndex(param.TokenOut) != 0 {
 		return nil, ErrInvalidToken
 	}
 

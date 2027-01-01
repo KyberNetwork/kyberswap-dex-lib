@@ -8,5 +8,9 @@
 {"type":"function","name":"maxDepositAmount","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},
 {"type":"function","name":"getTotalAssets","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},
 {"type":"function","name":"depositCap","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},
-{"type":"function","name":"previewDeposit","stateMutability":"view","inputs":[{"name":"assetIn","type":"address"},{"name":"amountIn","type":"uint256"}],"outputs":[{"name":"shares","type":"uint256"},{"name":"amountInReferenceTokens","type":"uint256"}]}
+{"type":"function","name":"previewDeposit","stateMutability":"view","inputs":[{"name":"assetIn","type":"address"},{"name":"amountIn","type":"uint256"}],"outputs":[{"name":"shares","type":"uint256"},{"name":"amountInReferenceTokens","type":"uint256"}]},
+{"type":"function","name":"withdrawalsPaused","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"bool"}]},
+{"type":"function","name":"keepFeeInVault","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"bool"}]},
+{"type":"function","name":"instantRedemptionFee","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]},
+{"type":"function","name":"maxWithdrawalAmount","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint256"}]}
 ]

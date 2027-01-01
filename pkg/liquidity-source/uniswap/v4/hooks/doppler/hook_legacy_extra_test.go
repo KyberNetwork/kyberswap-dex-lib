@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -54,7 +55,9 @@ func TestAutoShapedHookExtra(t *testing.T) {
 	require.NoError(t, err)
 	p.StaticExtra = `{"hooks":"` + robinhoodInitializer.Hex() + `"}`
 	p.Extra = string(extra)
-	assert.Zero(t, uniswapv4.NewPoolTracker(&uniswapv4.Config{}, nil, nil).NextUpdateAt(p))
+	tracker, err := uniswapv4.NewPoolTracker(&uniswapv4.Config{}, nil, nil)
+	require.NoError(t, err)
+	assert.Zero(t, tracker.NextUpdateAt(p))
 
 	assert.Equal(t, common.Address{}, hook.(*DHook).Asset, "colliding \"a\" must not leave a garbage Asset")
 
@@ -139,7 +142,7 @@ func TestBaseRehypeDopplerHookChargesItsFeeOverOneMillion(t *testing.T) {
 	require.NotNil(t, newHook)
 
 	hook := newHook(json.RawMessage(`{"s":15000}`))
-	res, err := hook.AfterSwap(&uniswapv4.AfterSwapParams{BeforeSwapParams: &uniswapv4.BeforeSwapParams{}, AmountIn: big.NewInt(1_000_000)}, nil)
+	res, err := hook.AfterSwap(&uniswapv4.AfterSwapParams{BeforeSwapParams: &uniswapv4.BeforeSwapParams{}, AmountIn: uint256.NewInt(1_000_000)}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, big.NewInt(15_000), res.HookFee)
+	assert.Equal(t, uint256.NewInt(15_000), res.HookFee)
 }

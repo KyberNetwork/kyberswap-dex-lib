@@ -13,6 +13,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
@@ -25,6 +26,9 @@ type PoolSimulator struct {
 	tickMin     int
 	tickMax     int
 	tickSpacing int
+
+	// stateBlock is Extra.StateBlock. A simulator built without it falls back to BlockNumber in its meta.
+	stateBlock tickspkg.TicksBasedStateBlock
 }
 
 var _ = pool.RegisterFactory0(DexTypeAlgebraV1, NewPoolSimulator)
@@ -68,6 +72,7 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 		tickMin:     tickMin,
 		tickMax:     tickMax,
 		tickSpacing: int(extra.TickSpacing),
+		stateBlock:  extra.TicksBasedStateBlock,
 	}, nil
 }
 
@@ -188,6 +193,8 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, _ string) any {
 	return PoolMeta{
 		PriceLimit:  &priceLimit,
 		BlockNumber: p.Info.BlockNumber,
+
+		TicksBasedStateBlock: p.stateBlock.ForMeta(p.Info.BlockNumber),
 	}
 }
 

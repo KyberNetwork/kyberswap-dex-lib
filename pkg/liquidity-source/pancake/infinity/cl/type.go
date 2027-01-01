@@ -10,6 +10,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	factory "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/pancake/infinity/cl/abi"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
+	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 )
 
@@ -18,6 +19,7 @@ type SwapInfo = uniswapv4.SwapInfo
 type ExtraU256 struct {
 	*uniswapv3.ExtraTickU256
 	HookExtra json.RawMessage `json:"hX,omitempty"`
+	Fees      uint64          `json:"pF,omitempty"`
 }
 
 type SubgraphToken struct {
@@ -51,6 +53,9 @@ type StaticExtra struct {
 type Extra struct {
 	*uniswapv3.Extra
 	HookExtra json.RawMessage `json:"hX,omitempty"`
+	// Fees (pF) is lpFee<<24 | slot0's packed protocolFee (zeroForOne in its low 12 bits, oneForZero in
+	// the next 12), as in uniswap-v4. Set only while the protocol fee is on.
+	Fees uint64 `json:"pF,omitempty"`
 }
 
 type Slot0Data struct {
@@ -67,6 +72,31 @@ type FetchRPCResult struct {
 	Reserves    entity.PoolReserves `json:"reserves,omitempty"`
 	SwapFee     uint32              `json:"swapFee"`
 	HookExtra   json.RawMessage     `json:"hX,omitempty"`
+
+	// StateBlock is the block R of the multicall that read the slot0 and liquidity, 0 if unknown. The hook
+	// reads are pinned at it. The tracker copies it to the Extra.
+	tickspkg.TicksBasedStateBlock
+}
+
+// toExtra builds the pool's Extra from this fetch and the given ticks. Every writer of the tracked
+// Extra goes through it.
+func (r *FetchRPCResult) toExtra(ticks []Tick, lensBlock uint64) Extra {
+	extra := Extra{
+		Extra: &uniswapv3.Extra{
+			Liquidity:            r.Liquidity,
+			TickSpacing:          r.TickSpacing,
+			SqrtPriceX96:         r.Slot0.SqrtPriceX96,
+			Tick:                 r.Slot0.Tick,
+			Ticks:                ticks,
+			LensBlock:            lensBlock,
+			TicksBasedStateBlock: r.TicksBasedStateBlock,
+		},
+		HookExtra: r.HookExtra,
+	}
+	if r.Slot0.ProtocolFee != 0 {
+		extra.Fees = uint64(r.Slot0.LpFee)<<24 | uint64(r.Slot0.ProtocolFee)
+	}
+	return extra
 }
 
 type TicksResp struct {
@@ -88,4 +118,6 @@ type PoolMetaInfo struct {
 	HookData    []byte         `json:"hookData"`
 	PriceLimit  *uint256.Int   `json:"priceLimit"`
 	SwapFee     uint64         `json:"swapFee"`
+
+	tickspkg.TicksBasedStateBlock
 }

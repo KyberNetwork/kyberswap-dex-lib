@@ -1,10 +1,9 @@
 package hyfiprop
 
 import (
-	"context"
-	"math/big"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
@@ -12,164 +11,109 @@ import (
 	"github.com/stretchr/testify/require"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4/hooks/hooktest"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
-// hooktest's pool: token0 (0x109d...) is the pair's base here, token1 the quote.
-const tokenBase, tokenQuote = "0x109ddc73b46b2f8141880a5573d2b0d2acf10b07", "0x4200000000000000000000000000000000000006"
-
-type seqFixture struct {
-	TickWidth    string    `json:"tickWidth"`
-	BaseLiqUnit  string    `json:"baseLiqUnit"`
-	FeePerSecond uint32    `json:"feePerSecond"`
-	BaseIsC0     bool      `json:"baseIsCurrency0"`
-	Bid          [3]string `json:"bid"`
-	Ask          [3]string `json:"ask"`
-	Steps        []struct {
-		Now        uint64 `json:"now"`
+// testdata/sequences.json: an anvil fork of Base against the HyFi contract 0x3faB..., with injected
+// multi-tick books on USDC/cbBTC and ETH/USDC. Each step is a real swapExactInDirect (equal to
+// quoteExactInDirect with ignoreStalenessFee); an empty out means it reverted. progress is
+// expectedProgress() after the last step.
+type sequence struct {
+	Name     string          `json:"name"`
+	Hx       json.RawMessage `json:"hx"`
+	Progress uint256.Int     `json:"progress"`
+	Steps    []struct {
 		ZeroForOne bool   `json:"zeroForOne"`
 		In         string `json:"in"`
-		OK         bool   `json:"ok"`
 		Out        string `json:"out"`
-		Fee        string `json:"fee"`
 	} `json:"steps"`
 }
 
-// ten swapExactInDirect calls in a row on an anvil fork of Base against the real HyFi contract, with a
-// WETH/USDC pair and a 68-tick book on each side (see testdata/swap_sequence.json).
-func loadSeq(t testing.TB) (*seqFixture, *Hook) {
+func loadSequences(t testing.TB) []sequence {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/swap_sequence.json")
+	raw, err := os.ReadFile("testdata/sequences.json")
 	require.NoError(t, err)
-	var f seqFixture
-	require.NoError(t, json.Unmarshal(raw, &f))
-	h := &Hook{
-		Cfg:       PairConfig{TickWidth: u(f.TickWidth), BaseLiqUnit: u(f.BaseLiqUnit), FeePerSecond: f.FeePerSecond, BaseIsC0: f.BaseIsC0},
-		Book:      [2]Side{hexSide(t, f.Bid), hexSide(t, f.Ask)},
-		Inventory: [2]uint256.Int{u("1000000000000000000000000"), u("1000000000000000000000000")},
-	}
-	return &f, h
+	var seqs []sequence
+	require.NoError(t, json.Unmarshal(raw, &seqs))
+	return seqs
 }
 
-func setNow(t testing.TB, h *Hook, now uint64) {
+func newHook(t testing.TB, hx []byte, staleCheck bool) *Hook {
 	t.Helper()
-	h.quoteAt = now
+	h, ok := uniswapv4.GetHook(HookAddresses[1], &uniswapv4.HookParam{HookExtra: hx, StaleCheck: staleCheck})
+	require.True(t, ok)
+	return h.(*Hook)
 }
 
-// The walk pointer a trade leaves in slot0 decides the next trade's price. Only UpdateBalance carries it,
-// so a wrong pointer shows up as a wrong amount in a later step.
-func TestUpdateBalance_WalkPointerMatchesChain(t *testing.T) {
-	f, h := loadSeq(t)
-	for i, s := range f.Steps {
-		setNow(t, h, s.Now)
-		amt := u(s.In)
-		res, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: s.ZeroForOne,
-			AmountSpecified: amt.ToBig()})
-		if s.Out == "0" { // the chain still walks; the simulator refuses zero-output swaps
-			require.ErrorIs(t, err, ErrZeroOutput)
-			r, err := priceExactIn(&h.Book, &h.Cfg, s.ZeroForOne, &amt, s.Now)
-			require.NoError(t, err)
-			h.UpdateBalance(&SwapInfo{ZeroForOne: s.ZeroForOne, IsSellingBase: r.isSellingBase, Cur: r.cur, Left: r.left,
-				AmountIn: amt, AmountOut: r.amountOut})
-			continue
+func exactIn(h *Hook, zeroForOne bool, amount string) (*uniswapv4.BeforeSwapResult, error) {
+	return h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zeroForOne,
+		AmountSpecified: uint256.MustFromDecimal(amount)})
+}
+
+func TestBeforeSwap_MatchesChainSwaps(t *testing.T) {
+	t.Parallel()
+	for _, seq := range loadSequences(t) {
+		h := newHook(t, seq.Hx, false)
+		for i, step := range seq.Steps {
+			res, err := exactIn(h, step.ZeroForOne, step.In)
+			if step.Out == "" {
+				require.Error(t, err, "%s step %d", seq.Name, i)
+				continue
+			}
+			require.NoError(t, err, "%s step %d", seq.Name, i)
+			var out uint256.Int
+			assert.Equal(t, step.Out, out.Neg(res.DeltaUnspecified).Dec(), "%s step %d", seq.Name, i)
+			h.UpdateBalance(res.SwapInfo)
 		}
-		require.NoError(t, err, "step %d", i)
-		assert.Equal(t, s.Out, new(big.Int).Neg(res.DeltaUnspecified).String(), "step %d out", i)
-		h.UpdateBalance(res.SwapInfo)
+		assert.Equal(t, seq.Progress.Dec(), h.Progress.Dec(), seq.Name)
 	}
 }
 
-// A swap quoted on a clone must not move the original's pointer or inventory.
-func TestCloneState_Independent(t *testing.T) {
-	f, h := loadSeq(t)
-	setNow(t, h, f.Steps[0].Now)
-	before := *h
-	clone := h.CloneState().(*Hook)
-	amt := u(f.Steps[0].In)
-	res, err := clone.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: amt.ToBig()})
+func TestBeforeSwap_CalcIn(t *testing.T) {
+	t.Parallel()
+	seq := loadSequences(t)[0]
+	h := newHook(t, seq.Hx, false)
+	res, err := exactIn(h, true, "250000000")
 	require.NoError(t, err)
-	clone.UpdateBalance(res.SwapInfo)
-	assert.Equal(t, before.Book, h.Book)
-	assert.Equal(t, before.Inventory, h.Inventory)
-	assert.NotEqual(t, before.Book, clone.Book)
-	assert.NotEqual(t, before.Inventory, clone.Inventory)
+	var out uint256.Int
+	out.Neg(res.DeltaUnspecified)
+	back, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{ZeroForOne: true, AmountSpecified: &out})
+	require.NoError(t, err)
+	got, err := exactIn(h, true, back.DeltaUnspecified.Dec())
+	require.NoError(t, err)
+	assert.False(t, got.DeltaUnspecified.Neg(got.DeltaUnspecified).Lt(&out))
+	assert.True(t, back.DeltaUnspecified.Cmp(uint256.NewInt(250000000)) <= 0)
 }
 
-func TestBeforeSwap_Refusals(t *testing.T) {
-	f, h := loadSeq(t)
-	setNow(t, h, f.Steps[0].Now)
-	swap := func(zfo bool, amt string) error {
-		a := u(amt)
-		_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: zfo, AmountSpecified: a.ToBig()})
-		return err
-	}
-	assert.ErrorIs(t, swap(true, "0"), ErrInvalidAmount)
-	assert.ErrorIs(t, swap(true, "1"), ErrZeroOutput)
-	assert.ErrorIs(t, swap(true, "1000000000000000000000000"), ErrInsufficientLiquidity)
-
-	// the quote token the contract pays out is capped by its balance
-	h.Inventory[1] = u("1000000")
-	assert.ErrorIs(t, swap(true, "1000000000000000000"), ErrInsufficientInv)
-	assert.NoError(t, swap(true, "100000000000000"))
-
-	// a book older than 1e6/feePerSecond seconds is all fee
-	setNow(t, h, f.Steps[0].Now+1_000_000/uint64(f.FeePerSecond))
-	h.Inventory[1] = u("1000000000000000000000000")
-	assert.ErrorIs(t, swap(true, "1000000000000000000"), ErrZeroOutput)
-
-	_, err := (&Hook{}).BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, AmountSpecified: big.NewInt(1e9)})
-	assert.ErrorIs(t, err, ErrPairNotConfigured, "an untracked pair has no tick width")
-}
-
-// CalcAmountIn inverts the exact-in quote: the min input whose output reaches the target.
-func TestCalcAmountIn_RoundTrip(t *testing.T) {
-	f, h := loadSeq(t)
-	sim := hooktest.NewPoolSimulatorAt(t, HookAddresses[0], h, int64(f.Steps[0].Now))
-	for _, out := range []string{"1000000", "123456789", "2000000000"} {
-		want, _ := new(big.Int).SetString(out, 10)
-		in, err := sim.CalcAmountIn(pool.CalcAmountInParams{TokenIn: tokenBase,
-			TokenAmountOut: pool.TokenAmount{Token: tokenQuote, Amount: want}})
-		require.NoError(t, err)
-		got, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenQuote,
-			TokenAmountIn: pool.TokenAmount{Token: tokenBase, Amount: in.TokenAmountIn.Amount}})
-		require.NoError(t, err)
-		assert.GreaterOrEqual(t, got.TokenAmountOut.Amount.Cmp(want), 0)
-		less := new(big.Int).Sub(in.TokenAmountIn.Amount, big.NewInt(1))
-		if got, err = sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenQuote,
-			TokenAmountIn: pool.TokenAmount{Token: tokenBase, Amount: less}}); err == nil {
-			assert.Negative(t, got.TokenAmountOut.Amount.Cmp(want), "input is not minimal")
+// The contract reverts an expired book, and the staleness fee is never charged in the quote: an old
+// but live book quotes the same as a fresh one. Indexing (StaleCheck=false) ignores age.
+func TestBeforeSwap_StaleCheck(t *testing.T) {
+	t.Parallel()
+	seq := loadSequences(t)[0]
+	const amount = "1000000"
+	quote := func(age int64, expireAfter, feePerSecond uint64, staleCheck bool) (string, error) {
+		h := newHook(t, seq.Hx, staleCheck)
+		h.Cfg.ExpireAfter, h.Cfg.FeePerSecond = expireAfter, feePerSecond
+		var mask, ts uint256.Int
+		mask.Lsh(uint256.NewInt(0xFFFFFFFF), tsShift)
+		h.Tip.And(&h.Tip, mask.Not(&mask))
+		h.Tip.Or(&h.Tip, ts.Lsh(ts.SetUint64(uint64(time.Now().Unix()-age)), tsShift))
+		res, err := exactIn(h, true, amount)
+		if err != nil {
+			return "", err
 		}
+		return res.DeltaUnspecified.Neg(res.DeltaUnspecified).Dec(), nil
 	}
+	fresh, err := quote(0, 250, 100, true)
+	require.NoError(t, err)
+	old, err := quote(200, 250, 100, true)
+	require.NoError(t, err)
+	assert.Equal(t, fresh, old)
+	_, err = quote(300, 250, 0, true)
+	assert.ErrorIs(t, err, ErrBookExpired)
+	_, err = quote(20000, 0, 100, true) // fee at 100%: BookTooStale
+	assert.ErrorIs(t, err, ErrBookExpired)
+	_, err = quote(20000, 0, 0, true)
+	assert.NoError(t, err)
+	_, err = quote(300, 250, 0, false)
+	assert.NoError(t, err)
 }
-
-// Through the full v4 simulator: the hook's quote is the pool's quote, gas is the direct path's, and the
-// hook state survives the JSON round trip pool-service stores.
-func TestPoolSimulator_QuotesAndGas(t *testing.T) {
-	f, h := loadSeq(t)
-	sim := hooktest.NewPoolSimulatorAt(t, HookAddresses[0], h, int64(f.Steps[0].Now))
-	s := f.Steps[0]
-	in := u(s.In)
-	res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{TokenOut: tokenQuote,
-		TokenAmountIn: pool.TokenAmount{Token: tokenBase, Amount: in.ToBig()}})
-	require.NoError(t, err)
-	assert.Equal(t, s.Out, res.TokenAmountOut.Amount.String())
-	assert.Equal(t, gasDirect, res.Gas)
-	assert.True(t, res.RemainingTokenAmountIn == nil || res.RemainingTokenAmountIn.Amount.Sign() == 0)
-
-	got, err := (&Hook{}).GetReserves(context.Background(), nil)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"0", "0"}, []string(got))
-
-	raw, err := json.Marshal(h)
-	require.NoError(t, err)
-	var back Hook
-	require.NoError(t, json.Unmarshal(raw, &back))
-	assert.Equal(t, h.Book, back.Book)
-	assert.Equal(t, h.Cfg, back.Cfg)
-	assert.Equal(t, h.Inventory, back.Inventory)
-}
-
-// hyfiprop's hX holds only chain state, so it must opt in to the tracker's activity bump; without
-// it a task-only refresh never moves Timestamp and the pool is archived while the book is live.
-var _ uniswapv4.HookTracksActivity = (*Hook)(nil)

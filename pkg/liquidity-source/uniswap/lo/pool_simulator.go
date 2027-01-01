@@ -145,7 +145,7 @@ func (p *PoolSimulator) GetAllAmountInToTake(tokenIn string) ([]*big.Int, error)
 	return results, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn := param.TokenAmountIn
 	tokenOut := param.TokenOut
 
@@ -161,7 +161,7 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	// Filter orders to only keep those with taking amount <= input amount
-	amountIn := number.SetFromBig(tokenAmountIn.Amount)
+	amountIn := &tokenAmountIn.Amount
 	filteredOrders := make([]*DutchOrder, 0, len(orders))
 	for _, order := range orders {
 		if order.Outputs[0].StartAmount.Cmp(amountIn) <= 0 {
@@ -176,10 +176,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 	}
 
 	totalAmountOut := number.Set(number.Zero)
-	remainingAmountIn := number.SetFromBig(tokenAmountIn.Amount)
+	remainingAmountIn := number.Set(amountIn)
 
 	swapInfo := SwapInfo{
-		AmountIn:     tokenAmountIn.Amount.String(),
+		AmountIn:     tokenAmountIn.Amount.Dec(),
 		SwapSide:     swapSide,
 		FilledOrders: []*DutchOrder{},
 	}
@@ -240,20 +240,13 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrCannotFulfillAmountIn
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: totalAmountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *totalAmountOut},
+		Gas:            p.estimateGas(len(swapInfo.FilledOrders)),
+		SwapInfo:       swapInfo,
+		RemainingTokenAmountIn: &pool.TokenAmt{
 			Token:  tokenAmountIn.Token,
-			Amount: integer.Zero(),
-		},
-		Gas:      p.estimateGas(len(swapInfo.FilledOrders)),
-		SwapInfo: swapInfo,
-		RemainingTokenAmountIn: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: remainingAmountIn.ToBig(),
+			Amount: *remainingAmountIn,
 		},
 	}, nil
 }

@@ -502,6 +502,7 @@ func TestPool_CanSwapTo(t *testing.T) {
 	t.Run("it should return correct swappable tokens", func(t *testing.T) {
 		pool := PoolSimulator{
 			vault: &Vault{
+				IsSwapEnabled: true,
 				WhitelistedTokens: []string{
 					"0x17fc002b466eec40dae837fc4be5c67993ddbd6f",
 					"0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f",

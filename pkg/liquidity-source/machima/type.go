@@ -4,8 +4,10 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
+	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
@@ -67,9 +69,9 @@ type SwapInfo struct {
 	V3 uniswapv3.SwapInfo `json:"v3"`
 
 	// PoolAmountIn is the input reaching the pool: amountIn minus buy tax on a buy, amountIn on a sell.
-	PoolAmountIn *big.Int `json:"poolAmountIn"`
+	PoolAmountIn uint256.Int `json:"poolAmountIn"`
 	// PoolAmountOut is the output leaving the pool, before sell tax is deducted.
-	PoolAmountOut *big.Int `json:"poolAmountOut"`
+	PoolAmountOut uint256.Int `json:"poolAmountOut"`
 }
 
 // TaxConfig mirrors IClankNow.TaxConfig for ABI decoding. Field order must match Solidity.
@@ -95,8 +97,12 @@ type TaxConfig struct {
 // PoolMeta is consumed by aggregator-encoding's generic
 // PackPoolAddressFromApprovalInfo: the router address doubles as both the
 // executor calldata (single word, decoded via data.decodeAddress()) and the
-// approval target, since the Machima router pulls tokenIn itself.
-type PoolMeta = pool.MetaInfo
+// approval target, since the Machima router pulls tokenIn itself. The StateBlock (key sB) is the
+// block of the tracker's read of the pool state, see tickspkg.TicksBasedStateBlock.
+type PoolMeta struct {
+	pool.MetaInfo
+	tickspkg.TicksBasedStateBlock
+}
 
 // Metadata is the pool-list checkpoint. The field name is not free: the ticks-based bootstrap
 // persists its own poolMetadata over whatever the lister returns, and feeds that same shape back

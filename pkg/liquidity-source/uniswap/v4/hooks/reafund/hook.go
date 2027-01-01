@@ -25,7 +25,7 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 	return h
 }, HookAddresses...)
 
-// Hook holds BaseHook by value so a pool simulator keeps it through the msgpack cache.
+// Hook holds BaseHook by value.
 type Hook struct {
 	uniswapv4.BaseHook `json:"-"`
 	ponsv2.Extra

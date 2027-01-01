@@ -46,6 +46,6 @@ type SwapInfo struct {
 	IsSell   bool   `json:"isSell"`
 	Referrer string `json:"referrer"`
 	// Local-only fields (not encoded into calldata).
-	AmountInUsed  *uint256.Int `json:"-" msgpack:"-"`
-	BaseToConvert *uint256.Int `json:"-" msgpack:"-"`
+	AmountInUsed  *uint256.Int `json:"-"`
+	BaseToConvert *uint256.Int `json:"-"`
 }

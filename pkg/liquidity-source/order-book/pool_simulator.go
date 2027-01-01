@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/rs/zerolog/log"
 	"github.com/samber/lo"
 
@@ -27,6 +28,9 @@ type PoolSimulator struct {
 }
 
 var _ = pool.RegisterFactory(DexType, NewPoolSimulator)
+
+// Every orderbook pool (pmm-N, native-v2) quotes from one maker inventory shared across pairs.
+var _ = pool.RegisterUseSwapLimit(DexType)
 var _ = pool.RegisterUseSwapLimit(valueobject.ExchangePmm1)
 var _ = pool.RegisterUseSwapLimit(valueobject.ExchangePmm2)
 var _ = pool.RegisterUseSwapLimit(valueobject.ExchangePmm3)
@@ -40,7 +44,14 @@ var _ = pool.RegisterUseSwapLimit(valueobject.ExchangePmm10)
 var _ = pool.RegisterUseSwapLimit(valueobject.ExchangePmm11)
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
-	return NewPoolSimulatorWith(params.EntityPool, lo.Ternary(params.Opts.StaleCheck, MaxAge, math.MaxInt64))
+	sim, err := NewPoolSimulatorWith(params.EntityPool, lo.Ternary(params.Opts.StaleCheck, MaxAge, math.MaxInt64))
+	if err != nil {
+		return nil, err
+	}
+	if gas, ok := gasByChainDex[params.ChainID][sim.GetExchange()]; ok {
+		sim.Gas = gas
+	}
+	return sim, nil
 }
 
 func NewPoolSimulatorWith(entityPool entity.Pool, maxAge time.Duration) (*PoolSimulator, error) {
@@ -73,21 +84,21 @@ func NewPoolSimulatorWith(entityPool entity.Pool, maxAge time.Duration) (*PoolSi
 	}, nil
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn, tokenOut, amtIn := params.TokenAmountIn.Token, params.TokenOut, params.TokenAmountIn.Amount
 	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, ErrInvalidToken
 	}
 
-	result, err := p.calcOut(amtIn, p.tokens[indexIn], p.tokens[indexOut], p.levelsFroms[indexIn], p.minTrades[indexIn])
+	result, err := p.calcOutAmt(&amtIn, p.tokens[indexIn], p.tokens[indexOut], p.levelsFroms[indexIn], p.minTrades[indexIn])
 	if err != nil {
 		return nil, err
 	}
 
 	if limit := params.Limit; limit != nil {
-		inventoryLimit := limit.GetLimit(tokenOut)
-		if result.TokenAmountOut.Amount.Cmp(inventoryLimit) > 0 {
+		// A missing inventory entry means no balance to pay out from.
+		if inventoryLimit := limit.GetLimit(tokenOut); inventoryLimit == nil || result.TokenAmountOut.Amount.Gt(inventoryLimit) {
 			return nil, ErrSwapLimitExceeded
 		}
 	}
@@ -138,7 +149,7 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	amtInAfterDecimals := amtInF / math.Pow10(int(p.tokens[indexIn].Decimals))
 	p.levelsFroms[indexIn] = updateLevelsState(amtInAfterDecimals, p.levelsFroms[indexIn])
 
-	if limit := params.SwapLimit; limit != nil {
+	if limit := params.SwapLimitBig; limit != nil {
 		_, _, err := limit.UpdateLimit(tokenOut, tokenIn, params.TokenAmountOut.Amount, amtIn)
 		if err != nil {
 			log.Err(err).Msg("orderbook.UpdateBalance failed")
@@ -150,9 +161,9 @@ func (p *PoolSimulator) GetMetaInfo(_, _ string) any {
 	return pool.MetaInfo{BlockNumber: p.Info.BlockNumber}
 }
 
-func (p *PoolSimulator) calcOut(amountIn *big.Int, tokenIn, tokenOut *entity.PoolToken, priceLevel []Level,
-	minTrade float64) (*pool.CalcAmountOutResult, error) {
-	amtInF, _ := amountIn.Float64()
+func (p *PoolSimulator) calcOutAmt(amountIn *uint256.Int, tokenIn, tokenOut *entity.PoolToken, priceLevel []Level,
+	minTrade float64) (*pool.CalcAmtOutResult, error) {
+	amtInF, _ := amountIn.ToBig().Float64()
 	amtInAfterDecimals := amtInF / math.Pow10(int(tokenIn.Decimals))
 	amtOutAfterDecimals, levels, err := getAmountOut(amtInAfterDecimals, priceLevel, minTrade)
 	if err != nil {
@@ -162,10 +173,16 @@ func (p *PoolSimulator) calcOut(amountIn *big.Int, tokenIn, tokenOut *entity.Poo
 	amtOutF := amtOutAfterDecimals * math.Pow10(int(tokenOut.Decimals))
 	amtOutF *= 1 - p.fee
 	amountOut, _ := big.NewFloat(amtOutF).Int(nil)
+	if amountOut == nil || amountOut.Sign() < 0 {
+		return nil, ErrAmountOutOverflow
+	}
+	var amountOutU uint256.Int
+	if amountOutU.SetFromBig(amountOut) {
+		return nil, ErrAmountOutOverflow
+	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: tokenOut.Address, Amount: amountOut},
-		Fee:            &pool.TokenAmount{Token: tokenIn.Address, Amount: bignumber.ZeroBI},
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut.Address, Amount: amountOutU},
 		Gas:            p.Gas.Base + levels*p.Gas.Level,
 	}, nil
 }

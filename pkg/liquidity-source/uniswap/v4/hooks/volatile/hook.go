@@ -8,9 +8,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 // Extra is the hook's tracked state, read at one block together with the pool's slot0.
@@ -35,7 +35,7 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 	h := &Hook{Hook: &uniswapv4.BaseHook{Exchange: DexType}}
 	_ = param.HookExtra.Unmarshal(&h.Extra)
 	return h
-}, HookAddress)
+}, HookAddress, HookAddressRobinhood)
 
 func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawMessage, error) {
 	poolID := common.HexToHash(param.Pool.Address)
@@ -91,6 +91,8 @@ func (h *Hook) Track(ctx context.Context, param *uniswapv4.HookParam) (json.RawM
 // BeforeSwap mirrors VolatilePairHook._beforeSwap. A sim swap runs in a later block than the tracked state,
 // so the first one advances the state as the first swap of a new block does; later legs of the route
 // (advanced) see that state and the post-swap price. The fee never depends on the swap size.
+// The Robinhood impl zeroes the temp fee when the swap block exceeds the stored block by more than
+// maxTempFeeBlockGap (2). Not modelled on purpose: the pool can't be assumed idle for over 2 blocks (~200ms), so the temp fee always applies.
 func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.BeforeSwapResult, error) {
 	if h.Config.RestingSpread == 0 {
 		return nil, ErrPoolIsNotTracked
@@ -101,8 +103,8 @@ func (h *Hook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswapv4.Before
 	}
 
 	res := &uniswapv4.BeforeSwapResult{
-		DeltaSpecified:   bignumber.ZeroBI,
-		DeltaUnspecified: bignumber.ZeroBI,
+		DeltaSpecified:   new(uint256.Int),
+		DeltaUnspecified: new(uint256.Int),
 		Gas:              HookGas,
 	}
 	state := h.State

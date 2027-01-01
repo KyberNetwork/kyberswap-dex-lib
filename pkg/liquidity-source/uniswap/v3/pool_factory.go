@@ -1,6 +1,7 @@
 package uniswapv3
 
 import (
+	"context"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -48,6 +49,19 @@ func (f *PoolFactory) DecodePoolCreated(event ethtypes.Log) (*entity.Pool, error
 	return f.newPool(token0, token1, poolAddress, event.BlockNumber)
 }
 
+// DecodePoolAddressesFromFactoryLog files a factory log under the pool it creates, so the same
+// message also reads the new pool's state. Without it the log is filed under the factory.
+func (f *PoolFactory) DecodePoolAddressesFromFactoryLog(_ context.Context, event ethtypes.Log) ([]string, error) {
+	if len(event.Topics) == 0 || !f.IsEventSupported(event.Topics[0]) {
+		return nil, nil
+	}
+	p, err := f.DecodePoolCreated(event)
+	if err != nil {
+		return nil, err
+	}
+	return []string{p.Address}, nil
+}
+
 func (f *PoolFactory) IsEventSupported(event common.Hash) bool {
 	_, ok := poolCreatedEventIDs[event]
 	return ok
@@ -67,11 +81,6 @@ func (f *PoolFactory) newPool(token0, token1, poolAddress common.Address, blockN
 		return nil, err
 	}
 
-	staticExtraBytes, err := json.Marshal(StaticExtra{PoolId: poolAddressHex})
-	if err != nil {
-		return nil, err
-	}
-
 	return &entity.Pool{
 		Address:     poolAddressHex,
 		Exchange:    f.config.DexID,
@@ -79,7 +88,6 @@ func (f *PoolFactory) newPool(token0, token1, poolAddress common.Address, blockN
 		Timestamp:   time.Now().Unix(),
 		Reserves:    entity.PoolReserves{"0", "0"},
 		Tokens:      []*entity.PoolToken{&t0, &t1},
-		StaticExtra: string(staticExtraBytes),
 		Extra:       string(extraBytes),
 		BlockNumber: blockNumber,
 	}, nil

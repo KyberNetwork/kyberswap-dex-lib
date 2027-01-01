@@ -10,7 +10,6 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -59,11 +58,29 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	tokenAmountIn := params.TokenAmountIn
+// CalcAmtOut is CalcAmountOut with uint256 amounts. It shares quote and returns the same fields and errors.
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenOut := strings.ToLower(params.TokenOut)
-	tokenIn := strings.ToLower(tokenAmountIn.Token)
+	amountOut, err := s.quote(params.TokenAmountIn.Token, tokenOut, &params.TokenAmountIn.Amount)
+	if err != nil {
+		return nil, err
+	}
 
+	if limit := params.Limit; limit != nil {
+		if inventoryLimit := limit.GetLimit(tokenOut); inventoryLimit != nil && amountOut.Gt(inventoryLimit) {
+			return nil, ErrSwapReverted
+		}
+	}
+
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		Gas:            defaultGas,
+	}, nil
+}
+
+// quote returns the amount out for amountIn before any inventory limit. Token addresses are lowercase.
+func (s *PoolSimulator) quote(tokenIn, tokenOut string, amountIn *uint256.Int) (*uint256.Int, error) {
+	tokenIn = strings.ToLower(tokenIn)
 	if s.GetTokenIndex(tokenIn) < 0 || s.GetTokenIndex(tokenOut) < 0 {
 		return nil, ErrInvalidToken
 	}
@@ -81,8 +98,6 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		isBaseToQuote = true
 	}
 
-	amountInRaw := uint256.MustFromBig(tokenAmountIn.Amount)
-
 	// Now only support swaps up to max prefetch points
 	// Quoter may accept larger amounts but interpolation has no data points beyond this range
 	// This prevents price deviation when swapping beyond the highest price level
@@ -96,33 +111,11 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		prefetches = s.extra.QuoteToBasePrefetches
 	}
 
-	if maxPrefetchAmount != nil && amountInRaw.Cmp(maxPrefetchAmount) > 0 {
+	if maxPrefetchAmount != nil && amountIn.Cmp(maxPrefetchAmount) > 0 {
 		return nil, ErrSwapReverted
 	}
 
-	amountOut, err := GetClosestRate(amountInRaw, prefetches)
-	if err != nil {
-		return nil, err
-	}
-
-	if limit := params.Limit; limit != nil {
-		inventoryLimit := limit.GetLimit(tokenOut)
-		if amountOut.CmpBig(inventoryLimit) > 0 {
-			return nil, ErrSwapReverted
-		}
-	}
-
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenAmountIn.Token,
-			Amount: bignumber.ZeroBI,
-		},
-		Gas: defaultGas,
-	}, nil
+	return GetClosestRate(amountIn, prefetches)
 }
 
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
@@ -196,7 +189,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		}
 	}
 
-	if limit := params.SwapLimit; limit != nil {
+	if limit := params.SwapLimitBig; limit != nil {
 		_, _, err := limit.UpdateLimit(tokenOut, tokenIn, amtOut, amtIn)
 		if err != nil {
 			log.Err(err).Msg("tessera.UpdateBalance failed")

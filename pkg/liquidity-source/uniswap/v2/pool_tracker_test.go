@@ -4,13 +4,17 @@ import (
 	"context"
 	"math/big"
 	"testing"
+
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/goccy/go-json"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 type staticLogDecoder struct {
@@ -31,14 +35,12 @@ func TestPoolTracker_RegularPoolWithLegacyExtra(t *testing.T) {
 	)
 
 	tracker := &PoolTracker{
-		// ChainID intentionally left unset (unsupported by the tax detector) so this test stays a
-		// pure unit test: with a supported chain, newTokenTaxTracker now tracks every 2-token pool
-		// (no base-token allowlist gate), which would require real RPC access. See the *_RealChain
-		// tests in pool_tracker_integration_test.go for that path.
+		// Tax tracking off, so this test stays a pure unit test of the fee (token_tax_test.go covers it).
 		config: &Config{
 			FactoryAddress: "0x5c69bee701ef814a2b6a3edd4b1652cb9cc5aa6f",
 			Fee:            30,
 			FeePrecision:   10000,
+			TokenTax:       tokentax.Config{Enabled: lo.ToPtr(false)},
 		},
 		ethrpcClient: ethrpc.New("http://127.0.0.1:0"),
 		logDecoder: staticLogDecoder{
@@ -72,6 +74,5 @@ func TestPoolTracker_RegularPoolWithLegacyExtra(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(updated.Extra), &extra))
 	assert.Equal(t, uint64(30), extra.Fee)
 	assert.Equal(t, uint64(10000), extra.FeePrecision)
-	// ChainID is unsupported here (see comment above), so tax detection never runs.
-	assert.Nil(t, extra.TaxInfo)
+	assert.Nil(t, extra.TaxInfo, "tax tracking off")
 }

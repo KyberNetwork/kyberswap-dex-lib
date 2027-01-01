@@ -7,10 +7,12 @@ type Exchange string
 const (
 	Exchange1010Prop                    = "1010-prop"
 	ExchangeAeonV2                      = "aeon-v2"
+	ExchangeAeroCL                      = "aero-cl"
 	ExchangeAeroV2Stable                = "aero-v2-stable"
 	ExchangeAeroV2Volatile              = "aero-v2-volatile"
 	ExchangeAlienBaseStableSwap         = "alien-base-stableswap"
 	ExchangeAltFun                      = "alt-fun"
+	ExchangeCalamari                    = "calamari"
 	ExchangeFlywheelFun                 = "flywheel-fun"
 	ExchangeAmbient                     = "ambient"
 	ExchangeAmmalgamDLEX                = "ammalgam-dlex"
@@ -24,6 +26,8 @@ const (
 	ExchangeArenaBC                     = "arena-bc"
 	ExchangeAstroSwap                   = "astroswap"
 	ExchangeAxial                       = "axial"
+	ExchangeInkySwap                    = "inkyswap"
+	ExchangeInkySwapV3                  = "inkyswap-v3"
 	ExchangeMetricPropAMM               = "metric-propamm"
 	ExchangeBabyDogeSwap                = "babydogeswap"
 	ExchangeBakerySwap                  = "bakeryswap"
@@ -52,6 +56,10 @@ const (
 	ExchangeBeethovenXWeighted          = "beethovenx-weighted"
 	ExchangeBiconomyProp                = "biconomy-prop"
 	ExchangeDaikonProp                  = "daikon-prop"
+	ExchangeDopplerAMM                  = "doppler-amm"
+	ExchangeDopplerFun                  = "doppler-fun"
+	ExchangeForteAMM                    = "forte-amm"
+	ExchangeDollarStore                 = "dollarstore"
 	ExchangeBeetsSS                     = "beets-ss"
 	ExchangeBeracaine                   = "beracaine"
 	ExchangeBeraSwapComposableStable    = "beraswap-composable-stable"
@@ -75,6 +83,8 @@ const (
 	ExchangeCapricornPamm               = "capricorn-pamm"
 	ExchangeCarbon                      = "carbon"
 	ExchangeClear                       = "clear"
+	ExchangeClearRFQ                    = "clear-rfq"
+	ExchangeClearV2                     = "clear-v2"
 	ExchangeClipper                     = "clipper"
 	ExchangeCloberOB                    = "clober-ob"
 	ExchangeCoinhaneV3ECLP              = "coinhane-v3-eclp"
@@ -85,6 +95,7 @@ const (
 	ExchangeCompoundV2                  = "compound-v2"
 	ExchangeCronaSwap                   = "cronaswap"
 	ExchangeCrystalOB                   = "crystal-ob"
+	ExchangeCrystalOBV2                 = "crystal-ob-v2"
 	ExchangeCurve                       = "curve"
 	ExchangeCurveLending                = "curve-lending"
 	ExchangeCurveLlamma                 = "curve-llamma"
@@ -117,24 +128,32 @@ const (
 	ExchangeEtherFieBTC                 = "etherfi-ebtc"
 	ExchangeEtherfiEETH                 = "etherfi-eeth"
 	ExchangeEtherfiLiquid               = "etherfi-liquid"
+	ExchangeEfraProp                    = "efra-prop"
+	ExchangeRhammProp                   = "rhamm-prop"
+	ExchangeBoltProp                    = "bolt-prop"
 	ExchangeEtherfiVampire              = "etherfi-vampire"
 	ExchangeEtherfiWEETH                = "etherfi-weeth"
 	ExchangeEtherVista                  = "ether-vista"
 	ExchangeEulerSwap                   = "euler-swap"
 	ExchangeEulerSwapV2                 = "euler-swap-v2"
 	ExchangeEverlongFlamm               = "everlong-flamm"
+	ExchangeEfficientProp               = "efficient-prop"
 	ExchangeFakePool                    = "fake-pool"
 	ExchangeFeltir                      = "feltir"
 	ExchangeFermi                       = "fermi"
 	ExchangeFermiProp                   = "fermi-prop"
 	ExchangeFlap                        = "flap"
 	ExchangeFlowstateC1                 = "flowstate-c1"
+	ExchangeFxSave                      = "fxsave"
 	ExchangeFluidDexLite                = "fluid-dex-lite"
 	ExchangeFluidDexT1                  = "fluid-dex-t1"
 	ExchangeFluidDexV2                  = "fluid-dex-v2"
 	ExchangeFluidVaultT1                = "fluid-vault-t1"
 	ExchangeFluidATokenSwap             = "fluid-atoken-swap"
 	ExchangeFluxProp                    = "flux-prop"
+	ExchangeFrontierECLP                = "frontier-eclp"
+	ExchangeFrontierStable              = "frontier-stable"
+	ExchangeFrontierWeighted            = "frontier-weighted"
 	ExchangeFrxETH                      = "frxeth"
 	ExchangeFrxUSD                      = "frxusd"
 	ExchangeGblin                       = "gblin"
@@ -169,6 +188,7 @@ const (
 	ExchangeKrptoDex                    = "kryptodex"
 	ExchangeKTX                         = "ktx"
 	ExchangeKuruOB                      = "kuru-ob"
+	ExchangeNativeOB                    = "native-ob"
 	ExchangeKuruOBV2                    = "kuru-ob-v2"
 	ExchangeKyberPMM                    = "kyber-pmm"
 	ExchangeKipseliProp                 = "kipseli-prop"
@@ -178,8 +198,12 @@ const (
 	ExchangeKyberSwapLimitOrder         = "kyberswap-limit-order"
 	ExchangeKyberSwapLimitOrderDS       = "kyberswap-limit-order-v2"
 	ExchangeLiquidCore                  = "liquidcore"
+	ExchangeTsunamiV3                   = "tsunami-v3"
+	ExchangeTydro                       = "tydro"
 	ExchangeUSCoreProp                  = "uscore-prop"
+	ExchangeSpireHyperCoreProp          = "spire-hypercore-prop"
 	ExchangeLiquidityParty              = "liquidity-party"
+	ExchangeIguanaDexStable             = "iguanadex-stable"
 	ExchangeListaStable                 = "lista-stable"
 	ExchangeListaStake                  = "lista-stake"
 	ExchangeLitePSM                     = "lite-psm"
@@ -209,6 +233,7 @@ const (
 	ExchangeMiroMigrator                = "miro-migrator"
 	ExchangeMkrSky                      = "mkr-sky"
 	ExchangeMMF                         = "mmf"
+	ExchangeMonolith                    = "monolith"
 	ExchangeMooniswap                   = "mooniswap"
 	ExchangeMorpheus                    = "morpheus"
 	ExchangeMuteSwitch                  = "muteswitch"
@@ -220,13 +245,16 @@ const (
 	ExchangeNativeV2                    = "native-v2"
 	ExchangeNativeV3                    = "native-v3"
 	ExchangeNetStaking                  = "net-staking"
+	ExchangeNightlyProp                 = "nightly-prop"
 	ExchangeNomiswap                    = "nomiswap"
 	ExchangeObric                       = "obric"
 	ExchangeOETH                        = "oeth"
 	ExchangeOmniBin                     = "omni-bin"
 	ExchangeOmniCL                      = "omni-cl"
 	ExchangeOndoUSDY                    = "ondo-usdy"
+	ExchangeOneInchAqua                 = "1inch-aqua"
 	ExchangeOneSwap                     = "oneswap"
+	ExchangeOortProp                    = "oort-prop"
 	ExchangeOvernightUsdp               = "overnight-usdp"
 	ExchangePancake                     = "pancake"
 	ExchangePancakeInfinityBin          = "pancake-infinity-bin"
@@ -236,6 +264,7 @@ const (
 	ExchangePancakeInfinityCLAlpha      = "pancake-infinity-cl-alpha"
 	ExchangePancakeInfinityCLBrevis     = "pancake-infinity-cl-brevis"
 	ExchangePancakeInfinityCLDynamic    = "pancake-infinity-cl-dynamic"
+	ExchangePancakeInfinityCLDualYield  = "pancake-infinity-cl-dualyield"
 	ExchangePancakeInfinityCLFairflow   = "pancake-infinity-cl-fairflow"
 	ExchangePancakeInfinityCLFeeManager = "pancake-infinity-cl-feemanager"
 	ExchangePancakeInfinityCLGeniusMeme = "pancake-infinity-cl-geniusmeme"
@@ -243,7 +272,7 @@ const (
 	ExchangePancakeInfinityCLStable     = "pancake-infinity-cl-stable"
 	ExchangePancakeInfinityCLTax        = "pancake-infinity-cl-tax"
 	ExchangePancakeLegacy               = "pancake-legacy"
-	ExchangePancakeProp                 = "pancake-prop"
+	ExchangeLiquidFiProp                = "liquidfi-prop"
 	ExchangePancakeStable               = "pancake-stable"
 	ExchangePandaFun                    = "panda-fun"
 	ExchangePantherSwap                 = "pantherswap"
@@ -273,6 +302,9 @@ const (
 	ExchangePrimeETH                    = "primeeth"
 	ExchangePrismProp                   = "prism-prop"
 	ExchangePufferPufETH                = "puffer-pufeth"
+	ExchangeQuartzBackstop              = "quartz-backstop"
+	ExchangeRaExchange                  = "ra-exchange"
+	ExchangeRaExchangeV2                = "ra-exchange-v2"
 	ExchangeRamses                      = "ramses"
 	ExchangeRangeV3Weighted             = "range-v3-weighted"
 	ExchangeRenzoEZETH                  = "renzo-ezeth"
@@ -313,6 +345,7 @@ const (
 	ExchangeSyncSwapV2Stable            = "syncswapv2-stable"
 	ExchangeSynthereum                  = "synthereum"
 	ExchangeSynthetix                   = "synthetix"
+	ExchangeSyntropiaProp               = "syntropia-prop"
 	ExchangeTessera                     = "tessera"
 	ExchangeThenaFusionV3               = "thena-fusion-v3"
 	ExchangeThogProp                    = "thog-prop"
@@ -320,6 +353,7 @@ const (
 	ExchangeUmbraeDamm                  = "umbrae-damm"
 	ExchangeUmbraeDlmm                  = "umbrae-dlmm"
 	ExchangeUniPool                     = "unipool"
+	ExchangeUniPoolV3                   = "unipool-v3"
 	ExchangeUniSwap                     = "uniswap"
 	ExchangeUniswapLO                   = "uniswap-lo"
 	ExchangeUniSwapV1                   = "uniswap-v1"
@@ -354,17 +388,22 @@ const (
 	ExchangeUniswapV4Flaunch            = "uniswap-v4-flaunch"
 	ExchangeUniswapV4GlueHook           = "uniswap-v4-gluehook"
 	ExchangeUniswapV4HyFiProp           = "uniswap-v4-hyfiprop"
+	ExchangeUniswapV4Hermes             = "uniswap-v4-hermes"
 	ExchangeUniswapV4Inverse            = "uniswap-v4-inverse"
+	ExchangeUniswapV4Kalos              = "uniswap-v4-kalos"
 	ExchangeUniswapV4Kem                = "uniswap-v4-kem"
 	ExchangeUniswapV4Livo               = "uniswap-v4-livo"
 	ExchangeUniswapV4LotFlow            = "uniswap-v4-lotflow"
 	ExchangeUniswapV4Mofo               = "uniswap-v4-mofo"
+	ExchangeUniswapV4Moonpot            = "uniswap-v4-moonpot"
 	ExchangeUniswapV4NavJit             = "uniswap-v4-navjit"
 	ExchangeUniswapV4NftStrategy        = "uniswap-v4-nftstrat"
 	ExchangeUniswapV4O1                 = "uniswap-v4-o1"
 	ExchangeUniswapV4OdysFun            = "uniswap-v4-odysfun"
 	ExchangeUniswapV4OneToken           = "uniswap-v4-onetoken"
+	ExchangeUniswapV4OzLimitOrder       = "uniswap-v4-lo"
 	ExchangeUniswapV4PonsV2             = "uniswap-v4-pons-v2"
+	ExchangeUniswapV4Poseidon           = "uniswap-v4-poseidon"
 	ExchangeUniswapV4Prm                = "uniswap-v4-prm"
 	ExchangeUniswapV4Reafund            = "uniswap-v4-reafund"
 	ExchangeUniswapV4Renzo              = "uniswap-v4-renzo"
@@ -383,6 +422,8 @@ const (
 	ExchangeValantisStex                = "valantis-stex"
 	ExchangeVelocoreV2CPMM              = "velocore-v2-cpmm"
 	ExchangeVelocoreV2WombatStable      = "velocore-v2-wombat-stable"
+	ExchangeVelodromeCL2                = "velodrome-cl-2"
+	ExchangeVelodromeCL3                = "velodrome-cl-3"
 	ExchangeVelodromeV2                 = "velodrome-v2"
 	ExchangeVirtualFun                  = "virtual-fun"
 	ExchangeVirtualFunV2                = "virtual-fun-v2"
@@ -399,6 +440,8 @@ const (
 	ExchangeWooFiV3                     = "woofi-v3"
 	ExchangeWrappedNative               = "wrapped-native"
 	ExchangeWRSETH                      = "wrseth"
+	ExchangeZkSwapStable                = "zkswap-stable"
+	ExchangeCustomWrappedNative         = "custom-wrapped-native"
 	ExchangeXSolvBTC                    = "xsolvbtc"
 	ExchangePrintr                      = "printr"
 	ExchangeBaseline                    = "baseline"
@@ -417,6 +460,7 @@ var RFQSourceSet = map[Exchange]struct{}{
 	ExchangeLO1inch:               {},
 
 	ExchangeBebop:      {},
+	ExchangeClearRFQ:   {},
 	ExchangeClipper:    {},
 	ExchangeDexalot:    {},
 	ExchangeHashflowV3: {},
@@ -452,6 +496,20 @@ func IsRFQSource[T ~string](exchange T) bool {
 	return strings.HasPrefix(string(exchange), pmmSourcePrefix)
 }
 
+// LimitOrderSourceSet is the set of passive limit-order exchanges. Their orders are signed ahead of
+// time, unlike a maker quoting per request.
+var LimitOrderSourceSet = map[Exchange]struct{}{
+	ExchangeKyberSwapLimitOrder:   {},
+	ExchangeKyberSwapLimitOrderDS: {},
+	ExchangeLO1inch:               {},
+	ExchangeUniswapLO:             {},
+}
+
+func IsLimitOrderSource[T ~string](exchange T) bool {
+	_, ok := LimitOrderSourceSet[Exchange(exchange)]
+	return ok
+}
+
 // needFallbackSourceSet is a set of exchanges that
 // need to have a fallback swap (in addition to RFQ sources).
 var needFallbackSourceSet = map[Exchange]struct{}{
@@ -460,6 +518,7 @@ var needFallbackSourceSet = map[Exchange]struct{}{
 	ExchangeBrownfiV2:     {},
 	ExchangeBrownfiV3:     {},
 	ExchangeMento:         {},
+	ExchangeEfficientProp: {}, // fills only in its block builder's blocks, reverts in another's
 }
 
 func NeedsFallbackSource[T ~string](exchange T) bool {
@@ -500,13 +559,21 @@ var PropAMMSourceSet = map[Exchange]struct{}{
 	ExchangeThogProp:           {},
 	ExchangeSpireProp:          {},
 	ExchangeUSCoreProp:         {},
+	ExchangeSpireHyperCoreProp: {},
 	ExchangeNemoProp:           {},
 	ExchangeBTRProp:            {},
 	ExchangeUniswapV4HyFiProp:  {},
-	ExchangePancakeProp:        {},
+	ExchangeLiquidFiProp:       {},
 	ExchangeBiconomyProp:       {},
 	ExchangeDaikonProp:         {},
 	ExchangeStelaxisProp:       {},
+	ExchangeEfraProp:           {},
+	ExchangeRhammProp:          {},
+	ExchangeNightlyProp:        {},
+	ExchangeSyntropiaProp:      {},
+	ExchangeBoltProp:           {},
+	ExchangeEfficientProp:      {},
+	ExchangeOortProp:           {},
 }
 
 func IsPropAMMSource[T ~string](exchange T) bool {
@@ -518,12 +585,15 @@ func IsPropAMMSource[T ~string](exchange T) bool {
 // only allow a single swap in a route.
 var SingleSwapSourceSet = map[Exchange]struct{}{
 	ExchangeBebop:            {},
+	ExchangeBoltProp:         {},
+	ExchangeEfficientProp:    {},
 	ExchangeClipper:          {},
 	ExchangeOvernightUsdp:    {},
 	ExchangeEulerSwap:        {},
 	ExchangeEulerSwapV2:      {},
 	ExchangeUniswapV4Euler:   {},
 	ExchangeUniswapV4EulerV2: {},
+	ExchangeUniswapV4Hermes:  {},
 	ExchangeWooFiV3:          {},
 }
 

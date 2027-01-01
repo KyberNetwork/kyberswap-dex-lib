@@ -2,15 +2,17 @@
 package hooktest
 
 import (
-	"math/big"
+	"errors"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
@@ -68,29 +70,46 @@ func NewPoolSimulatorAt(t testing.TB, hookAddress common.Address, hookExtra any,
 }
 
 // RequireRoundTrip requires CalcAmountOut(CalcAmountIn(amountOut)) to give amountOut to within 1e-9, both ways,
-// for amountOut at 1e-6, 1e-3 and 1e-1 of the output reserve. That is tight enough to catch a hook applying the
-// on-chain exact-out fee rule instead of inverting its exact-in fee, which is off by about fee^2.
+// for amountOut at 1e-6, 1e-3 and 1e-1 of the output reserve, tight enough to catch a wrong exact-out fee rule.
+// ErrInsufficientBalance from CalcAmountIn is a pool limit: it asserts that error, then exact-in must quote with no error.
 func RequireRoundTrip(t testing.TB, pSim *uniswapv4.PoolSimulator) {
 	t.Helper()
 	tokens, reserves := pSim.GetTokens(), pSim.GetReserves()
 	for idxOut := range tokens {
 		tokenIn, tokenOut := tokens[1-idxOut], tokens[idxOut]
-		for _, frac := range []int64{1e6, 1e3, 10} {
-			amountOut := new(big.Int).Quo(reserves[idxOut], big.NewInt(frac))
-			resIn, err := pSim.CalcAmountIn(pool.CalcAmountInParams{
-				TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: new(big.Int).Set(amountOut)},
+		for _, frac := range []uint64{1e6, 1e3, 10} {
+			var amountOut uint256.Int
+			amountOut.Div(&reserves[idxOut], uint256.NewInt(frac))
+			resIn, err := pSim.CalcAmtIn(pool.CalcAmtInParams{
+				TokenAmountOut: pool.TokenAmt{Token: tokenOut, Amount: amountOut},
 				TokenIn:        tokenIn,
 			})
-			require.NoError(t, err, "amountOut %s of token%d", amountOut, idxOut)
-			resOut, err := pSim.CalcAmountOut(pool.CalcAmountOutParams{
-				TokenAmountIn: pool.TokenAmount{Token: tokenIn, Amount: resIn.TokenAmountIn.Amount},
+			if errors.Is(err, uniswapv3.ErrInsufficientBalance) {
+				exactIn, err := pSim.CalcAmtOut(pool.CalcAmtOutParams{
+					TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: amountOut},
+					TokenOut:      tokenOut,
+				})
+				require.NoError(t, err, "exact-in of amountOut %s of token%d", &amountOut, idxOut)
+				require.False(t, exactIn.TokenAmountOut.Amount.IsZero(), "exact-in of amountOut %s of token%d",
+					&amountOut, idxOut)
+				continue
+			}
+			require.NoError(t, err, "amountOut %s of token%d", &amountOut, idxOut)
+			resOut, err := pSim.CalcAmtOut(pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: resIn.TokenAmountIn.Amount},
 				TokenOut:      tokenOut,
 			})
 			require.NoError(t, err)
-			diff := new(big.Int).Sub(resOut.TokenAmountOut.Amount, amountOut)
-			require.LessOrEqual(t, new(big.Int).Abs(diff).Cmp(new(big.Int).Quo(amountOut, big.NewInt(1e9))), 0,
-				"token%d: amountOut %s, amountIn %s gives %s", idxOut, amountOut, resIn.TokenAmountIn.Amount,
-				resOut.TokenAmountOut.Amount)
+			var diff, tol uint256.Int
+			if resOut.TokenAmountOut.Amount.Gt(&amountOut) {
+				diff.Sub(&resOut.TokenAmountOut.Amount, &amountOut)
+			} else {
+				diff.Sub(&amountOut, &resOut.TokenAmountOut.Amount)
+			}
+			tol.Div(&amountOut, uint256.NewInt(1e9))
+			require.LessOrEqual(t, diff.Cmp(&tol), 0,
+				"token%d: amountOut %s, amountIn %s gives %s", idxOut, &amountOut, &resIn.TokenAmountIn.Amount,
+				&resOut.TokenAmountOut.Amount)
 		}
 	}
 }

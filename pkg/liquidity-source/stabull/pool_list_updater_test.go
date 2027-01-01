@@ -2,20 +2,19 @@ package stabull
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/KyberNetwork/ethrpc"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 )
 
 // TestPoolsListUpdater_GetNewPools_Discovery tests the complete pool discovery flow
 func TestPoolsListUpdater_GetNewPools_Discovery(t *testing.T) {
-	if os.Getenv("CI") != "" || testing.Short() {
-		t.Skip("Skipping integration test")
-	}
+	test.SkipCI(t)
 
 	tests := []struct {
 		name           string

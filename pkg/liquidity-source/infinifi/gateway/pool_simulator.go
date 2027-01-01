@@ -5,10 +5,12 @@ import (
 	"strings"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
@@ -80,6 +82,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 
 	// Determine swap type and calculate output
 	var amountOut *big.Int
+	var err error
 	var gas int64
 	var swapInfo SwapInfo
 	switch {
@@ -98,7 +101,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			Action:            ActionRedeem,
 			QuoterControllers: []string{RedeemControllerAddress},
 		}
-		amountOut = s.calculateRedeem(amountIn)
+		amountOut, err = s.calculateRedeem(amountIn)
 		gas = gasRedeem
 
 	case tokenIn == s.iusd && tokenOut == s.siusd:
@@ -154,12 +157,15 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			Action:            ActionUnstakeAndRedeem,
 			QuoterControllers: []string{RedeemControllerAddress},
 		}
-		amountOut = s.calculateUnstakeAndRedeem(amountIn)
+		amountOut, err = s.calculateUnstakeAndRedeem(amountIn)
 		gas = gasUnstakeAndRedeem
 
 	default:
 		// All other paths are unsupported
 		return nil, ErrSwapNotSupported
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	return &pool.CalcAmountOutResult{
@@ -185,13 +191,63 @@ func (s *PoolSimulator) calculateMint(usdcAmount *big.Int) *big.Int {
 	return iusdAmount
 }
 
-// calculateRedeem: iUSD → USDC (1:1 via RedeemController)
-func (s *PoolSimulator) calculateRedeem(iusdAmount *big.Int) *big.Int {
-	// RedeemController provides 1:1 conversion
-	// iUSD has 18 decimals, USDC has 6 decimals
-	// Need to scale: USDC = iUSD / 10^12
-	usdcAmount := new(big.Int).Div(iusdAmount, bignumber.TenPowInt(12))
-	return usdcAmount
+// calculateRedeem mirrors RedeemController.redeem: the beforeRedeemHook moves farmed funds into
+// the controller and only the resulting liquidity is paid out. A redeem the controller cannot pay
+// in full is not quoted: the contract would pay what it holds and queue the rest for the recipient,
+// so the input is spent but not all of it comes back as output.
+func (s *PoolSimulator) calculateRedeem(iusdAmount *big.Int) (*big.Int, error) {
+	if s.Redeem == nil {
+		// never tracked: keep the 1:1 assumption
+		return new(big.Int).Div(iusdAmount, bignumber.TenPowInt(12)), nil
+	}
+	if s.Redeem.Unreadable {
+		return nil, ErrRedeemStateUnreadable
+	}
+	if s.Redeem.Paused {
+		return nil, ErrContractPaused
+	}
+	if !s.Redeem.QueueLength.IsZero() {
+		return nil, ErrRedemptionQueued
+	}
+	var amount, want uint256.Int
+	amount.SetFromBig(iusdAmount)
+	if amount.Lt(s.Redeem.MinAmount) {
+		return nil, ErrRedeemAmountTooLow
+	}
+	// assetAmountOut = _convertReceiptToAsset(amount, convertRatio)
+	big256.MulWadDown(&want, &amount, s.Redeem.Ratio)
+	if want.IsZero() {
+		return nil, ErrRedeemAmountTooLow
+	}
+	capacity, err := s.redeemCapacity()
+	if err != nil {
+		return nil, err
+	}
+	if capacity.Lt(&want) {
+		return nil, pool.ErrNotEnoughInventory
+	}
+	return want.ToBig(), nil
+}
+
+// redeemCapacity is RedeemController.liquidity() as seen after the hook ran.
+func (s *PoolSimulator) redeemCapacity() (uint256.Int, error) {
+	var capacity uint256.Int
+	capacity.Set(s.Redeem.Liquidity)
+	if s.Redeem.HookPaused {
+		return capacity, nil
+	}
+	for i := range s.Redeem.Farms {
+		farm := &s.Redeem.Farms[i]
+		if !farm.IsFarm || farm.Paused || farm.Liquidity.IsZero() {
+			continue
+		}
+		// ManualRebalancer.singleMovement reverts on its own pause
+		if s.Redeem.RebalancerPaused {
+			return capacity, ErrContractPaused
+		}
+		capacity.Add(&capacity, farm.Liquidity)
+	}
+	return capacity, nil
 }
 
 // calculateStake: iUSD → siUSD (ERC4626 share conversion)
@@ -267,7 +323,7 @@ func (s *PoolSimulator) calculateMintAndLock(usdcAmount *big.Int, bucketIndex in
 }
 
 // calculateUnstakeAndRedeem: siUSD → USDC (combined unstake + redeem)
-func (s *PoolSimulator) calculateUnstakeAndRedeem(siusdAmount *big.Int) *big.Int {
+func (s *PoolSimulator) calculateUnstakeAndRedeem(siusdAmount *big.Int) (*big.Int, error) {
 	// First: siUSD → iUSD (unstake with ERC4626 conversion)
 	iusdAmount := s.calculateUnstake(siusdAmount)
 
@@ -304,7 +360,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 
 	case tokenIn == s.iusd && tokenOut == s.usdc:
 		// iUSD → USDC (redeem)
-		s.IUSDSupply = new(big.Int).Sub(s.IUSDSupply, amountIn)
+		s.applyRedeem(amountIn)
 
 	case tokenIn == s.iusd && tokenOut == s.siusd:
 		// iUSD → siUSD (stake)
@@ -361,7 +417,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		s.SIUSDTotalAssets = new(big.Int).Sub(s.SIUSDTotalAssets, iusdAmount)
 		s.SIUSDSupply = new(big.Int).Sub(s.SIUSDSupply, amountIn)
 		// Update iUSD supply (redeem)
-		s.IUSDSupply = new(big.Int).Sub(s.IUSDSupply, iusdAmount)
+		s.applyRedeem(iusdAmount)
 	}
 	// Update reserves for display
 	s.Info.Reserves[1] = new(big.Int).Set(s.SIUSDTotalAssets)
@@ -371,6 +427,35 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 			s.Info.Reserves[i+2] = new(big.Int).Set(bucket.TotalSupply)
 		}
 	}
+}
+
+// applyRedeem consumes a redeem calculateRedeem quoted, which the controller pays in full: the
+// hook moves the asset amount out of the farms in priority order, the controller pays it and the
+// receipt tokens are burned.
+func (s *PoolSimulator) applyRedeem(iusdAmount *big.Int) {
+	if s.Redeem == nil {
+		s.IUSDSupply = new(big.Int).Sub(s.IUSDSupply, iusdAmount)
+		return
+	}
+	var amount, want, remaining, pull uint256.Int
+	amount.SetFromBig(iusdAmount)
+	big256.MulWadDown(&want, &amount, s.Redeem.Ratio)
+	remaining.Set(&want)
+
+	if !s.Redeem.HookPaused {
+		for i := range s.Redeem.Farms {
+			farm := &s.Redeem.Farms[i]
+			if remaining.IsZero() || !farm.IsFarm || farm.Paused || farm.Liquidity.IsZero() {
+				continue
+			}
+			pull.Set(big256.Min(farm.Liquidity, &remaining))
+			farm.Liquidity.Sub(farm.Liquidity, &pull)
+			s.Redeem.Liquidity.Add(s.Redeem.Liquidity, &pull)
+			remaining.Sub(&remaining, &pull)
+		}
+	}
+	s.Redeem.Liquidity.Sub(s.Redeem.Liquidity, &want)
+	s.IUSDSupply = new(big.Int).Sub(s.IUSDSupply, iusdAmount)
 }
 
 func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
@@ -400,11 +485,29 @@ func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
 			},
 		}
 	}
+	if s.Redeem != nil {
+		cloned.Redeem = s.Redeem.clone()
+	}
+
 	// Clone reserves
 	cloned.Info.Reserves = make([]*big.Int, len(s.Info.Reserves))
 	for i, r := range s.Info.Reserves {
 		cloned.Info.Reserves[i] = new(big.Int).Set(r)
 	}
 
+	return &cloned
+}
+
+func (r *RedeemState) clone() *RedeemState {
+	cloned := *r
+	cloned.Ratio = new(uint256.Int).Set(r.Ratio)
+	cloned.Liquidity = new(uint256.Int).Set(r.Liquidity)
+	cloned.QueueLength = new(uint256.Int).Set(r.QueueLength)
+	cloned.MinAmount = new(uint256.Int).Set(r.MinAmount)
+	cloned.Farms = make([]RedeemFarm, len(r.Farms))
+	for i := range r.Farms {
+		cloned.Farms[i] = r.Farms[i]
+		cloned.Farms[i].Liquidity = new(uint256.Int).Set(r.Farms[i].Liquidity)
+	}
 	return &cloned
 }

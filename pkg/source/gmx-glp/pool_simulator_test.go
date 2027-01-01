@@ -1,6 +1,7 @@
 package gmxglp
 
 import (
+	"math/big"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -92,4 +93,22 @@ func TestPoolSimulator_MintAndStakeGlp(t *testing.T) {
 			//assert.Equal(t, tc.expectedAmountOut, calcAmountOutResult.TokenAmountOut.Amount.String())
 		})
 	}
+}
+
+func TestCloneDynamicFee(t *testing.T) {
+	const token = "asset"
+	v := &Vault{
+		HasDynamicFees: true, MintBurnFeeBasicPoints: big.NewInt(30), TaxBasisPoints: big.NewInt(20),
+		USDG: &USDG{TotalSupply: big.NewInt(100)}, TotalTokenWeights: big.NewInt(1),
+		TokenWeights: map[string]*big.Int{token: big.NewInt(1)},
+		USDGAmounts:  map[string]*big.Int{token: big.NewInt(50)},
+	}
+	orig := &PoolSimulator{vault: v, vaultUtils: NewVaultUtils(v),
+		yearnTokenVault: &YearnTokenVault{TotalIdle: new(big.Int)}}
+	clone := orig.CloneState().(*PoolSimulator)
+	clone.vault.IncreaseUSDGAmount(token, big.NewInt(50))
+
+	// Only the original is below target and earns a rebate on the next mint.
+	assert.Equal(t, int64(31), clone.vaultUtils.GetBuyUsdgFeeBasisPoints(token, big.NewInt(10)).Int64())
+	assert.Equal(t, int64(20), orig.vaultUtils.GetBuyUsdgFeeBasisPoints(token, big.NewInt(10)).Int64())
 }

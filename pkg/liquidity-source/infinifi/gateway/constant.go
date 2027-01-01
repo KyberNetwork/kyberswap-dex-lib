@@ -2,6 +2,10 @@ package gateway
 
 import (
 	"errors"
+
+	pkgerrors "github.com/pkg/errors"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 const (
@@ -20,6 +24,25 @@ const (
 	coreControlledPausedMethod = "paused"
 	defaultReserves            = "100000000000000"
 
+	// InfiniFiGateway methods
+	gatewayGetAddressMethod = "getAddress"
+	redeemControllerName    = "redeemController"
+
+	// RedeemController methods
+	redeemControllerLiquidityMethod           = "liquidity"
+	redeemControllerQueueLengthMethod         = "queueLength"
+	redeemControllerReceiptToAssetMethod      = "receiptToAsset"
+	redeemControllerMinRedemptionAmountMethod = "minRedemptionAmount"
+	redeemControllerBeforeRedeemHookMethod    = "beforeRedeemHook"
+
+	// BeforeRedeemHook methods
+	hookManualRebalancerMethod = "manualRebalancer"
+	hookFarmRegistryMethod     = "farmRegistry"
+
+	// Farm / FarmRegistry methods
+	farmLiquidityMethod      = "liquidity"
+	farmRegistryIsFarmMethod = "isFarm"
+
 	// Gas estimates
 	gasMint             int64 = 1002480 // USDC → iUSD
 	gasStake            int64 = 171489  // iUSD → siUSD
@@ -34,4 +57,9 @@ const (
 var (
 	ErrContractPaused   = errors.New("contract paused")
 	ErrSwapNotSupported = errors.New("swap path not supported")
+
+	// redeem path
+	ErrRedemptionQueued      = errors.New("redemption queue is not empty")
+	ErrRedeemStateUnreadable = errors.New("redeem state could not be read")
+	ErrRedeemAmountTooLow    = pkgerrors.WithMessage(pool.ErrSwapAmountBelowMin, "redeem amount below minimum")
 )

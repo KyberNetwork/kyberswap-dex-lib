@@ -60,16 +60,9 @@ func SafeAdd(a, b *uint256.Int) *uint256.Int {
 
 // SafeSqrt https://github.com/DODOEX/contractV2/blob/c58c067c4038437610a9cc8aef8f8025e2af4f63/contracts/lib/SafeMath.sol#L56
 func SafeSqrt(x *uint256.Int) *uint256.Int {
-	var z, y, tmp uint256.Int
-	z.Div(x, number.Number_2)
-	z.Add(&z, number.Number_1)
-	y.Set(x)
-	for z.Cmp(&y) < 0 {
-		y.Set(&z)
-		tmp.Div(x, &z)
-		tmp.Add(&tmp, &z)
-		z.Div(&tmp, number.Number_2)
+	// The Babylonian loop returns floor(sqrt(x)) for every x except 2, where it returns 2.
+	if x.IsUint64() && x.Uint64() == 2 {
+		return new(uint256.Int).Set(x)
 	}
-
-	return new(uint256.Int).Set(&y)
+	return new(uint256.Int).Sqrt(x)
 }

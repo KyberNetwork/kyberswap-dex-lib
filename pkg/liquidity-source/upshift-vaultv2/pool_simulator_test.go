@@ -34,13 +34,13 @@ func newSim(t *testing.T, e Extra) *PoolSimulator {
 	t.Helper()
 	extraBytes, err := json.Marshal(e)
 	require.NoError(t, err)
-	a, l := e.Reserves()
-	sim, err := NewPoolSimulator(entity.Pool{
+	r := e.Reserves()
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: entity.Pool{
 		Address: vault, Exchange: DexType, Type: DexType,
-		Reserves: []string{a.String(), l.String()},
+		Reserves: []string{r[0].String(), r[1].String()},
 		Tokens:   []*entity.PoolToken{{Address: ausd, Decimals: 6, Swappable: true}, {Address: earnLP, Decimals: 18, Swappable: true}},
 		Extra:    string(extraBytes), BlockNumber: 113871528,
-	})
+	}})
 	require.NoError(t, err)
 	return sim
 }
@@ -132,4 +132,90 @@ func TestUpdateBalance_Sequential(t *testing.T) {
 	// the clone taken before is untouched
 	_, err = quote(clone.(*PoolSimulator), "300000000")
 	assert.NoError(t, err)
+}
+
+// sentExtra is ethereum sentUSD at block 26734380, with the idle balance lowered to 50,000 USDC.
+func sentExtra() Extra {
+	return Extra{
+		Supply: u("117699071035543"), Valuation: u("124525904818375"), TotalAssets: u("124525743592320"),
+		MaxDeposit: u("100000000000000"), DepositCap: u("1000000000000000"),
+		Redeem: &Redeem{FeeBps: u("20"), MaxAmount: u("100000000000000"), Idle: u("50000000000")},
+	}
+}
+
+func redeem(sim *PoolSimulator, shares string) (*pool.CalcAmountOutResult, error) {
+	a, _ := new(big.Int).SetString(shares, 10)
+	return sim.CalcAmountOut(pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: earnLP, Amount: a}, TokenOut: ausd})
+}
+
+// 47353638499 shares is the largest redemption the fork accepted; one more reverted on transfer.
+func TestRedeem_IdleIsTheLimit(t *testing.T) {
+	t.Parallel()
+	sim := newSim(t, sentExtra())
+	res, err := redeem(sim, "47353638499")
+	require.NoError(t, err)
+	assert.False(t, res.TokenAmountOut.Amount.Cmp(big.NewInt(50000000000)) > 0)
+	_, err = redeem(sim, "47353638500")
+	assert.ErrorIs(t, err, ErrIdleBalance)
+}
+
+// Values are the fork's instantRedeem outputs: shares*totalAssets/supply less 20 bps.
+func TestRedeem_MatchesChain(t *testing.T) {
+	t.Parallel()
+	e := sentExtra()
+	e.Supply, e.Valuation, e.TotalAssets = u("117514383224109"), u("124897973853047"), u("124897971914051")
+	res, err := redeem(newSim(t, e), "1000000000")
+	require.NoError(t, err)
+	assert.Equal(t, "1060705699", res.TokenAmountOut.Amount.String()) // previewRedemption(1e9, true)
+	assert.Equal(t, "2125662", res.Fee.Amount.String())
+}
+
+// A second swap must see the first one's supply, totals and idle balance, in both directions.
+func TestUpdateBalance_Redeem(t *testing.T) {
+	t.Parallel()
+	for keepFee, wantTotal := range map[bool]string{false: "124504583570836", true: "124504625890878"} {
+		e := sentExtra()
+		e.Redeem.KeepFee = keepFee
+		sim := newSim(t, e)
+		clone := sim.CloneState()
+
+		res, err := redeem(sim, "20000000000")
+		require.NoError(t, err)
+		sim.UpdateBalance(pool.UpdateBalanceParams{
+			TokenAmountIn:  pool.TokenAmount{Token: earnLP, Amount: big.NewInt(20000000000)},
+			TokenAmountOut: *res.TokenAmountOut, SwapInfo: res.SwapInfo,
+		})
+		assert.Equal(t, wantTotal, sim.TotalAssets.Dec(), "keepFee %v", keepFee)
+		assert.Equal(t, "117679071035543", sim.Supply.Dec())
+		_, err = redeem(sim, "47353638499")
+		assert.ErrorIs(t, err, ErrIdleBalance)
+		_, err = redeem(clone.(*PoolSimulator), "47353638499")
+		assert.NoError(t, err)
+
+		// a deposit refills the idle balance
+		in := pool.TokenAmount{Token: ausd, Amount: big.NewInt(30000000000)}
+		dep, err := quote(sim, "30000000000")
+		require.NoError(t, err)
+		sim.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: in, TokenAmountOut: *dep.TokenAmountOut, SwapInfo: dep.SwapInfo})
+		_, err = redeem(sim, "47353638499")
+		assert.NoError(t, err)
+	}
+}
+
+func TestRedeem_Gates(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		set func(*Extra)
+		err error
+	}{
+		"paused":       {func(e *Extra) { e.Redeem.Paused = true }, ErrWithdrawalsPaused},
+		"sender gate":  {func(e *Extra) { e.SenderGated = true }, ErrSenderGated},
+		"max amount":   {func(e *Extra) { e.Redeem.MaxAmount = u("1000000") }, ErrMaxWithdrawal},
+		"deposit only": {func(e *Extra) { e.Redeem = nil }, ErrInvalidSwapPath},
+	} {
+		e := sentExtra()
+		tc.set(&e)
+		_, err := redeem(newSim(t, e), "1000000000")
+		assert.ErrorIs(t, err, tc.err, name)
+	}
 }

@@ -73,6 +73,7 @@ var (
 	})
 )
 
+// TenPow returns 10^decimal. The result may be a shared precomputed value: callers must not modify it.
 func TenPow[T constraints.Integer](decimal T) *uint256.Int {
 	if int(decimal) < len(preTenPow) {
 		return preTenPow[decimal]
@@ -248,4 +249,39 @@ func MulWadUp(res, x, y *uint256.Int) *uint256.Int {
 // MulWadDown multiplies x and y, then divides by BONE, rounding down, and stores the result in res.
 func MulWadDown(res, x, y *uint256.Int) *uint256.Int {
 	return MulDivDown(res, x, y, BONE)
+}
+
+// Mul512 returns the full 512-bit product of x*y as (hi, lo) by value.
+// Uses 128-bit halving to compute hi without MulMod, avoiding the Reciprocal cost.
+func Mul512(x, y *uint256.Int) (hi, lo uint256.Int) {
+	lo.Mul(x, y)
+
+	var xL, xH, yL, yH uint256.Int
+	xL.And(x, UMaxU128)
+	xH.Rsh(x, 128)
+	yL.And(y, UMaxU128)
+	yH.Rsh(y, 128)
+
+	// cross = (xL*yL)>>128 + xH*yL + xL*yH
+	// Track 256-bit overflow carries: each carry contributes 2^128 to hi.
+	var cross, tmp uint256.Int
+	cross.Mul(&xL, &yL)
+	cross.Rsh(&cross, 128)
+
+	tmp.Mul(&xH, &yL)
+	_, c1 := cross.AddOverflow(&cross, &tmp)
+
+	tmp.Mul(&xL, &yH)
+	_, c2 := cross.AddOverflow(&cross, &tmp)
+
+	hi.Mul(&xH, &yH)
+	cross.Rsh(&cross, 128)
+	hi.Add(&hi, &cross)
+	if c1 {
+		hi.Add(&hi, U2Pow128)
+	}
+	if c2 {
+		hi.Add(&hi, U2Pow128)
+	}
+	return
 }

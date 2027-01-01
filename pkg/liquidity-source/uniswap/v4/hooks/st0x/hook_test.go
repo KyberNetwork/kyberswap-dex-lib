@@ -11,6 +11,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -36,7 +37,7 @@ func TestHookFactoryUsesPoolReserves(t *testing.T) {
 			require.Equal(t, h.Reserve1, restored.Reserve1)
 			for _, direction := range []bool{true, false} {
 				for _, calcOut := range []bool{true, false} {
-					result, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: calcOut, ZeroForOne: direction, AmountSpecified: big.NewInt(10)})
+					result, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: calcOut, ZeroForOne: direction, AmountSpecified: uint256.NewInt(10)})
 					require.NoError(t, err)
 					require.Equal(t, "1000", h.Reserve0.Dec())
 					require.Equal(t, "2000", h.Reserve1.Dec())
@@ -53,7 +54,7 @@ func TestHookFactoryUsesPoolReserves(t *testing.T) {
 					require.Equal(t, "2000", h.Reserve1.Dec())
 				}
 			}
-			_, err = h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: big.NewInt(2001)})
+			_, err = h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: uint256.NewInt(2001)})
 			require.ErrorIs(t, err, ErrInsufficientRsv)
 		})
 	}
@@ -73,7 +74,7 @@ func TestPoolSimulatorWithMissingHookExtraReserves(t *testing.T) {
 	require.NoError(t, err)
 	params := pool.CalcAmountOutParams{TokenAmountIn: pool.TokenAmount{Token: token0, Amount: big.NewInt(10)}, TokenOut: token1}
 	for range 2 {
-		result, err := sim.CalcAmountOut(params)
+		result, err := testutil.CalcAmountOutNative(sim, params.TokenAmountIn, params.TokenOut, nil)
 		require.NoError(t, err)
 		require.Equal(t, big.NewInt(10), result.TokenAmountOut.Amount)
 	}
@@ -84,7 +85,7 @@ func TestBeforeSwapMissingReserves(t *testing.T) {
 		h := &Hook{Price: 1e18, Reserve0: reserves[0], Reserve1: reserves[1]}
 		for _, direction := range []bool{true, false} {
 			for _, calcOut := range []bool{true, false} {
-				_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: calcOut, ZeroForOne: direction, AmountSpecified: big.NewInt(10)})
+				_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: calcOut, ZeroForOne: direction, AmountSpecified: uint256.NewInt(10)})
 				require.ErrorIs(t, err, ErrMissingReserves)
 			}
 		}
@@ -115,7 +116,7 @@ func TestBeforeSwapStalenessGate(t *testing.T) {
 				Reserve0: uint256.NewInt(1000), Reserve1: uint256.NewInt(1000),
 				quoteAt: tc.now,
 			}
-			_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: big.NewInt(10)})
+			_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: uint256.NewInt(10)})
 			if tc.stale {
 				require.ErrorIs(t, err, ErrStalePrice)
 			} else {
@@ -131,7 +132,7 @@ func TestBeforeSwapStalenessGateUsesWallClockWhenUnset(t *testing.T) {
 		Price: 1e18, UpdatedAt: 1, MaxStaleness: 1,
 		Reserve0: uint256.NewInt(1000), Reserve1: uint256.NewInt(1000),
 	}
-	_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: big.NewInt(10)})
+	_, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: uint256.NewInt(10)})
 	require.ErrorIs(t, err, ErrStalePrice)
 }
 

@@ -3,6 +3,7 @@ package litepsm
 import (
 	"context"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/KyberNetwork/ethrpc"
@@ -142,6 +143,10 @@ func (t *PoolTracker) fetchRPCData(
 			Params: []any{*lo.CoalesceOrEmpty(staticExtra.GemJoin, staticExtra.InnerPsm, &psm)},
 		}, []any{&reserves[0]})
 	}
+	var usddPsm *usddPsmCalls
+	if t.isUsddPsm(pool.Address) {
+		usddPsm, req = addUsddPsmCalls(req, psm, staticExtra)
+	}
 	resp, err := req.Aggregate()
 	if err != nil {
 		logger.WithFields(logger.Fields{
@@ -167,5 +172,134 @@ func (t *PoolTracker) fetchRPCData(
 	if tOut.Sign() > 0 {
 		extra.TOut = big256.FromBig(tOut)
 	}
+	if usddPsm != nil {
+		if extra.Vat, err = t.fetchVatState(ctx, psm, usddPsm, overrides, resp.BlockNumber); err != nil {
+			return nil, nil, 0, err
+		}
+	}
 	return reserves, &extra, blockNumber, nil
+}
+
+// isUsddPsm tells whether the psm's config says it is vat-based. The key is matched case-insensitively: the pool
+// address is stored lowercased, and a psm keyed in checksummed case must not silently skip its Vat reads.
+func (t *PoolTracker) isUsddPsm(psm string) bool {
+	for addr, cfg := range t.cfg.PSMs {
+		if strings.EqualFold(addr, psm) {
+			return cfg.IsUsddPsm
+		}
+	}
+	return false
+}
+
+// usddPsmCalls holds what a vat-based psm and its joins expose. The Vat reads need the ilk, vat and usddJoin
+// returned here, so they are a second request. A nil gemLive means the psm joins itself.
+type usddPsmCalls struct {
+	sellEnabled, buyEnabled *big.Int
+	gemLive                 *big.Int
+	ilk                     [32]byte
+	usddJoin, vat           common.Address
+}
+
+// addUsddPsmCalls queues the views of a vat-based psm that need no address or ilk of the same round.
+func addUsddPsmCalls(req *ethrpc.Request, psm common.Address, staticExtra StaticExtra) (*usddPsmCalls, *ethrpc.Request) {
+	c := &usddPsmCalls{sellEnabled: new(big.Int), buyEnabled: new(big.Int)}
+	req = req.AddCall(&ethrpc.Call{
+		ABI: LitePSMABI, Target: hexutil.Encode(psm[:]), Method: litePSMMethodSellEnabled,
+	}, []any{&c.sellEnabled}).AddCall(&ethrpc.Call{
+		ABI: LitePSMABI, Target: hexutil.Encode(psm[:]), Method: litePSMMethodBuyEnabled,
+	}, []any{&c.buyEnabled}).AddCall(&ethrpc.Call{
+		ABI: LitePSMABI, Target: hexutil.Encode(psm[:]), Method: litePSMMethodUsddJoin,
+	}, []any{&c.usddJoin}).AddCall(&ethrpc.Call{
+		ABI: LitePSMABI, Target: hexutil.Encode(psm[:]), Method: litePSMMethodVat,
+	}, []any{&c.vat}).AddCall(&ethrpc.Call{
+		ABI: LitePSMABI, Target: hexutil.Encode(psm[:]), Method: litePSMMethodIlk,
+	}, []any{&c.ilk})
+	if staticExtra.GemJoin != nil {
+		c.gemLive = new(big.Int)
+		req = req.AddCall(&ethrpc.Call{
+			ABI: LitePSMABI, Target: hexutil.Encode(staticExtra.GemJoin[:]), Method: litePSMMethodLive,
+		}, []any{&c.gemLive})
+	}
+	return c, req
+}
+
+// fetchVatState reads what UsddPsm.sellGem/buyGem check in the Vat, at the block the first round was read at.
+func (t *PoolTracker) fetchVatState(
+	ctx context.Context,
+	psm common.Address,
+	c *usddPsmCalls,
+	overrides map[common.Address]gethclient.OverrideAccount,
+	blockNumber *big.Int,
+) (*VatState, error) {
+	usddJoin, vat := hexutil.Encode(c.usddJoin[:]), hexutil.Encode(c.vat[:])
+	joinBal, psmBal, usddLive, vatLive, debt, vatLine :=
+		new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int), new(big.Int)
+	urn := &vatUrn{Ink: new(big.Int), Art: new(big.Int)}
+	ilk := &vatIlk{Art: new(big.Int), Rate: new(big.Int), Spot: new(big.Int), Line: new(big.Int), Dust: new(big.Int)}
+	req := t.ethrpcClient.NewRequest().SetContext(ctx).SetOverrides(overrides).SetBlockNumber(blockNumber).
+		AddCall(&ethrpc.Call{
+			ABI: LitePSMABI, Target: usddJoin, Method: litePSMMethodLive,
+		}, []any{&usddLive}).
+		AddCall(&ethrpc.Call{
+			ABI: LitePSMABI, Target: vat, Method: litePSMMethodLive,
+		}, []any{&vatLive}).
+		AddCall(&ethrpc.Call{
+			ABI: LitePSMABI, Target: vat, Method: litePSMMethodUsdd, Params: []any{c.usddJoin},
+		}, []any{&joinBal}).
+		AddCall(&ethrpc.Call{
+			ABI: LitePSMABI, Target: vat, Method: litePSMMethodUsdd, Params: []any{psm},
+		}, []any{&psmBal}).
+		AddCall(&ethrpc.Call{
+			ABI: LitePSMABI, Target: vat, Method: litePSMMethodUrns, Params: []any{c.ilk, psm},
+		}, []any{urn}).
+		AddCall(&ethrpc.Call{
+			ABI: LitePSMABI, Target: vat, Method: litePSMMethodIlks, Params: []any{c.ilk},
+		}, []any{ilk}).
+		AddCall(&ethrpc.Call{
+			ABI: LitePSMABI, Target: vat, Method: litePSMMethodDebt,
+		}, []any{&debt}).
+		AddCall(&ethrpc.Call{
+			ABI: LitePSMABI, Target: vat, Method: litePSMMethodLine,
+		}, []any{&vatLine})
+	if _, err := req.Aggregate(); err != nil {
+		logger.WithFields(logger.Fields{
+			"dexID": DexTypeLitePSM,
+			"error": err,
+		}).Error("[fetchVatState] eth rpc call error")
+		return nil, err
+	}
+
+	return &VatState{
+		JoinBal: big256.FromBig(joinBal),
+		PsmBal:  big256.FromBig(psmBal),
+		UrnInk:  big256.FromBig(urn.Ink),
+		UrnArt:  big256.FromBig(urn.Art),
+		IlkArt:  big256.FromBig(ilk.Art),
+		Rate:    big256.FromBig(ilk.Rate),
+		Spot:    big256.FromBig(ilk.Spot),
+		IlkLine: big256.FromBig(ilk.Line),
+		Dust:    big256.FromBig(ilk.Dust),
+		Debt:    big256.FromBig(debt),
+		VatLine: big256.FromBig(vatLine),
+
+		SellEnabled: c.sellEnabled.Sign() > 0,
+		BuyEnabled:  c.buyEnabled.Sign() > 0,
+		GemLive:     c.gemLive == nil || c.gemLive.Sign() > 0,
+		UsddLive:    usddLive.Sign() > 0,
+		VatLive:     vatLive.Sign() > 0,
+	}, nil
+}
+
+// vatUrn and vatIlk are the tuple outputs of vat.urns and vat.ilks; ethrpc unpacks a call's return into its first output.
+type vatUrn struct {
+	Ink *big.Int
+	Art *big.Int
+}
+
+type vatIlk struct {
+	Art  *big.Int
+	Rate *big.Int
+	Spot *big.Int
+	Line *big.Int
+	Dust *big.Int
 }

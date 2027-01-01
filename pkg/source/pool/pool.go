@@ -113,7 +113,7 @@ type UpdateBalanceParams struct {
 	// Inventory is a reference to a per-request inventory balances.
 	// key is tokenAddress, balance is big.Float
 	// Must use reference (not copy)
-	SwapLimit SwapLimit
+	SwapLimitBig SwapLimitBig
 }
 
 type PoolInfo struct {
@@ -138,13 +138,13 @@ func (t *PoolInfo) GetTokenIndex(address string) int {
 type CalcAmountOutParams struct {
 	TokenAmountIn TokenAmount
 	TokenOut      string
-	Limit         SwapLimit
+	Limit         SwapLimitBig
 }
 
 type CalcAmountInParams struct {
 	TokenAmountOut TokenAmount
 	TokenIn        string
-	Limit          SwapLimit
+	Limit          SwapLimitBig
 }
 
 type CalcAmountInResult struct {
@@ -166,12 +166,37 @@ func CalcAmountOut(ctx context.Context, pool IPoolSimulator, tokenAmountIn Token
 		}
 	}()
 
-	return pool.CalcAmountOut(
-		CalcAmountOutParams{
-			TokenAmountIn: tokenAmountIn,
+	return DefaultCalcAmtOut(ctx, pool, tokenAmountIn, tokenOut, limit)
+}
+
+// DefaultCalcAmtOut quotes with the native uint256 CalcAmtOut when the pool has one, and returns its error as is.
+// Otherwise it uses the legacy big.Int CalcAmountOut.
+func DefaultCalcAmtOut(ctx context.Context, pool IPoolSimulator, tokenAmountIn TokenAmount, tokenOut string,
+	limit SwapLimit) (*CalcAmountOutResult, error) {
+	if native, ok := pool.(ICalcAmtOut); ok {
+		amtIn, err := tokenAmtFromBig(&tokenAmountIn)
+		if err != nil {
+			return nil, errors.Wrap(err, "token amount in")
+		}
+		res, err := native.CalcAmtOut(CalcAmtOutParams{
+			TokenAmountIn: amtIn,
 			TokenOut:      tokenOut,
 			Limit:         limit,
 		})
+		if err != nil || res == nil {
+			return nil, err
+		}
+		return calcAmountOutResultFromAmt(res), nil
+	}
+	legacy, ok := pool.(ILegacyCalcAmountOut)
+	if !ok {
+		return nil, errors.Errorf("pool %s has no CalcAmountOut or CalcAmtOut", pool.GetAddress())
+	}
+	return legacy.CalcAmountOut(CalcAmountOutParams{
+		TokenAmountIn: tokenAmountIn,
+		TokenOut:      tokenOut,
+		Limit:         AsSwapLimitBig(limit),
+	})
 }
 
 func FromEntity(e entity.Pool) Pool {

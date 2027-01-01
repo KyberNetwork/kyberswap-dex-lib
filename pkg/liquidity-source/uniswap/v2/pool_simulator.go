@@ -11,10 +11,10 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
-	tokentax "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v2/token-tax"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 type PoolSimulator struct {
@@ -78,27 +78,45 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+// CalcAmountOut prices a swap with the tokens' transfer tax (tokentax.CalcAmountOut): the pair is
+// paid the input less its sell tax, and pays out the output the swapper gets before its buy tax.
+// The reserves move by those pair-side amounts, carried in SwapInfo.
+func (s *PoolSimulator) CalcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	res, taxed, err := tokentax.CalcAmtOut(s.taxHandler, param, s.calcAmtOut)
+	if err != nil || taxed.EffectiveAmountIn == nil {
+		return res, err
+	}
+	res.SwapInfo = taxed
+	return res, nil
+}
+
+// CalcAmountIn is the inverse of CalcAmountOut (tokentax.CalcAmountIn).
+func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+	res, taxed, err := tokentax.CalcAmountIn(s.taxHandler, param, s.calcAmountIn)
+	if err != nil || taxed.EffectiveAmountIn == nil {
+		return res, err
+	}
+	res.SwapInfo = taxed
+	return res, nil
+}
+
+// calcAmountOut is the pair's own exact-in quote, untaxed.
+func (s *PoolSimulator) calcAmtOut(param pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenAmountIn, tokenOut := param.TokenAmountIn, param.TokenOut
 	indexIn, indexOut := s.GetTokenIndex(tokenAmountIn.Token), s.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, ErrInvalidToken
 	}
 
-	amountIn, overflow := uint256.FromBig(tokenAmountIn.Amount)
-	if overflow || amountIn.Sign() <= 0 {
+	amountIn := tokenAmountIn.Amount
+	if amountIn.Sign() <= 0 {
 		return nil, ErrInvalidAmountIn
 	}
 
 	reserveIn := s.reserves[indexIn]
 	reserveOut := s.reserves[indexOut]
 
-	// Pair receives input net of sell tax; user receives output net of buy tax.
-	// Reserves move by the pair-side amounts (effectiveAmountIn / grossAmountOut), carried in SwapInfo.
-	effectiveAmountIn := s.taxHandler.ApplySellTax(s.Info.Tokens[indexIn], amountIn)
-
-	// The pair keeps balances in uint112; a swap that pushes the input-side balance past 2^112-1
-	// reverts on-chain with OVERFLOW. Headroom can be near zero for huge-supply tokens.
+	effectiveAmountIn := &amountIn
 	if CheckUint112Overflow(reserveIn, effectiveAmountIn) {
 		return nil, ErrUint112Overflow
 	}
@@ -110,27 +128,15 @@ func (s *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return nil, ErrInsufficientOutputAmount
 	}
 
-	amountOut := s.taxHandler.ApplyBuyTax(s.Info.Tokens[indexOut], grossAmountOut)
-	if amountOut.Sign() <= 0 {
-		return nil, ErrInsufficientOutputAmount
-	}
-
-	result := &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{Token: s.Info.Tokens[indexOut], Amount: amountOut.ToBig()},
-		Fee:            &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
+	result := &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{Token: s.Info.Tokens[indexOut], Amount: *grossAmountOut},
 		Gas:            lo.CoalesceOrEmpty(s.Gas, defaultGas+extraGasByExchange[s.GetExchange()]),
-	}
-	if s.taxHandler.HasSellTax(s.Info.Tokens[indexIn]) ||
-		s.taxHandler.HasBuyTax(s.Info.Tokens[indexOut]) {
-		result.SwapInfo = SwapInfo{
-			EffectiveAmountIn: effectiveAmountIn.ToBig(),
-			GrossAmountOut:    grossAmountOut.ToBig(),
-		}
 	}
 	return result, nil
 }
 
-func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
+// calcAmountIn is the pair's own exact-out quote, untaxed.
+func (s *PoolSimulator) calcAmountIn(param pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
 	tokenAmountOut, tokenIn := param.TokenAmountOut, param.TokenIn
 	indexIn, indexOut := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenAmountOut.Token)
 	if indexIn < 0 || indexOut < 0 {
@@ -142,42 +148,28 @@ func (s *PoolSimulator) CalcAmountIn(param pool.CalcAmountInParams) (*pool.CalcA
 	if overflow || amountOut.Sign() <= 0 {
 		return nil, ErrInvalidAmountOut
 	}
-
-	// Pair must send grossAmountOut so the user still nets amountOut after buy tax;
-	// pair must receive effectiveAmountIn, so the user has to send amountIn grossed up for sell tax.
-	grossAmountOut := s.taxHandler.GrossUpBuyTax(s.Info.Tokens[indexOut], amountOut)
-	if !grossAmountOut.Lt(reserveOut) {
+	if !amountOut.Lt(reserveOut) {
 		return nil, ErrInsufficientLiquidity
 	}
 
-	effectiveAmountIn, err := s.getAmountIn(grossAmountOut, reserveIn, reserveOut)
+	amountIn, err := s.getAmountIn(amountOut, reserveIn, reserveOut)
 	if err != nil {
 		return nil, err
-	} else if effectiveAmountIn.Sign() <= 0 {
+	} else if amountIn.Sign() <= 0 {
 		return nil, ErrInsufficientInputAmount
 	}
 
 	// The pair keeps balances in uint112; a swap that pushes the input-side balance past 2^112-1
 	// reverts on-chain with OVERFLOW. Headroom can be near zero for huge-supply tokens.
-	if CheckUint112Overflow(reserveIn, effectiveAmountIn) {
+	if CheckUint112Overflow(reserveIn, amountIn) {
 		return nil, ErrUint112Overflow
 	}
 
-	amountIn := s.taxHandler.GrossUpSellTax(s.Info.Tokens[indexIn], effectiveAmountIn)
-
-	result := &pool.CalcAmountInResult{
+	return &pool.CalcAmountInResult{
 		TokenAmountIn: &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: amountIn.ToBig()},
 		Fee:           &pool.TokenAmount{Token: s.Info.Tokens[indexIn], Amount: bignumber.ZeroBI},
 		Gas:           lo.CoalesceOrEmpty(s.Gas, defaultGas+extraGasByExchange[s.GetExchange()]),
-	}
-	if s.taxHandler.HasSellTax(s.Info.Tokens[indexIn]) ||
-		s.taxHandler.HasBuyTax(s.Info.Tokens[indexOut]) {
-		result.SwapInfo = SwapInfo{
-			EffectiveAmountIn: effectiveAmountIn.ToBig(),
-			GrossAmountOut:    grossAmountOut.ToBig(),
-		}
-	}
-	return result, nil
+	}, nil
 }
 
 func (s *PoolSimulator) CloneState() pool.IPoolSimulator {
@@ -212,7 +204,7 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 	s.reserves[indexOut] = amtOut.Sub(s.reserves[indexOut], amtOut)
 }
 
-func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
+func (s *PoolSimulator) GetMetaInfo(_ string, tokenOut string) any {
 	exchange := s.GetExchange()
 	return PoolMeta{
 		Fee:             s.fee.Uint64(),
@@ -221,6 +213,7 @@ func (s *PoolSimulator) GetMetaInfo(_ string, _ string) any {
 		RouterSelector:  s.Selector,
 		NoFOT:           noFOTByExchange[exchange],
 		BlockNumber:     s.Info.BlockNumber,
+		BuyTaxed:        s.taxHandler.HasBuyTax(tokenOut),
 	}
 }
 

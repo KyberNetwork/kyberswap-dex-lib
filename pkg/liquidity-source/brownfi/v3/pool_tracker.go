@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"math/big"
 	"math/rand/v2"
+	"strconv"
 	"sync"
 	"time"
 
@@ -66,8 +67,8 @@ func (d *PoolTracker) GetNewPoolState(
 	// ── Static data (hourly) ───────────────────────────────────────────────
 	var staticExtra StaticExtra
 	_ = json.Unmarshal([]byte(p.StaticExtra), &staticExtra)
-	if time.Since(time.Unix(staticExtra.LastUpdated, 0)) > ttlStatic {
-		var priceOracle, pairConfigAddr common.Address
+	if staticExtra.PythContract == "" || time.Since(time.Unix(staticExtra.LastUpdated, 0)) > ttlStatic {
+		var priceOracle, pythContract, pairConfigAddr common.Address
 		if _, err := d.ethrpcClient.NewRequest().SetContext(ctx).
 			AddCall(&ethrpc.Call{
 				ABI: brownFiV3FactoryABI, Target: d.config.FactoryAddress,
@@ -95,6 +96,26 @@ func (d *PoolTracker) GetNewPoolState(
 			return p, errors.WithMessage(err, "fail to fetch static data")
 		}
 		staticExtra.PriceOracle = hexutil.Encode(priceOracle[:])
+		if _, err := d.ethrpcClient.NewRequest().SetContext(ctx).
+			AddCall(&ethrpc.Call{
+				ABI: brownFiV3OracleABI, Target: staticExtra.PriceOracle,
+				Method: oracleMethodPythContract,
+			}, []any{&pythContract}).
+			Call(); err != nil {
+			return p, errors.WithMessage(err, "fail to fetch pyth contract")
+		}
+		staticExtra.PythContract = hexutil.Encode(pythContract[:])
+		// Some chains put an adapter in front of Pyth. pyth() reverts when the gateway reads Pyth directly.
+		underlyingPyth := pythContract
+		if _, err := d.ethrpcClient.NewRequest().SetContext(ctx).
+			AddCall(&ethrpc.Call{
+				ABI: brownFiV3OracleABI, Target: staticExtra.PythContract,
+				Method: oracleMethodPyth,
+			}, []any{&underlyingPyth}).
+			TryAggregate(); err != nil {
+			return p, errors.WithMessage(err, "fail to fetch underlying pyth")
+		}
+		staticExtra.UnderlyingPyth = hexutil.Encode(underlyingPyth[:])
 		staticExtra.PairConfig = hexutil.Encode(pairConfigAddr[:])
 		staticExtra.LastUpdated = startTime.Unix()
 		staticExtraBytes, _ := json.Marshal(staticExtra)
@@ -152,11 +173,13 @@ func (d *PoolTracker) GetNewPoolState(
 		}
 	})
 
-	// ── Batch A: reserves, full pairConfig, ammPrice, updateFee, router balance, pause state ─
+	// ── Batch A: reserves, full pairConfig, ammPrice, updateFee, router balance, pause state,
+	//    on-chain feed prices ─
 	var reserveData GetReservesResult
 	var configResult PairConfigResult
 	var ammPrice, updateFee, routerBalance *big.Int
 	var isPaused bool
+	var adapterPrices, underlyingPrices [2]PriceResult
 	resp, err := d.ethrpcClient.NewRequest().SetContext(ctx).
 		AddCall(&ethrpc.Call{
 			ABI: brownFiV3PairABI, Target: p.Address,
@@ -173,7 +196,7 @@ func (d *PoolTracker) GetNewPoolState(
 			Params: []any{common.HexToAddress(p.Address)},
 		}, []any{&ammPrice}).
 		AddCall(&ethrpc.Call{
-			ABI: brownFiV3OracleABI, Target: staticExtra.PriceOracle,
+			ABI: brownFiV3OracleABI, Target: staticExtra.PythContract,
 			Method: oracleMethodGetUpdateFee,
 			Params: []any{extra.PriceUpdateData},
 		}, []any{&updateFee}).
@@ -186,6 +209,26 @@ func (d *PoolTracker) GetNewPoolState(
 			ABI: brownFiV3FactoryABI, Target: d.config.FactoryAddress,
 			Method: factoryMethodIsPaused,
 		}, []any{&isPaused}).
+		AddCall(&ethrpc.Call{
+			ABI: brownFiV3OracleABI, Target: staticExtra.PythContract,
+			Method: oracleMethodGetPriceUnsafe,
+			Params: []any{staticExtra.PriceFeedIds[0]},
+		}, []any{&adapterPrices[0]}).
+		AddCall(&ethrpc.Call{
+			ABI: brownFiV3OracleABI, Target: staticExtra.PythContract,
+			Method: oracleMethodGetPriceUnsafe,
+			Params: []any{staticExtra.PriceFeedIds[1]},
+		}, []any{&adapterPrices[1]}).
+		AddCall(&ethrpc.Call{
+			ABI: brownFiV3OracleABI, Target: staticExtra.UnderlyingPyth,
+			Method: oracleMethodGetPriceUnsafe,
+			Params: []any{staticExtra.PriceFeedIds[0]},
+		}, []any{&underlyingPrices[0]}).
+		AddCall(&ethrpc.Call{
+			ABI: brownFiV3OracleABI, Target: staticExtra.UnderlyingPyth,
+			Method: oracleMethodGetPriceUnsafe,
+			Params: []any{staticExtra.PriceFeedIds[1]},
+		}, []any{&underlyingPrices[1]}).
 		TryBlockAndAggregate()
 	if err != nil {
 		return p, err
@@ -248,6 +291,10 @@ func (d *PoolTracker) GetNewPoolState(
 		extra.Price1.Set(pythToQ64(pythUpdateData.Parsed[1].Price.Price, expo))
 		extra.Conf1.Set(pythToQ64(pythUpdateData.Parsed[1].Price.Conf, expo))
 
+		if err := setAdapterPrices(&extra, pythUpdateData.Binary.Data, adapterPrices, underlyingPrices); err != nil {
+			return p, err
+		}
+
 		extra.PriceUpdateData = lo.FilterMap(pythUpdateData.Binary.Data, func(d string, _ int) ([]byte, bool) {
 			if d == "" {
 				return nil, false
@@ -296,4 +343,24 @@ func (d *PoolTracker) GetNewPoolState(
 	p.Extra = string(extraBytes)
 	p.BlockNumber = resp.BlockNumber.Uint64()
 	return p, nil
+}
+
+// setAdapterPrices overrides price and conf of feeds that BrownFi serves from another oracle (RedStone, Hypercore) with
+// a synthetic conf. Swaps ignore the pushed Pyth price for these, so the on-chain values are the ones to quote with.
+// Such a feed has no update data, or its adapter price differs from the underlying Pyth price at the same block.
+func setAdapterPrices(extra *Extra, updateData []string, adapter, underlying [2]PriceResult) error {
+	prices, confs := [2]*uint256.Int{extra.Price0, extra.Price1}, [2]*uint256.Int{extra.Conf0, extra.Conf1}
+	for i, a := range adapter {
+		u := underlying[i]
+		noUpdateData := i < len(updateData) && updateData[i] == ""
+		if !noUpdateData && a.Price == u.Price && a.Expo == u.Expo && a.PublishTime == u.PublishTime {
+			continue
+		}
+		if a.Price == 0 { // adapter reverted, so would a swap
+			return ErrNoOnchainPrice
+		}
+		prices[i].Set(pythToQ64(strconv.FormatUint(a.Price, 10), int(a.Expo)))
+		confs[i].Set(pythToQ64(strconv.FormatUint(a.Conf, 10), int(a.Expo)))
+	}
+	return nil
 }

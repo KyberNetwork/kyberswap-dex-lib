@@ -1,6 +1,7 @@
 package gsm4626
 
 import (
+	"context"
 	"math/big"
 	"testing"
 
@@ -79,10 +80,7 @@ func TestCalcAmountOut(t *testing.T) {
 				Amount: tc.amountIn,
 			}
 			result, err := testutil.MustConcurrentSafe(t, func() (*pool.CalcAmountOutResult, error) {
-				return cloned.CalcAmountOut(pool.CalcAmountOutParams{
-					TokenAmountIn: tokenAmountIn,
-					TokenOut:      tokens[tc.tokenOutIdx].Address,
-				})
+				return pool.DefaultCalcAmtOut(context.Background(), cloned, tokenAmountIn, tokens[tc.tokenOutIdx].Address, nil)
 			})
 			tc.expectedError(t, err)
 			if err == nil {
@@ -90,7 +88,6 @@ func TestCalcAmountOut(t *testing.T) {
 				cloned.UpdateBalance(pool.UpdateBalanceParams{
 					TokenAmountIn:  tokenAmountIn,
 					TokenAmountOut: *result.TokenAmountOut,
-					Fee:            *result.Fee,
 					SwapInfo:       result.SwapInfo,
 				})
 			}
@@ -115,7 +112,6 @@ func TestGhoUsedRoundTrip(t *testing.T) {
 	cloned.UpdateBalance(pool.UpdateBalanceParams{
 		TokenAmountIn:  pool.TokenAmount{Token: tokens[0].Address, Amount: big.NewInt(1000000000000000000)},
 		TokenAmountOut: *buyResult.TokenAmountOut,
-		Fee:            *buyResult.Fee,
 		SwapInfo:       buyResult.SwapInfo,
 	})
 	assert.True(t, cloned.GhoUsed.IsZero())

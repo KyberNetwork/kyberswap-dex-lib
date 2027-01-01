@@ -1,17 +1,20 @@
 package uniswapv3
 
 import (
+	"math"
 	"math/big"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -55,25 +58,34 @@ func TestCalcAmountOut(t *testing.T) {
 	poolSim, err := NewPoolSimulator(*poolEntity, valueobject.ChainIDEthereum)
 	require.NoError(t, err)
 
-	// map[idxIn]map[idxOut]map[amtIn]expectedOut  (empty string = error expected)
 	// token0 = UNI (0x1f98...), token1 = WETH (0xc02a...)
-	testutil.TestCalcAmountOut(t, poolSim, map[int]map[int]map[string]string{
-		1: { // WETH -> UNI
-			0: {
-				"100000000000000000":           "37545796267979064399",      // 0.1 WETH
-				"1000000000000000000":          "375443790259475125204",     // 1 WETH
-				"10000000000000000000":         "3753021248804497424805",    // 10 WETH
-				"5000000000000000000000000000": "3379794010779937772256805", // 5e9 WETH (near full range)
-			},
-		},
-		0: { // UNI -> WETH
-			1: {
-				"10000000000000000000":   "26474434492819241",   // 10 UNI
-				"100000000000000000000":  "264741691210056513",  // 100 UNI
-				"1000000000000000000000": "2647151569544127171", // 1000 UNI
-			},
-		},
-	})
+	cases := []struct {
+		tokenIn, amtIn, wantOut string
+	}{
+		{"0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "100000000000000000", "37545796267979064399"},                // 0.1 WETH
+		{"0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "1000000000000000000", "375443790259475125204"},              // 1 WETH
+		{"0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "10000000000000000000", "3753021248804497424805"},            // 10 WETH
+		{"0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "5000000000000000000000000000", "3379794010779937772256805"}, // 5e9 WETH
+		{"0x1f9840a85d5af5bf1d1762f925bdaddc4201f984", "10000000000000000000", "26474434492819241"},                 // 10 UNI
+		{"0x1f9840a85d5af5bf1d1762f925bdaddc4201f984", "100000000000000000000", "264741691210056513"},               // 100 UNI
+		{"0x1f9840a85d5af5bf1d1762f925bdaddc4201f984", "1000000000000000000000", "2647151569544127171"},             // 1000 UNI
+	}
+	for _, tc := range cases {
+		res, err := poolSim.CalcAmtOut(pool.CalcAmtOutParams{
+			TokenAmountIn: pool.TokenAmt{Token: tc.tokenIn, Amount: *uint256.MustFromDecimal(tc.amtIn)},
+			TokenOut:      otherToken(poolSim, tc.tokenIn),
+		})
+		require.NoError(t, err, "%s in %s", tc.tokenIn, tc.amtIn)
+		assert.Equal(t, tc.wantOut, res.TokenAmountOut.Amount.Dec(), "%s in %s", tc.tokenIn, tc.amtIn)
+	}
+}
+
+// otherToken returns the pool token that is not tokenIn.
+func otherToken(sim *PoolSimulator, tokenIn string) string {
+	if sim.Info.Tokens[0] == tokenIn {
+		return sim.Info.Tokens[1]
+	}
+	return sim.Info.Tokens[0]
 }
 
 func TestCalcAmountIn(t *testing.T) {
@@ -84,7 +96,33 @@ func TestCalcAmountIn(t *testing.T) {
 	poolSim, err := NewPoolSimulator(*poolEntity, valueobject.ChainIDEthereum)
 	require.NoError(t, err)
 
-	testutil.TestCalcAmountIn(t, poolSim)
+	// Each exact-out amount must round-trip: CalcAmtOut of the quoted amountIn returns about the
+	// requested amountOut. The fixed seed keeps the sweep the same on every run.
+	rng := rand.New(rand.NewPCG(1, 2))
+	tokens := poolSim.GetTokens()
+	for idxIn, tokenIn := range tokens {
+		tokenOut := tokens[1-idxIn]
+		for range 32 {
+			amountOut := big.NewInt(int64(1e12 * (1 + rng.Float64()*1e3)))
+			res, err := poolSim.CalcAmountIn(pool.CalcAmountInParams{
+				TokenAmountOut: pool.TokenAmount{Token: tokenOut, Amount: amountOut},
+				TokenIn:        tokenIn,
+			})
+			require.NoError(t, err)
+			amountIn := uint256.MustFromBig(res.TokenAmountIn.Amount)
+			got, err := poolSim.CalcAmtOut(pool.CalcAmtOutParams{
+				TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
+				TokenOut:      tokenOut,
+			})
+			require.NoError(t, err)
+			gotOut := got.TokenAmountOut.Amount.ToBig()
+			diff := new(big.Int).Sub(gotOut, amountOut)
+			diffF, _ := new(big.Float).SetInt(diff).Float64()
+			outF, _ := new(big.Float).SetInt(amountOut).Float64()
+			require.True(t, diff.CmpAbs(big.NewInt(3)) <= 0 || math.Abs(diffF) <= 2e-4*outF,
+				"exact-out %s of %s: the quoted amountIn pays %s", amountOut, tokenOut, gotOut)
+		}
+	}
 }
 
 // TestCalcAmountInSolidlyV3 pins the exact-output path against a fixed expectation.
@@ -160,6 +198,51 @@ func TestTickRoundingToZero(t *testing.T) {
 	require.ErrorIs(t, err, ErrZeroAmount)
 }
 
+// TestCmpU256Big pins the uint256/big.Int comparison that replaces big.Int compares on the native
+// path, including the out-of-range bounds where a plain conversion would silently wrap.
+func TestCmpU256Big(t *testing.T) {
+	t.Parallel()
+	maxU256 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+	over := new(big.Int).Add(maxU256, big.NewInt(1))
+	cases := []struct {
+		name string
+		u    uint256.Int
+		b    *big.Int
+		want int
+	}{
+		{"equal", *uint256.NewInt(5), big.NewInt(5), 0},
+		{"u below", *uint256.NewInt(4), big.NewInt(5), -1},
+		{"u above", *uint256.NewInt(6), big.NewInt(5), 1},
+		{"zero vs zero", uint256.Int{}, big.NewInt(0), 0},
+		{"negative b is below every u", *uint256.NewInt(0), big.NewInt(-1), 1},
+		{"b above 2^256-1 is above every u", *new(uint256.Int).SetAllOne(), over, -1},
+		{"u max equals b max", *new(uint256.Int).SetAllOne(), maxU256, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, cmpU256Big(&tc.u, tc.b))
+		})
+	}
+}
+
+// TestExceedsMaxTxU256 must agree with exceedsMaxTx for every amount, including the exact cap
+// (not over it) and the case where the guard is unset or the token is not the launched one.
+func TestExceedsMaxTxU256(t *testing.T) {
+	t.Parallel()
+	const launched, other = "0xlaunched", "0xother"
+	capAmt := big.NewInt(50)
+	guarded := &PoolSimulator{maxTxToken: launched, maxTxAmount: capAmt}
+	unguarded := &PoolSimulator{}
+
+	for _, amt := range []int64{0, 49, 50, 51} {
+		u := uint256.NewInt(uint64(amt))
+		b := big.NewInt(amt)
+		assert.Equal(t, guarded.exceedsMaxTx(launched, b), guarded.exceedsMaxTxU256(launched, u), "amt %d", amt)
+		assert.Equal(t, guarded.exceedsMaxTx(other, b), guarded.exceedsMaxTxU256(other, u), "other token %d", amt)
+		assert.Equal(t, unguarded.exceedsMaxTx(launched, b), unguarded.exceedsMaxTxU256(launched, u), "unguarded %d", amt)
+	}
+}
+
 func TestCloneState(t *testing.T) {
 	t.Parallel()
 	poolEntity := new(entity.Pool)
@@ -169,13 +252,30 @@ func TestCloneState(t *testing.T) {
 	poolSim, err := NewPoolSimulator(*poolEntity, valueobject.ChainIDEthereum)
 	require.NoError(t, err)
 
-	testutil.TestCloneState(t, poolSim, pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{
-			Token:  "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
-			Amount: bignumber.NewBig10("1000000000000000000"),
-		},
-		TokenOut: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
-	}, nil)
+	clone := poolSim.CloneState()
+	tokenIn := "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984"
+	amtIn := uint256.MustFromDecimal("1000000000000000000")
+	tokenOut := "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+
+	before, err := poolSim.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: *amtIn},
+		TokenOut:      tokenOut,
+	})
+	require.NoError(t, err)
+
+	clone.UpdateState(pool.UpdateStateParams{
+		TokenAmountIn:  pool.TokenAmt{Token: tokenIn, Amount: *amtIn},
+		TokenAmountOut: *before.TokenAmountOut,
+		SwapInfo:       before.SwapInfo,
+	})
+
+	after, err := poolSim.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{Token: tokenIn, Amount: *amtIn},
+		TokenOut:      tokenOut,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, before.TokenAmountOut.Amount, after.TokenAmountOut.Amount,
+		"CloneState: UpdateState on clone mutated the original")
 }
 
 // TestMaxTxGuard exercises the odys-fun launch guard (see forks/odys-fun.Guard): a launched
@@ -247,4 +347,101 @@ func TestMaxTxGuard(t *testing.T) {
 		})
 		assert.ErrorIs(t, err, ErrMaxTxExceeded)
 	})
+}
+
+// TestPoolResetForTheLensIsNotBuilt: a pool reset for the lens keeps its tick but not its liquidity
+// until its next read. A hook that allows empty ticks lets it past the ticks check, and building it
+// would read the nil liquidity.
+func TestPoolResetForTheLensIsNotBuilt(t *testing.T) {
+	var p entity.Pool
+	require.NoError(t, json.Unmarshal([]byte(poolEncoded), &p))
+	p = tickspkg.WithoutState(p, 1)
+
+	var extra ExtraTickU256
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
+	require.NotNil(t, extra.Tick, "the reset keeps the tick")
+	_, err := NewPoolSimulatorWithExtra(p, &extra, SimulatorConfig{AllowEmptyTicks: true})
+	require.ErrorIs(t, err, ErrNoState)
+}
+
+// TestGasByExchange pins the gas model chosen by the pool's exchange: aero-cl (Aerodrome Slipstream with
+// the dynamic fee hook) has its own constants, every other exchange keeps defaultGas.
+func TestGasByExchange(t *testing.T) {
+	t.Parallel()
+
+	aeroCLGas := Gas{BaseGas: 310000, CrossInitTickGas: 75000, CrossEmptyWordGas: CrossEmptyWordGas}
+	defGas := Gas{BaseGas: 109334, CrossInitTickGas: 21492, CrossEmptyWordGas: CrossEmptyWordGas}
+
+	tests := []struct {
+		name     string
+		exchange string
+		want     Gas
+	}{
+		{"aero-cl", valueobject.ExchangeAeroCL, aeroCLGas},
+		{"plain uniswapv3", valueobject.ExchangeUniSwapV3, defGas},
+		{"empty exchange", "", defGas},
+	}
+
+	// token0 = UNI, token1 = WETH. The amounts cover no initialized tick crossed and several crossed.
+	const token0, token1 = "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984", "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
+	swaps := []struct {
+		tokenIn, tokenOut, amountIn string
+	}{
+		{token1, token0, "100000000000000000"},                 // 0.1 WETH
+		{token0, token1, "10000000000000000000"},               // 10 UNI
+		{token1, token0, "5000000000000000000000000000"},       // 5e9 WETH, crosses many ticks
+		{token0, token1, "1000000000000000000000000000000000"}, // 1e15 UNI, crosses many ticks
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			poolEntity := new(entity.Pool)
+			require.NoError(t, json.Unmarshal([]byte(poolEncoded), poolEntity))
+			poolEntity.Exchange = tc.exchange
+			poolSim, err := NewPoolSimulator(*poolEntity, valueobject.ChainIDEthereum)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, poolSim.Gas)
+
+			var crossed []int64
+			for _, s := range swaps {
+				amountIn := bignumber.NewBig10(s.amountIn)
+				res, err := poolSim.CalcAmountOut(pool.CalcAmountOutParams{
+					TokenAmountIn: pool.TokenAmount{Token: s.tokenIn, Amount: amountIn},
+					TokenOut:      s.tokenOut,
+				})
+				require.NoError(t, err)
+
+				// The loop counters come from the swap itself, so the expected gas does not depend on the
+				// constants under test.
+				var in uint256.Int
+				require.False(t, in.SetFromBig(amountIn))
+				sr, err := poolSim.V3Pool.GetOutputAmountV2(s.tokenIn == token0, in, uint256.Int{})
+				require.NoError(t, err)
+				want := tc.want.BaseGas + tc.want.CrossInitTickGas*int64(sr.CrossInitTickLoops) +
+					tc.want.CrossEmptyWordGas*int64(sr.CrossEmptyWordLoops)
+				assert.Equal(t, want, res.Gas, "swap %s", s.amountIn)
+				crossed = append(crossed, int64(sr.CrossInitTickLoops))
+			}
+
+			assert.Zero(t, crossed[0], "the first swap must cross no initialized tick")
+			var maxCrossed int64
+			for _, c := range crossed {
+				maxCrossed = max(maxCrossed, c)
+			}
+			assert.GreaterOrEqual(t, maxCrossed, int64(1), "some swap must cross an initialized tick")
+		})
+	}
+}
+
+// The aero-cl fee hook needs over 250k gas left when it runs, and each call above it holds back 1/64. The headroom
+// covers 11 such calls. A tx that reaches the pool through more of them needs a little more, or it reverts with "IG".
+func TestAeroCLGasHeadroom(t *testing.T) {
+	t.Parallel()
+	needed := 250_000.0
+	for range 11 {
+		needed = needed * 64 / 63
+	}
+	assert.GreaterOrEqual(t, float64(AeroCLGasHeadroom), needed)
 }

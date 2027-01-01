@@ -124,6 +124,7 @@ func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
 	vault.USDGAmounts = maps.Clone(p.vault.USDGAmounts)
 	vault.PoolAmounts = maps.Clone(p.vault.PoolAmounts)
 	cloned.vault = &vault
+	cloned.vaultUtils = NewVaultUtils(&vault)
 	yearnTokenVault := *p.yearnTokenVault
 	yearnTokenVault.TotalIdle = new(big.Int).Set(p.yearnTokenVault.TotalIdle)
 	yearnTokenVault.YearnStrategyMap = maps.Clone(p.yearnTokenVault.YearnStrategyMap)
@@ -192,11 +193,4 @@ func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {
 		ApprovalAddress: p.glpManager.Address,
 		BlockNumber:     p.Info.BlockNumber,
 	}
-}
-
-func (p *PoolSimulator) AfterMsgpackUnmarshal() error {
-	if p.vaultUtils != nil {
-		p.vaultUtils.vault = p.vault
-	}
-	return nil
 }

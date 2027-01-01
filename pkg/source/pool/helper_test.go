@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/mitchellh/mapstructure"
 	"github.com/stretchr/testify/assert"
@@ -14,8 +13,6 @@ import (
 // BenchmarkPropertiesToStruct/json-16         	  618277	      2227 ns/op
 // BenchmarkPropertiesToStruct/mapstructure
 // BenchmarkPropertiesToStruct/mapstructure-16 	  175678	      6521 ns/op
-// BenchmarkPropertiesToStruct/msgpack
-// BenchmarkPropertiesToStruct/msgpack-16      	  391466	      2592 ns/op
 func BenchmarkPropertiesToStruct(b *testing.B) {
 	properties := map[string]any{
 		"SubgraphAPI":        "https://api.thegraph.com/subgraphs/name/uniswap/uniswap-v3",
@@ -27,7 +24,7 @@ func BenchmarkPropertiesToStruct(b *testing.B) {
 		"TickLensAddress":    "0x123456",
 	}
 
-	var struct1, struct2, struct3 struct {
+	var struct1, struct2 struct {
 		DexID              string
 		SubgraphAPI        string      `json:"subgraphAPI"`
 		SubgraphHeaders    http.Header `json:"subgraphHeaders"`
@@ -60,20 +57,6 @@ func BenchmarkPropertiesToStruct(b *testing.B) {
 		}
 	})
 	assert.Equal(b, struct1, struct2)
-	b.Run("msgpack", func(b *testing.B) {
-		for i := 0; i < b.N; i++ {
-			data, err := msgpack.Marshal(properties)
-			if err != nil {
-				b.Fatal(err)
-			}
-
-			err = msgpack.Unmarshal(data, &struct3)
-			if err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	assert.Equal(b, struct1, struct3)
 
 	var empty1 struct{}
 	var empty2 any

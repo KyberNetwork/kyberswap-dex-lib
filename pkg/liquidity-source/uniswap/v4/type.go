@@ -9,6 +9,8 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv3 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3"
+	tickspkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v3/ticks"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 type PoolSwapInfo = uniswapv3.SwapInfo
@@ -16,6 +18,14 @@ type PoolSwapInfo = uniswapv3.SwapInfo
 type SwapInfo struct {
 	PoolSwapInfo
 	HookSwapInfo any
+	// FewReserve is the underlying balance left in the unwrapped Few token's contract after this
+	// swap, nil when the swap unwraps nothing; FewIdx is that Few token's pool index.
+	FewReserve *uint256.Int `json:"-"`
+	FewIdx     int          `json:"-"`
+	// Taxed is the PoolManager-side amounts of a swap that a token's transfer tax makes differ from
+	// the swapper's (see TaxInfo): what settle credited, net of sell tax, and what take paid out,
+	// before buy tax. nil when no tax applies.
+	tokentax.Taxed `json:"-"`
 }
 
 type SubgraphToken struct {
@@ -51,12 +61,28 @@ type Extra struct {
 	// TrackedAt (lv) is the unix time the tracker last confirmed the pool's state, kept outside hX
 	// so hX stays pure chain state. Only HookWithLiveness hooks carry it.
 	TrackedAt int64 `json:"lv,omitempty"`
+	// FewReserves (fwR), aligned with token order, is the underlying balance held by each
+	// Few-wrapped pool token's contract: FewWrappedToken.unwrapTo pays out of that balance alone,
+	// so it caps how much of the token can be unwrapped. Set only for pools holding a Few token.
+	FewReserves []*big.Int `json:"fwR,omitempty"`
+	// Fees (pF) is slot0 bits 184..231 as packed on-chain: lpFee<<24 | protocolFee, where protocolFee
+	// holds the zeroForOne fee in its low 12 bits and the oneForZero fee in the next 12. Set only
+	// while the protocol fee is on. entity.Pool.SwapFee stays the zeroForOne-combined fee, so a
+	// reader unaware of pF still quotes the zeroForOne direction exactly.
+	Fees uint64 `json:"pF,omitempty"`
+	// TaxInfo (tT) is the transfer tax a token of the pool charges against the PoolManager, as the
+	// tracker's probe measured it, with when to probe it again; nil when not tracked
+	// (Config.TokenTax off) or never probed.
+	TaxInfo *tokentax.TaxInfo `json:"tT,omitempty"`
 }
 
 type ExtraU256 struct {
 	*uniswapv3.ExtraTickU256
-	HookExtra json.RawMessage `json:"hX,omitempty"`
-	TrackedAt int64           `json:"lv,omitempty"`
+	HookExtra   json.RawMessage   `json:"hX,omitempty"`
+	TrackedAt   int64             `json:"lv,omitempty"`
+	FewReserves []*uint256.Int    `json:"fwR,omitempty"`
+	Fees        uint64            `json:"pF,omitempty"`
+	TaxInfo     *tokentax.TaxInfo `json:"tT,omitempty"`
 }
 
 type Slot0Data struct {
@@ -74,23 +100,41 @@ type FetchRPCResult struct {
 	SwapFee     uint32              `json:"swapFee"`
 	HookExtra   json.RawMessage     `json:"hX,omitempty"`
 	TrackedAt   int64               `json:"lv,omitempty"`
+	FewReserves []*big.Int          `json:"fwR,omitempty"`
+	TaxInfo     *tokentax.TaxInfo   `json:"tT,omitempty"`
+	// LensBlock is the block the ticks were last read whole at through the lens, 0 if never.
+	LensBlock uint64 `json:"-"`
+	// staticExtra is the pool's StaticExtra the fetch read, for the tax probe.
+	staticExtra StaticExtra
+	// StateBlock is the block R the slot0/liquidity read ran at, 0 under eth_call overrides. Hook
+	// state is read at R only by hooks that pass HookParam.BlockNumber to their calls. ToExtra copies
+	// it to the Extra.
+	tickspkg.TicksBasedStateBlock
 }
 
 // ToExtra builds the pool's Extra from this fetch and the given ticks. Every
 // writer of the tracked Extra goes through it, so a field added here reaches
 // all of them.
 func (r *FetchRPCResult) ToExtra(ticks []Tick) Extra {
-	return Extra{
+	extra := Extra{
 		Extra: &uniswapv3.Extra{
-			Liquidity:    r.Liquidity,
-			TickSpacing:  uint64(r.TickSpacing),
-			SqrtPriceX96: r.Slot0.SqrtPriceX96,
-			Tick:         r.Slot0.Tick,
-			Ticks:        ticks,
+			Liquidity:            r.Liquidity,
+			TickSpacing:          uint64(r.TickSpacing),
+			SqrtPriceX96:         r.Slot0.SqrtPriceX96,
+			Tick:                 r.Slot0.Tick,
+			Ticks:                ticks,
+			LensBlock:            r.LensBlock,
+			TicksBasedStateBlock: r.TicksBasedStateBlock,
 		},
-		HookExtra: r.HookExtra,
-		TrackedAt: r.TrackedAt,
+		HookExtra:   r.HookExtra,
+		TrackedAt:   r.TrackedAt,
+		FewReserves: r.FewReserves,
+		TaxInfo:     r.TaxInfo,
 	}
+	if r.Slot0.ProtocolFee != 0 {
+		extra.Fees = uint64(r.Slot0.LpFee)<<24 | uint64(r.Slot0.ProtocolFee)
+	}
+	return extra
 }
 
 type TicksResp struct {
@@ -115,6 +159,16 @@ type PoolMetaInfo struct {
 	PoolManager *common.Address `json:"manager,omitempty"`
 
 	TokenWrapMetadata *TokenWrapMetadata `json:"tokenWrapMetadata,omitempty"`
+
+	// BuyTaxed marks a swap whose output token takes a transfer tax on leaving the pool: the quote
+	// is the output net of it, while the pool pays out the gross. An encoder must not read the
+	// difference as positive slippage.
+	BuyTaxed bool `json:"buyTaxed,omitempty"`
+	// InputTaxed marks a swap whose input token has a transfer tax on either side. An encoder then
+	// settles before swapping; otherwise it swaps first, which venue-gated tokens require.
+	InputTaxed bool `json:"inputTaxed,omitempty"`
+
+	tickspkg.TicksBasedStateBlock
 }
 
 type TokenWrapMetadata struct {

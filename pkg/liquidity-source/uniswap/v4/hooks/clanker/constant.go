@@ -9,6 +9,10 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
+// hookGas is the cost of both hook calls, nearly all of it in beforeSwap, which collects the LP fees and pays out the
+// rewards on every swap. Base: 370k median of 60 mined swaps (static fee v4.1.0), 433k simulated (dynamic fee v4.0.0).
+const hookGas = 400_000
+
 type Fork struct {
 	Name           string
 	AddressByChain map[valueobject.ChainID]string

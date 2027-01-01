@@ -10,6 +10,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 )
 
 const (
@@ -81,6 +82,44 @@ func TestCalcAmountOut_RejectsWhatTellerReverts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := calc(newLHypeSim(t, mutate), "1000000000000000000")
 			require.Error(t, err)
+		})
+	}
+}
+
+// Only deposits exist; an exact-out route search still quotes share -> asset. Share -> share reaches the asset
+// lookup with index 0 unless tokenIn itself is rejected.
+func TestCalcAmountOut_ShareTokenInIsRejected(t *testing.T) {
+	sim := newLHypeSim(t, nil)
+	for _, tokenOut := range []string{whype, lhype} {
+		t.Run(tokenOut, func(t *testing.T) {
+			require.NotPanics(t, func() {
+				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+					TokenAmountIn: pool.TokenAmount{Token: lhype, Amount: bignumber.NewBig10("1000000000000000000")},
+					TokenOut:      tokenOut,
+				})
+				require.ErrorIs(t, err, ErrInvalidToken)
+				require.Nil(t, res)
+			})
+		})
+	}
+}
+
+func TestCalcAmountOut_NonShareTokenOutIsRejected(t *testing.T) {
+	sim := newLHypeSim(t, nil)
+	for _, tokenOut := range []string{
+		whype, // the asset itself
+		sthype,
+		"0x1111111111111111111111111111111111111111",
+	} {
+		t.Run(tokenOut, func(t *testing.T) {
+			require.NotPanics(t, func() {
+				res, err := sim.CalcAmountOut(pool.CalcAmountOutParams{
+					TokenAmountIn: pool.TokenAmount{Token: whype, Amount: bignumber.NewBig10("1000000000000000000")},
+					TokenOut:      tokenOut,
+				})
+				require.ErrorIs(t, err, ErrInvalidToken)
+				require.Nil(t, res)
+			})
 		})
 	}
 }

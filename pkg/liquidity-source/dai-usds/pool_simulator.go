@@ -14,7 +14,6 @@ import (
 
 type PoolSimulator struct {
 	pool.Pool
-	gas int64
 }
 
 var _ = pool.RegisterFactory0(DexType, NewPoolSimulator)
@@ -45,7 +44,6 @@ func NewPoolSimulator(entityPool entity.Pool) (*PoolSimulator, error) {
 			Reserves:    reserves,
 			BlockNumber: entityPool.BlockNumber,
 		},
-		gas: DefaultGas,
 	}, nil
 }
 
@@ -60,7 +58,10 @@ func (p *PoolSimulator) CalcAmountOut(param pool.CalcAmountOutParams) (*pool.Cal
 		return &pool.CalcAmountOutResult{}, fmt.Errorf("tokenInIndex: %v or tokenOutIndex: %v is not correct", tokenInIndex, tokenOutIndex)
 	}
 
-	totalGas := p.gas
+	totalGas := GasUsdsToDai
+	if tokenInIndex == 0 {
+		totalGas = GasDaiToUsds
+	}
 
 	return &pool.CalcAmountOutResult{
 		TokenAmountOut: &pool.TokenAmount{

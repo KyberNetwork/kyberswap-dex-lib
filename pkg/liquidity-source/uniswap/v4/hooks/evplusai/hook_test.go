@@ -1,10 +1,10 @@
 package evplusai
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
@@ -49,7 +49,7 @@ func TestFees(t *testing.T) {
 			require.Zero(t, before.DeltaUnspecified.Sign())
 			// denominator units -> exactly numerator units; one less exercises floor.
 			for _, amount := range []uint64{0, 1, denominator - 1, denominator} {
-				input, output := big.NewInt(42), big.NewInt(43)
+				input, output := uint256.NewInt(42), uint256.NewInt(43)
 				if tc.exactIn {
 					output.SetUint64(amount)
 				} else {
@@ -68,36 +68,36 @@ func TestObservedSwapAndNoInputMutation(t *testing.T) {
 	// September 20, block 68251120: actual core USDG output 31.312411,
 	// platform accrual 0.024974, final leg output 31.287437.
 	h := makeHook(t, Extra{Fee0For1: 7919, Fee1For0: 500, Timestamp: 100, ExpiresAt: 101})
-	amount := big.NewInt(31312411)
+	amount := uint256.NewInt(31312411)
 	p := &uniswapv4.AfterSwapParams{
 		BeforeSwapParams: &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true},
-		AmountIn:         big.NewInt(12000000000000000), AmountOut: amount,
+		AmountIn:         uint256.NewInt(12000000000000000), AmountOut: amount,
 	}
 	for range 2 {
 		res, err := h.AfterSwap(p)
 		require.NoError(t, err)
-		require.Equal(t, int64(24974), res.HookFee.Int64())
-		require.Equal(t, int64(31312411), amount.Int64())
+		require.Equal(t, uint64(24974), res.HookFee.Uint64())
+		require.Equal(t, uint64(31312411), amount.Uint64())
 	}
 }
 
-func TestDirectionalProtocolFeeAndExpiry(t *testing.T) {
+// The hook returns the LP fee override only: PoolManager adds the pool's protocol fee on top, which the
+// parent simulator does, so the hook must not fold it in (that would charge it twice).
+func TestBeforeSwapReturnsLpFeeOnlyAndExpiry(t *testing.T) {
 	t.Parallel()
-	h := makeHook(t, Extra{Fee0For1: 250, Fee1For0: 9000, Timestamp: 99, ExpiresAt: 100, ProtocolFee: 1000 | (500 << 12)})
+	h := makeHook(t, Extra{Fee0For1: 250, Fee1For0: 9000, Timestamp: 99, ExpiresAt: 100})
 	for _, tc := range []struct {
 		sell bool
 		want int64
-	}{{true, 1225}, {false, 8596}} {
-		p := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: tc.sell}
-		res, err := h.BeforeSwap(p)
+	}{{true, 225}, {false, 8100}} {
+		res, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: tc.sell})
 		require.NoError(t, err)
 		require.EqualValues(t, tc.want, res.SwapFee)
 	}
 	h.Timestamp = 100 // exact expiry boundary, chain timestamp from a new Track
 	res, err := h.BeforeSwap(&uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true})
 	require.NoError(t, err)
-	require.EqualValues(t, 1450, res.SwapFee)
-	h.ProtocolFee = 0
+	require.EqualValues(t, 450, res.SwapFee)
 	for _, expiry := range []uint64{0, 99, 100} {
 		h.ExpiresAt = expiry
 		for _, side := range []bool{false, true} {
@@ -117,21 +117,19 @@ func TestInvalidStateAndAmounts(t *testing.T) {
 	}
 	h := makeHook(t, Extra{Timestamp: 100})
 	p := &uniswapv4.AfterSwapParams{BeforeSwapParams: &uniswapv4.BeforeSwapParams{CalcOut: true}}
-	for _, amount := range []*big.Int{nil, big.NewInt(-1), new(big.Int).Lsh(big.NewInt(1), 127)} {
+	negOne := new(uint256.Int).Neg(uint256.NewInt(1))
+	for _, amount := range []*uint256.Int{nil, negOne, new(uint256.Int).Lsh(uint256.NewInt(1), 127)} {
 		p.AmountOut = amount
 		_, err := h.AfterSwap(p)
 		require.ErrorIs(t, err, errInvalidAmount)
 	}
 	p.CalcOut = false
-	p.AmountIn = new(big.Int).Lsh(big.NewInt(1), 127)
+	p.AmountIn = new(uint256.Int).Lsh(uint256.NewInt(1), 127)
 	_, err := h.AfterSwap(p)
 	require.NoError(t, err) // magnitude of int128 minimum is valid for an input
-	p.AmountIn.Add(p.AmountIn, big.NewInt(1))
+	p.AmountIn.Add(p.AmountIn, uint256.NewInt(1))
 	_, err = h.AfterSwap(p)
 	require.ErrorIs(t, err, errInvalidAmount)
-	h.ProtocolFee = 1001
-	_, err = h.budget(true)
-	require.ErrorIs(t, err, errInvalidState)
 }
 
 func TestRegistrationAndClone(t *testing.T) {

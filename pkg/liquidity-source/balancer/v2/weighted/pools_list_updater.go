@@ -42,7 +42,7 @@ func NewPoolsListUpdater(
 		config.SubgraphPoolTypes = []string{poolTypeWeighted}
 	}
 
-	sharedUpdater := shared.NewPoolsListUpdater(config, graphqlClient)
+	sharedUpdater := shared.NewPoolsListUpdaterWithRPC(config, graphqlClient, ethrpcClient)
 
 	return &PoolsListUpdater{
 		config:        *config,
@@ -140,12 +140,20 @@ func (u *PoolsListUpdater) initPool(subgraphPool *shared.SubgraphPool, vault str
 	)
 
 	for j, token := range subgraphPool.PoolTokens {
-		w, ok := new(big.Float).SetString(token.Weight)
-		if !ok {
-			return entity.Pool{}, ErrInvalidWeight
+		if token.NormalizedWeight != nil {
+			weight, overflow := uint256.FromBig(token.NormalizedWeight)
+			if overflow || weight.IsZero() || weight.Gt(big256.BONE) {
+				return entity.Pool{}, ErrInvalidWeight
+			}
+			normalizedWeights[j] = weight
+		} else {
+			w, ok := new(big.Float).SetString(token.Weight)
+			if !ok {
+				return entity.Pool{}, ErrInvalidWeight
+			}
+			weight, _ := new(big.Float).Mul(w, big256.BoneFloat).Uint64()
+			normalizedWeights[j] = uint256.NewInt(weight)
 		}
-		weight, _ := new(big.Float).Mul(w, big256.BoneFloat).Uint64()
-		normalizedWeights[j] = uint256.NewInt(weight)
 
 		poolTokens[j] = &entity.PoolToken{
 			Address:   strings.ToLower(token.Address),

@@ -40,6 +40,26 @@ func TestSolveQuadraticFunctionForTarget(t *testing.T) {
 			},
 			want: uint256.NewInt(432422342),
 		},
+		{
+			name: "k = 0",
+			args: args{
+				V1:    uint256.NewInt(100),
+				delta: uint256.NewInt(32131),
+				i:     uint256.NewInt(2e18),
+				k:     uint256.NewInt(0),
+			},
+			want: uint256.NewInt(100 + 2*32131),
+		},
+		{
+			name: "empty side, k > 0",
+			args: args{
+				V1:    uint256.NewInt(0),
+				delta: uint256.NewInt(32131),
+				i:     uint256.NewInt(1e18),
+				k:     uint256.NewInt(1e17),
+			},
+			want: uint256.NewInt(0),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -47,6 +67,11 @@ func TestSolveQuadraticFunctionForTarget(t *testing.T) {
 			assert.Equalf(t, tt.want, got, "SolveQuadraticFunctionForTarget() got = %v, want %v", got, tt.want)
 		})
 	}
+
+	// templates differ on an empty side at k = 0 (0 or i*delta): refused
+	assert.PanicsWithValue(t, ErrEmptySideAtKZero, func() {
+		SolveQuadraticFunctionForTarget(uint256.NewInt(0), uint256.NewInt(32131), uint256.NewInt(1e18), uint256.NewInt(0))
+	})
 }
 
 func TestSolveQuadraticFunctionForTrade(t *testing.T) {

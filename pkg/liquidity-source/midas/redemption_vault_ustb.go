@@ -127,7 +127,9 @@ func (v *RedemptionVaultUstb) UpdateState(swapInfo *SwapInfo, token string) {
 		v.ManageableVault.UpdateState(swapInfo.amountTokenInBase18, swapInfo.amountMTokenInBase18, token)
 
 		missingAmount := new(uint256.Int).Sub(swapInfo.amountOut, v.tokenBalances[tokenIndex])
-		v.ustbRedemption.UstbBalance = new(uint256.Int).Sub(v.ustbRedemption.UstbBalance, missingAmount)
+		ustbRedemption := *v.ustbRedemption // clones share the old one
+		ustbRedemption.UstbBalance = missingAmount.Sub(ustbRedemption.UstbBalance, missingAmount)
+		v.ustbRedemption = &ustbRedemption
 
 		v.tokenBalances[tokenIndex] = new(uint256.Int)
 	}

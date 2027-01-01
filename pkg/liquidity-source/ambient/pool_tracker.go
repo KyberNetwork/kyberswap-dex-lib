@@ -70,6 +70,15 @@ func (t *PoolTracker) GetNewPoolState(
 	}
 	blockNumber := blockNumBI.Uint64()
 
+	open, err := t.swapPathOpen(ctx, blockNumBI)
+	if err != nil {
+		return p, err
+	}
+	if !open {
+		// Swaps revert on-chain: report no liquidity, keep tracking so it recovers if reopened.
+		p.Reserves = entity.PoolReserves{"0", "0"}
+	}
+
 	var state *TrackerExtra
 	if extra.State == nil {
 		state, err = t.stateTracker.LoadCentered(
@@ -101,6 +110,24 @@ func (t *PoolTracker) GetNewPoolState(
 	p.BlockNumber = blockNumber
 
 	return p, nil
+}
+
+// swapPathOpen reports whether CrocSwapDex.userCmd(SWAP_PROXY_IDX, ...), the only entry the
+// executor uses, can run: governance can clear the swap sidecar or enter safe mode.
+func (t *PoolTracker) swapPathOpen(ctx context.Context, blockNum *big.Int) (bool, error) {
+	words, err := t.stateTracker.Fetcher.ReadSlotsBatch(ctx, []common.Hash{flagsSlot, swapProxySlot}, blockNum)
+	if err != nil {
+		return false, fmt.Errorf("read swap path slots: %w", err)
+	}
+	return isSwapPathOpen(words[0], words[1]), nil
+}
+
+// isSwapPathOpen mirrors ProxyCaller.assertProxy for callpath 1: proxyPaths_[1] must be set
+// and inSafeMode_ must be off.
+func isSwapPathOpen(flags, swapProxy *big.Int) bool {
+	var b [32]byte
+	flags.FillBytes(b[:])
+	return swapProxy.Sign() != 0 && b[31-inSafeModeByte] == 0
 }
 
 // fetchReserves reads reserves at latest via Multicall's aggregate(), which returns the

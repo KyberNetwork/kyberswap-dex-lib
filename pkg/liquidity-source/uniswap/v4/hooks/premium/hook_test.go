@@ -1,10 +1,10 @@
 package premium
 
 import (
-	"math/big"
 	"testing"
 
 	"github.com/goccy/go-json"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -53,12 +53,12 @@ func TestBeforeSwap_DeskSpecified(t *testing.T) {
 	res, err := hook.BeforeSwap(&uniswapv4.BeforeSwapParams{
 		CalcOut:         true,
 		ZeroForOne:      true, // spending currency0 = desk -> desk is specified
-		AmountSpecified: big.NewInt(1_000_000),
+		AmountSpecified: uint256.NewInt(1_000_000),
 	})
 	require.NoError(t, err)
 	// fee = floor(1_000_000 * 100 / 10_000) = 10_000
-	assert.Equal(t, int64(10_000), res.DeltaSpecified.Int64())
-	assert.Equal(t, int64(0), res.DeltaUnspecified.Int64())
+	assert.Equal(t, uint64(10_000), res.DeltaSpecified.Uint64())
+	assert.Equal(t, uint64(0), res.DeltaUnspecified.Uint64())
 }
 
 // TestBeforeSwap_MemeSpecified exercises the opposite branch: meme is the specified
@@ -74,22 +74,108 @@ func TestBeforeSwap_MemeSpecified(t *testing.T) {
 	res, err := hook.BeforeSwap(&uniswapv4.BeforeSwapParams{
 		CalcOut:         true,
 		ZeroForOne:      false, // spending currency1 = meme -> meme is specified
-		AmountSpecified: big.NewInt(1_000_000),
+		AmountSpecified: uint256.NewInt(1_000_000),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), res.DeltaSpecified.Int64())
-	assert.Equal(t, int64(0), res.DeltaUnspecified.Int64())
+	assert.Equal(t, uint64(0), res.DeltaSpecified.Uint64())
+	assert.Equal(t, uint64(0), res.DeltaUnspecified.Uint64())
 }
 
 // CalcAmountIn reverses exact-in (exact-output being disabled on-chain doesn't matter), so it must invert the
 // desk fee whether desk is the input or the output.
+// Goldens are the legacy CalcAmountIn output over the same amountOut grid the randomized sweep covered, for both
+// MemeIsCurrency0 directions (28 cases each, 56 total).
 func TestCalcAmountIn(t *testing.T) {
 	t.Parallel()
-	for _, memeIsCurrency0 := range []bool{false, true} {
-		pSim := hooktest.NewPoolSimulator(t, HookAddresses[0], Hook{MemeIsCurrency0: memeIsCurrency0})
+	for _, tc := range []struct {
+		memeIsCurrency0 bool
+		golden          map[int]map[int]map[string]string
+	}{
+		{false, goldenMemeIsCurrency0False},
+		{true, goldenMemeIsCurrency0True},
+	} {
+		pSim := hooktest.NewPoolSimulator(t, HookAddresses[0], Hook{MemeIsCurrency0: tc.memeIsCurrency0})
 		hooktest.RequireRoundTrip(t, pSim)
-		testutil.TestCalcAmountIn(t, pSim)
+		testutil.TestCalcAmountInIPoolSim(t, pSim, tc.golden)
 	}
+}
+
+var goldenMemeIsCurrency0False = map[int]map[int]map[string]string{
+	0: {
+		1: {
+			"1":                            "19832383977",
+			"1000":                         "19832360373413",
+			"1000000":                      "19832360311867762",
+			"1000000000":                   "19832360316442903314",
+			"1000000000000":                "19832364961201583274220",
+			"1000000000000000":             "19837010809060867668395449",
+			"3000000000000000":             "59538955048938757105789147",
+			"100000000000000000":           "2030846253522955297668325582",
+			"500000000000000000":           "11232871424778186588600562265",
+			"1000000000000000000":          "25905534196180652198603002502",
+			"2000000000000000000":          "74679980674553743558580449052",
+			"10000000000000000000":         "",
+			"100000000000000000000000000":  "",
+			"1000000000000000000000000000": "",
+		},
+	},
+	1: {
+		0: {
+			"1":                            "2",
+			"1000":                         "2",
+			"1000000":                      "2",
+			"1000000000":                   "2",
+			"1000000000000":                "53",
+			"1000000000000000":             "51758",
+			"3000000000000000":             "155270",
+			"100000000000000000":           "5175650",
+			"500000000000000000":           "25878250",
+			"1000000000000000000":          "51756500",
+			"2000000000000000000":          "103512998",
+			"10000000000000000000":         "517564989",
+			"100000000000000000000000000":  "5181918531977827",
+			"1000000000000000000000000000": "52390272045794225",
+		},
+	},
+}
+
+var goldenMemeIsCurrency0True = map[int]map[int]map[string]string{
+	0: {
+		1: {
+			"1":                            "19634060138",
+			"1000":                         "19830377223156",
+			"1000000":                      "19832360113561897",
+			"1000000000":                   "19832360314506616672",
+			"1000000000000":                "19832365008165114443006",
+			"1000000000000000":             "19837057794907147474980788",
+			"3000000000000000":             "59539378320479219110523361",
+			"100000000000000000":           "2031338829220706078761003737",
+			"500000000000000000":           "11247957560892654030441293811",
+			"1000000000000000000":          "25985913474991172163579281354",
+			"2000000000000000000":          "75351891940375807381776464367",
+			"10000000000000000000":         "",
+			"100000000000000000000000000":  "",
+			"1000000000000000000000000000": "",
+		},
+	},
+	1: {
+		0: {
+			"1":                            "2",
+			"1000":                         "2",
+			"1000000":                      "2",
+			"1000000000":                   "2",
+			"1000000000000":                "53",
+			"1000000000000000":             "51757",
+			"3000000000000000":             "155270",
+			"100000000000000000":           "5175650",
+			"500000000000000000":           "25878250",
+			"1000000000000000000":          "51756499",
+			"2000000000000000000":          "103512998",
+			"10000000000000000000":         "517564989",
+			"100000000000000000000000000":  "5181855770346473",
+			"1000000000000000000000000000": "52383857491998156",
+		},
+	},
 }
 
 func TestBeforeSwap_Paused(t *testing.T) {
@@ -102,7 +188,7 @@ func TestBeforeSwap_Paused(t *testing.T) {
 	_, err := hook.BeforeSwap(&uniswapv4.BeforeSwapParams{
 		CalcOut:         true,
 		ZeroForOne:      true,
-		AmountSpecified: big.NewInt(1_000_000),
+		AmountSpecified: uint256.NewInt(1_000_000),
 	})
 	require.ErrorIs(t, err, ErrPoolPaused)
 }
@@ -120,13 +206,13 @@ func TestAfterSwap_DeskSpecified_Noop(t *testing.T) {
 		BeforeSwapParams: &uniswapv4.BeforeSwapParams{
 			CalcOut:         true,
 			ZeroForOne:      true, // desk specified
-			AmountSpecified: big.NewInt(1_000_000),
+			AmountSpecified: uint256.NewInt(1_000_000),
 		},
-		AmountIn:  big.NewInt(990_000),
-		AmountOut: big.NewInt(500_000),
+		AmountIn:  uint256.NewInt(990_000),
+		AmountOut: uint256.NewInt(500_000),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), res.HookFee.Int64())
+	assert.Equal(t, uint64(0), res.HookFee.Uint64())
 }
 
 // TestAfterSwap_MemeSpecified_TakesFee mirrors the non-deskIsSpecified branch: fee is
@@ -142,14 +228,14 @@ func TestAfterSwap_MemeSpecified_TakesFee(t *testing.T) {
 		BeforeSwapParams: &uniswapv4.BeforeSwapParams{
 			CalcOut:         true,
 			ZeroForOne:      false, // spending currency1 = meme (MemeIsCurrency0=false) -> meme is specified
-			AmountSpecified: big.NewInt(1_000_000),
+			AmountSpecified: uint256.NewInt(1_000_000),
 		},
-		AmountIn:  big.NewInt(1_000_000),
-		AmountOut: big.NewInt(1_000_000), // realized desk output this leg
+		AmountIn:  uint256.NewInt(1_000_000),
+		AmountOut: uint256.NewInt(1_000_000), // realized desk output this leg
 	})
 	require.NoError(t, err)
 	// fee = floor(1_000_000 * 100 / 10_000) = 10_000
-	assert.Equal(t, int64(10_000), res.HookFee.Int64())
+	assert.Equal(t, uint64(10_000), res.HookFee.Uint64())
 }
 
 func TestCloneState_DeepCopy(t *testing.T) {

@@ -16,7 +16,9 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	uniswapv4 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/liquidity-source/uniswap/v4"
 	poolpkg "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	u256 "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -100,8 +102,8 @@ func (l launch) tokens(buy bool) (in, out string) {
 
 func quoteOut(t testing.TB, sim *uniswapv4.PoolSimulator, tokenIn, tokenOut string, amount *big.Int) (*big.Int, error) {
 	t.Helper()
-	res, err := sim.CalcAmountOut(poolpkg.CalcAmountOutParams{
-		TokenAmountIn: poolpkg.TokenAmount{Token: tokenIn, Amount: new(big.Int).Set(amount)}, TokenOut: tokenOut})
+	res, err := testutil.CalcAmountOutNative(sim,
+		poolpkg.TokenAmount{Token: tokenIn, Amount: new(big.Int).Set(amount)}, tokenOut, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -341,7 +343,7 @@ func TestCalcAmountIn_ReversesExactIn(t *testing.T) {
 				out string
 			}{{true, "1000000000000000000"}, {true, "300841077237029842754191"}, {false, "319"}, {false, "3188222"}} {
 				tokenIn, tokenOut := arc2reward.tokens(c.buy)
-				res, err := sim.CalcAmountIn(poolpkg.CalcAmountInParams{
+				res, err := testutil.CalcAmountInNative(sim, poolpkg.CalcAmountInParams{
 					TokenAmountOut: poolpkg.TokenAmount{Token: tokenOut, Amount: bi(t, c.out)}, TokenIn: tokenIn})
 				require.NoError(t, err)
 				got, err := quoteOut(t, sim, tokenIn, tokenOut, res.TokenAmountIn.Amount)
@@ -378,7 +380,7 @@ func BenchmarkCalcAmountOut(b *testing.B) {
 
 func BenchmarkBeforeSwap(b *testing.B) {
 	h := hookAt(100, true)
-	p := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: bignumber.TenPowInt(18)}
+	p := &uniswapv4.BeforeSwapParams{CalcOut: true, ZeroForOne: true, AmountSpecified: u256.FromBig(bignumber.TenPowInt(18))}
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := h.BeforeSwap(p); err != nil {

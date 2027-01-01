@@ -250,10 +250,13 @@ func (o *order) remainingAmount(t *orderTerms, own, making, taking *uint256.Int,
 // without a limit, as for a pool stored before maker balances were tracked.
 func (o *order) capByMakerBalance(making *uint256.Int, limit pool.SwapLimit,
 	usedByMaker map[string]uint256.Int) bool {
-	var balance uint256.Int
-	if !setAmount(&balance, limit.GetLimit(NewMakerAndAsset(o.Maker, o.MakerAsset))) {
+	limitBalance := limit.GetLimit(NewMakerAndAsset(o.Maker, o.MakerAsset))
+	if limitBalance == nil {
 		return false
 	}
+	// Copy the limit value: the subtraction must not write into the shared limit.
+	var balance uint256.Int
+	balance.Set(limitBalance)
 	used := usedByMaker[o.Maker]
 	if _, underflow := balance.SubOverflow(&balance, &used); underflow {
 		return false

@@ -18,4 +18,7 @@ type Config struct {
 	// Factories lists pool factories for on-chain discovery, used instead of the subgraph when set.
 	Factories        []string `json:"factories,omitempty"`
 	SubgraphPoolType string   `json:"-"`
+	// RequireReviewedRateProvider disables pools with a non-zero rate provider not marked
+	// reviewed and safe in tokenGetRateProviders. Defaults to true for frontier-* exchanges.
+	RequireReviewedRateProvider *bool `json:"requireReviewedRateProvider,omitempty"`
 }

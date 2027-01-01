@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 const (
@@ -25,11 +26,14 @@ const (
 	testBlockNumber    = uint64(1_234_567)
 )
 
-func newTestFactory() *PoolFactory {
-	return NewPoolFactory(&Config{
+func newTestFactory(t *testing.T) *PoolFactory {
+	t.Helper()
+	f, err := NewPoolFactory(&Config{
 		DexID:          testDexID,
 		FactoryAddress: testFactoryAddress,
 	})
+	require.NoError(t, err)
+	return f
 }
 
 // pairCreatedLog builds a synthetic PairCreated log:
@@ -63,7 +67,7 @@ func leftPad32(b []byte) []byte {
 
 func TestPoolFactory_IsEventSupported(t *testing.T) {
 	t.Parallel()
-	f := newTestFactory()
+	f := newTestFactory(t)
 
 	assert.True(t,
 		f.IsEventSupported(uniPoolFactoryABI.Events[factoryEventPairCreated].ID),
@@ -75,7 +79,7 @@ func TestPoolFactory_IsEventSupported(t *testing.T) {
 
 func TestPoolFactory_DecodePoolCreated_Valid(t *testing.T) {
 	t.Parallel()
-	f := newTestFactory()
+	f := newTestFactory(t)
 	log := pairCreatedLog(t, testFactoryAddress, testToken0Address, testToken1Address, testPairAddress, testTotalPairs)
 
 	p, err := f.DecodePoolCreated(log)
@@ -99,7 +103,7 @@ func TestPoolFactory_DecodePoolCreated_Valid(t *testing.T) {
 
 func TestPoolFactory_DecodePoolCreated_WrongFactory(t *testing.T) {
 	t.Parallel()
-	f := newTestFactory()
+	f := newTestFactory(t)
 	otherFactory := "0x0000000000000000000000000000000000000099"
 	log := pairCreatedLog(t, otherFactory, testToken0Address, testToken1Address, testPairAddress, testTotalPairs)
 
@@ -109,7 +113,7 @@ func TestPoolFactory_DecodePoolCreated_WrongFactory(t *testing.T) {
 
 func TestPoolFactory_DecodePoolCreated_WrongEventHash(t *testing.T) {
 	t.Parallel()
-	f := newTestFactory()
+	f := newTestFactory(t)
 	log := pairCreatedLog(t, testFactoryAddress, testToken0Address, testToken1Address, testPairAddress, testTotalPairs)
 	// Replace event topic with a random one.
 	log.Topics[0] = common.HexToHash("0xaaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999")
@@ -120,7 +124,7 @@ func TestPoolFactory_DecodePoolCreated_WrongEventHash(t *testing.T) {
 
 func TestPoolFactory_DecodePoolCreated_TooFewTopics(t *testing.T) {
 	t.Parallel()
-	f := newTestFactory()
+	f := newTestFactory(t)
 	log := pairCreatedLog(t, testFactoryAddress, testToken0Address, testToken1Address, testPairAddress, testTotalPairs)
 	log.Topics = log.Topics[:2] // drop the second indexed token
 
@@ -130,7 +134,7 @@ func TestPoolFactory_DecodePoolCreated_TooFewTopics(t *testing.T) {
 
 func TestPoolFactory_DecodePoolCreated_ZeroFactoryAddress(t *testing.T) {
 	t.Parallel()
-	f := newTestFactory()
+	f := newTestFactory(t)
 	log := pairCreatedLog(t, testFactoryAddress, testToken0Address, testToken1Address, testPairAddress, testTotalPairs)
 	log.Address = common.Address{} // zero address
 
@@ -140,7 +144,7 @@ func TestPoolFactory_DecodePoolCreated_ZeroFactoryAddress(t *testing.T) {
 
 func TestPoolFactory_DecodePoolAddressesFromFactoryLog_Valid(t *testing.T) {
 	t.Parallel()
-	f := newTestFactory()
+	f := newTestFactory(t)
 	log := pairCreatedLog(t, testFactoryAddress, testToken0Address, testToken1Address, testPairAddress, testTotalPairs)
 
 	addrs, err := f.DecodePoolAddressesFromFactoryLog(context.Background(), log)
@@ -151,7 +155,7 @@ func TestPoolFactory_DecodePoolAddressesFromFactoryLog_Valid(t *testing.T) {
 
 func TestPoolFactory_DecodePoolAddressesFromFactoryLog_Invalid(t *testing.T) {
 	t.Parallel()
-	f := newTestFactory()
+	f := newTestFactory(t)
 	log := pairCreatedLog(t, "0x0000000000000000000000000000000000000099", testToken0Address, testToken1Address, testPairAddress, testTotalPairs)
 
 	_, err := f.DecodePoolAddressesFromFactoryLog(context.Background(), log)
@@ -162,14 +166,51 @@ func TestPoolFactory_FactoryAddressCaseInsensitive(t *testing.T) {
 	t.Parallel()
 	// Config has lowercased address; log has checksummed/uppercased.
 	checksummed := strings.ToUpper(testFactoryAddress)
-	f := NewPoolFactory(&Config{
+	f, err := NewPoolFactory(&Config{
 		DexID:          testDexID,
 		FactoryAddress: checksummed, // mixed case
 	})
+	require.NoError(t, err)
 	log := pairCreatedLog(t, testFactoryAddress, testToken0Address, testToken1Address, testPairAddress, 1)
 
-	_, err := f.DecodePoolCreated(log)
+	p, err := f.DecodePoolCreated(log)
 	require.NoError(t, err, "factory address comparison must be case-insensitive")
+	assert.JSONEq(t, `{"factoryAddress":"`+testFactoryAddress+`"}`, p.StaticExtra, "stored lowercased")
+}
+
+// The backfill scan asks the node for PairCreated logs only (poolfactory.FilterLogsBackfiller).
+func TestPoolFactory_SupportedEventTopics(t *testing.T) {
+	t.Parallel()
+	var decoder pool.IPoolFactoryDecoder = newTestFactory(t)
+	withTopics, ok := decoder.(pool.IPoolFactoryDecoderWithTopics)
+	require.True(t, ok)
+	assert.Equal(t, []common.Hash{common.HexToHash(
+		"0x0d3648bd0f6ba80134a33ba9275ac585d9d315f0ad8355cddefde31afa28d0e9")}, withTopics.SupportedEventTopics())
+}
+
+// Every address comes from the consumer's properties: a missing or malformed factory address fails the
+// construction of the decoder, the lister and the tracker. A missing page size does not: the lister then reads
+// pages of defaultNewPoolLimit pairs (TestPoolsListUpdater_DefaultPage).
+func TestConfig_Validated(t *testing.T) {
+	t.Parallel()
+	for _, factory := range []string{"", "0x1234", "factory", "0x0000000000000000000000000000000000000000",
+		"0xzz34567890123456789012345678901234567890"} {
+		_, err := NewPoolFactory(&Config{DexID: testDexID, FactoryAddress: factory})
+		assert.ErrorIs(t, err, ErrInvalidConfig, "decoder, factory %q", factory)
+		_, err = NewPoolsListUpdater(&Config{DexID: testDexID, FactoryAddress: factory, NewPoolLimit: 10}, nil)
+		assert.ErrorIs(t, err, ErrInvalidConfig, "lister, factory %q", factory)
+		_, err = NewPoolTracker(&Config{DexID: testDexID, FactoryAddress: factory}, nil)
+		assert.ErrorIs(t, err, ErrInvalidConfig, "tracker, factory %q", factory)
+	}
+	for _, limit := range []int{0, -1} {
+		_, err := NewPoolsListUpdater(&Config{DexID: testDexID, FactoryAddress: testFactoryAddress,
+			NewPoolLimit: limit}, nil)
+		assert.NoError(t, err, "newPoolLimit %d", limit)
+	}
+	lister, err := NewPoolsListUpdater(&Config{DexID: testDexID, FactoryAddress: strings.ToUpper(testFactoryAddress),
+		NewPoolLimit: 1}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, testFactoryAddress, lister.config.FactoryAddress)
 }
 
 // Sanity: the ABI must expose the PairCreated event; otherwise nothing works.

@@ -1,0 +1,28 @@
+[
+  {
+    "inputs": [],
+    "name": "dailyEpochGauge",
+    "outputs": [
+      {
+        "internalType": "contract IDailyEpochGauge",
+        "type": "address",
+        "name": ""
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "incentiveGauge",
+    "outputs": [
+      {
+        "internalType": "contract IIncentiveGauge",
+        "type": "address",
+        "name": ""
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  }
+]

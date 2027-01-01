@@ -14,6 +14,7 @@ import (
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	pooltrack "github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool/tracker"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/tokentax"
 )
 
 type PoolTracker struct {
@@ -27,6 +28,9 @@ func NewPoolTracker(
 	config *Config,
 	ethrpcClient *ethrpc.Client,
 ) (*PoolTracker, error) {
+	if err := config.TokenTax.Validate(); err != nil {
+		return nil, err
+	}
 	return &PoolTracker{
 		config:       config,
 		ethrpcClient: ethrpcClient,
@@ -74,12 +78,16 @@ func (d *PoolTracker) getNewPoolState(
 		return p, err
 	}
 
-	reserveData, isPaused, fee, blockNumber, err := d.getPoolData(ctx, p.Address, staticExtra.Stable, overrides)
+	reserveData, isPaused, fee, block, err := d.getPoolData(ctx, p.Address, staticExtra.Stable, overrides)
 	if err != nil {
 		return p, err
 	}
+	if p.BlockNumber > block.Uint64() { // a stale read: the pool is kept as it is
+		return p, nil
+	}
+	taxInfo := d.trackTokenTax(ctx, p, block, len(overrides) > 0, time.Now().Unix())
 
-	return d.updatePool(p, reserveData, isPaused, fee, blockNumber)
+	return d.updatePool(p, reserveData, isPaused, fee, taxInfo, block.Uint64())
 }
 
 func (d *PoolTracker) getPoolData(
@@ -87,7 +95,7 @@ func (d *PoolTracker) getPoolData(
 	poolAddress string,
 	stable bool,
 	overrides map[common.Address]gethclient.OverrideAccount,
-) (ReserveData, bool, uint64, uint64, error) {
+) (ReserveData, bool, uint64, *big.Int, error) {
 	var (
 		isPaused          bool
 		fee               *big.Int
@@ -120,13 +128,13 @@ func (d *PoolTracker) getPoolData(
 
 	resp, err := req.TryBlockAndAggregate()
 	if err != nil {
-		return ReserveData{}, false, 0, 0, err
+		return ReserveData{}, false, 0, nil, err
 	}
 
 	return ReserveData{
 		Reserve0: getReservesResult.Reserve0,
 		Reserve1: getReservesResult.Reserve1,
-	}, isPaused, fee.Uint64(), resp.BlockNumber.Uint64(), nil
+	}, isPaused, fee.Uint64(), resp.BlockNumber, nil
 }
 
 func (d *PoolTracker) updatePool(
@@ -134,14 +142,13 @@ func (d *PoolTracker) updatePool(
 	reserveData ReserveData,
 	isPaused bool,
 	fee uint64,
+	taxInfo *tokentax.TaxInfo,
 	blockNumber uint64) (entity.Pool, error) {
-	if pool.BlockNumber > blockNumber {
-		return pool, nil
-	}
 
 	poolExtra := PoolExtra{
 		IsPaused: isPaused,
 		Fee:      fee,
+		TaxInfo:  taxInfo,
 	}
 	poolExtraBytes, err := json.Marshal(poolExtra)
 	if err != nil {

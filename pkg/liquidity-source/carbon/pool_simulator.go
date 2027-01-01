@@ -60,11 +60,12 @@ func NewPoolSimulator(ep entity.Pool) (*PoolSimulator, error) {
 	}, nil
 }
 
-func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
+// CalcAmtOut is CalcAmountOut with uint256 amounts, with the same checks, errors and fields.
+func (s *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
 	tokenIn := params.TokenAmountIn.Token
 	tokenOut := params.TokenOut
 
-	if params.TokenAmountIn.Amount.Sign() <= 0 {
+	if params.TokenAmountIn.Amount.IsZero() {
 		return nil, ErrZeroAmount
 	}
 
@@ -97,10 +98,8 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, ErrInsufficientLiquidity
 	}
 
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
-
 	tradeResults, err := s.trade(
-		amountIn, ordersMap, strategyIdxMap,
+		&params.TokenAmountIn.Amount, ordersMap, strategyIdxMap,
 		isToken0To1,
 		[]MatchType{MatchTypeBest, MatchTypeFast},
 	)
@@ -133,14 +132,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		}
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
+	return &pool.CalcAmtOutResult{
+		TokenAmountOut: &pool.TokenAmt{
 			Token:  tokenOut,
-			Amount: output.AmountOutAfterFee.ToBig(),
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: output.FeeAmount.ToBig(),
+			Amount: *output.AmountOutAfterFee,
 		},
 		SwapInfo: swapInfo,
 		Gas:      defaultTradeBySourceAmountGas + int64(defaultSingleTradeActionGas*len(output.TradeActions)),

@@ -1,0 +1,135 @@
+[
+  {
+    "inputs": [],
+    "name": "getAavePool",
+    "outputs": [
+      {
+        "internalType": "address",
+        "name": "pool_",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "contract IERC20",
+        "name": "asset",
+        "type": "address"
+      }
+    ],
+    "name": "getAssetData",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "totalBalance",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "totalShares",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "isIdle",
+            "type": "bool"
+          },
+          {
+            "internalType": "bool",
+            "name": "forceIdle",
+            "type": "bool"
+          }
+        ],
+        "internalType": "struct AssetData",
+        "name": "data_",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "contract IERC20",
+        "name": "token",
+        "type": "address"
+      }
+    ],
+    "name": "getAaveTokenSupport",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "bool",
+            "name": "supported",
+            "type": "bool"
+          },
+          {
+            "internalType": "bool",
+            "name": "frozen",
+            "type": "bool"
+          },
+          {
+            "internalType": "bool",
+            "name": "paused",
+            "type": "bool"
+          },
+          {
+            "internalType": "bool",
+            "name": "migrateAsset",
+            "type": "bool"
+          }
+        ],
+        "internalType": "struct AaveAssetSupport",
+        "name": "aaveStatus_",
+        "type": "tuple"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "TickHash",
+        "name": "tickHash",
+        "type": "bytes32"
+      }
+    ],
+    "name": "getTickShares",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "shares_",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "contract IERC20",
+        "name": "asset",
+        "type": "address"
+      }
+    ],
+    "name": "getYieldAccumulator",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "yieldAccumulator_",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  }
+]

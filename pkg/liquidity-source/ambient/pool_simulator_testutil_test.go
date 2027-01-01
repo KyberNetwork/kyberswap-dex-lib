@@ -1,12 +1,15 @@
 package ambient
 
 import (
+	"sync"
+
 	"testing"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	bignum "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/bignumber"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/testutil"
 )
@@ -122,4 +125,81 @@ func TestCalcAmountOut_WETH_PEPE_ConcurrentSafe(t *testing.T) {
 		return sim.CalcAmountOut(calcParams(tokens[0], tokens[1], bignum.NewBig10("10000000000000000")))
 	})
 	require.NoError(t, err)
+}
+
+// Shared index must quote exactly like the per-call rebuild (levels == nil), on amounts that
+// cross several ticks in both directions, and again on a clone after a tick-crossing trade.
+func TestSharedLevelsMatchRebuild_WETH_PEPE(t *testing.T) {
+	t.Parallel()
+
+	var ep entity.Pool
+	require.NoError(t, json.Unmarshal([]byte(pepePepePoolJSON), &ep))
+	sim, err := NewPoolSimulator(ep)
+	require.NoError(t, err)
+	tokens := sim.GetTokens()
+	dirs := [][2]string{{tokens[0], tokens[1]}, {tokens[1], tokens[0]}}
+	amts := []string{"1000000000000", "10000000000000000", "1000000000000000000",
+		"1000000000000000000000", "1000000000000000000000000000"}
+
+	check := func(s *PoolSimulator) {
+		rebuilt := *s
+		rebuilt.levels = nil
+		crossed := 0
+		for _, d := range dirs {
+			for _, amt := range amts {
+				got, errA := s.CalcAmountOut(calcParams(d[0], d[1], bignum.NewBig10(amt)))
+				want, errB := rebuilt.CalcAmountOut(calcParams(d[0], d[1], bignum.NewBig10(amt)))
+				require.Equal(t, errB, errA)
+				if errA != nil {
+					continue
+				}
+				require.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount, "%v %s", d, amt)
+				require.Equal(t, want.Gas, got.Gas)
+				if got.Gas >= sim.gas.BaseGas+2*sim.gas.CrossInitTickGas {
+					crossed++
+				}
+			}
+		}
+		require.Positive(t, crossed, "no quote crossed 2+ ticks")
+	}
+	check(sim)
+
+	// Trade 1 ETH on a clone (crosses ticks), then compare again.
+	cloned := sim.CloneState().(*PoolSimulator)
+	p := calcParams(tokens[0], tokens[1], bignum.NewBig10("1000000000000000000"))
+	res, err := cloned.CalcAmountOut(p)
+	require.NoError(t, err)
+	require.Greater(t, res.Gas, sim.gas.BaseGas+sim.gas.CrossInitTickGas)
+	cloned.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
+		TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+	check(cloned)
+}
+
+// Clones trade while the original quotes; -race fails if either writes the shared index.
+func TestSharedLevelsNoRace_WETH_PEPE(t *testing.T) {
+	t.Parallel()
+
+	var ep entity.Pool
+	require.NoError(t, json.Unmarshal([]byte(pepePepePoolJSON), &ep))
+	sim, err := NewPoolSimulator(ep)
+	require.NoError(t, err)
+	tokens := sim.GetTokens()
+	p := calcParams(tokens[0], tokens[1], bignum.NewBig10("1000000000000000000"))
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				c := sim.CloneState().(*PoolSimulator)
+				res, err := c.CalcAmountOut(p)
+				if err != nil {
+					continue
+				}
+				c.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: p.TokenAmountIn,
+					TokenAmountOut: *res.TokenAmountOut, Fee: *res.Fee, SwapInfo: res.SwapInfo})
+				_, _ = sim.CalcAmountOut(p)
+			}
+		})
+	}
+	wg.Wait()
 }

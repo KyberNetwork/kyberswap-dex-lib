@@ -1,9 +1,9 @@
 package swaplimit
 
 import (
-	"maps"
-	"math/big"
 	"sync"
+
+	"github.com/holiman/uint256"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
@@ -15,7 +15,7 @@ type InventoryWithAllowedSenders struct {
 
 func NewInventoryWithAllowedSenders(
 	exchange string,
-	balance map[string]*big.Int,
+	balance map[string]*uint256.Int,
 	allowedSenders string,
 ) *InventoryWithAllowedSenders {
 	return &InventoryWithAllowedSenders{
@@ -30,18 +30,8 @@ func (i *InventoryWithAllowedSenders) GetAllowedSenders() string {
 	return i.AllowedSenders
 }
 
-func (i *InventoryWithAllowedSenders) UpdateLimit(
-	decreaseTokenAddress, increaseTokenAddress string,
-	decreaseDelta, increaseDelta *big.Int,
-) (*big.Int, *big.Int, error) {
-	return i.updateLimit(decreaseTokenAddress, increaseTokenAddress, decreaseDelta, increaseDelta)
-}
-
 func (i *InventoryWithAllowedSenders) Clone() pool.SwapLimit {
-	return &InventoryWithAllowedSenders{
-		exchange:       i.exchange,
-		lock:           &sync.RWMutex{},
-		balance:        maps.Clone(i.balance),
-		AllowedSenders: i.AllowedSenders,
-	}
+	cloned := NewInventoryWithAllowedSenders(i.exchange, nil, i.AllowedSenders)
+	i.shareWith(&cloned.Inventory)
+	return cloned
 }

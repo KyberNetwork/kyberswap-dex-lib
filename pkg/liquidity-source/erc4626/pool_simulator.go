@@ -70,11 +70,16 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, err
 	}
 
-	amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
 	isDeposit := swapType == Deposit
 
 	var amountOut *uint256.Int
-	if isDeposit {
+	if s.FraxConversion != nil {
+		amountOut, err = s.fraxAmount(params.TokenAmountIn.Amount, isDeposit, false)
+		if err != nil {
+			return nil, err
+		}
+	} else if isDeposit {
+		amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
 		if s.stale() {
 			return nil, ErrERC4626StalePoolData
 		} else if s.DepositsPaused {
@@ -91,6 +96,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 			return nil, ErrERC4626MintMoreThanMax
 		}
 	} else {
+		amountIn := uint256.MustFromBig(params.TokenAmountIn.Amount)
 		if s.MaxRedeem != nil && amountIn.Gt(s.MaxRedeem) {
 			return nil, ErrERC4626RedeemMoreThanMax
 		}
@@ -121,11 +127,16 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, err
 	}
 
-	amountOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
 	isDeposit := swapType == Deposit
 
 	var amountIn *uint256.Int
-	if isDeposit {
+	if s.FraxConversion != nil {
+		amountIn, err = s.fraxAmount(params.TokenAmountOut.Amount, isDeposit, true)
+		if err != nil {
+			return nil, err
+		}
+	} else if isDeposit {
+		amountOut := uint256.MustFromBig(params.TokenAmountOut.Amount)
 		amountIn, err = GetClosestRate(s.DepositRates, amountOut, true)
 		if s.stale() {
 			return nil, ErrERC4626StalePoolData
@@ -141,7 +152,7 @@ func (s *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 			return nil, ErrERC4626DepositLessThanMin
 		}
 	} else {
-		amountIn, err = GetClosestRate(s.RedeemRates, amountOut, true)
+		amountIn, err = GetClosestRate(s.RedeemRates, uint256.MustFromBig(params.TokenAmountOut.Amount), true)
 		if err != nil {
 			return nil, ErrInvalidRedeemRate
 		} else if s.MaxRedeem != nil && amountIn.Gt(s.MaxRedeem) {
@@ -188,6 +199,10 @@ func (s *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		return
 	}
 
+	if s.FraxConversion != nil {
+		s.updateFraxInventory(params)
+		return
+	}
 	if swapType == Deposit {
 		if s.MaxDeposit != nil {
 			s.MaxDeposit = new(uint256.Int).Sub(s.MaxDeposit, uint256.MustFromBig(tokenAmountIn.Amount))

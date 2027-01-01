@@ -1,12 +1,13 @@
 package shared
 
 import (
-	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/holiman/uint256"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 type IBasePool interface {
-	pool.IPoolSimulator
+	pool.IPoolSim
 
 	GetPoolId() string
 	OnJoin(tokenIn string, amountIn *uint256.Int) (*uint256.Int, error)

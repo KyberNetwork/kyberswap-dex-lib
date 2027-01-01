@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 )
 
 const multicallAggregateABI = `[{"name":"aggregate","type":"function","stateMutability":"view",
@@ -99,7 +100,7 @@ func TestGetNewPools(t *testing.T) {
 		assert.Equal(t, hexutil.Encode(want.lp[:]), p.Tokens[1].Address)
 		assert.Equal(t, entity.PoolReserves{"0", "0"}, p.Reserves)
 		// placeholder state must be loadable by the simulator
-		_, err = NewPoolSimulator(p)
+		_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: p})
 		require.NoError(t, err)
 	}
 

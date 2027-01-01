@@ -21,6 +21,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -62,9 +63,7 @@ const quoterABIJSON = `[{
 //
 // Requires BASE_RPC_URL; the deterministic tests in pool_simulator_test.go are what run in CI.
 func TestPoolSimulatorParityWithQuoter(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping fork test in short mode")
-	}
+	test.SkipCI(t)
 	rpcURL := os.Getenv("BASE_RPC_URL")
 	if rpcURL == "" {
 		t.Skip("BASE_RPC_URL not set (public Base RPC rate limits are too aggressive)")

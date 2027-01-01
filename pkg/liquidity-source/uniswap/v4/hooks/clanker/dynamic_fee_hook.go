@@ -207,7 +207,7 @@ func (h *DynamicFeeHook) Track(ctx context.Context, param *uniswapv4.HookParam) 
 	return json.Marshal(h)
 }
 
-func (h *DynamicFeeHook) getVolatilityAccumulator(amountSpecified *big.Int, zeroForOne, calcOut bool) (uint64,
+func (h *DynamicFeeHook) getVolatilityAccumulator(amountSpecified *uint256.Int, zeroForOne, calcOut bool) (uint64,
 	error) {
 	tickBefore := int64(h.poolSim.V3Pool.TickCurrent)
 
@@ -328,8 +328,9 @@ func (h *DynamicFeeHook) BeforeSwap(params *uniswapv4.BeforeSwapParams) (*uniswa
 
 	return &uniswapv4.BeforeSwapResult{
 		DeltaSpecified:   beforeSwapDelta(params, params.ZeroForOne != h.ClankerIsToken0, hc.ProtocolFee),
-		DeltaUnspecified: bignumber.ZeroBI,
+		DeltaUnspecified: new(uint256.Int),
 		SwapFee:          uniswapv4.FeeAmount(lpFee), // to overwrite swap fee of pool
+		Gas:              hookGas,
 		SwapInfo:         si,
 	}, nil
 }
@@ -361,7 +362,7 @@ func (h *DynamicFeeHook) UpdateBalance(swapInfo any) {
 	h.PoolFVars, h.ProtocolFee = &fVars, si.protocolFee
 }
 
-func (h *DynamicFeeHook) simulateSwap(amountSpecified *big.Int, zeroForOne, calcOut bool) (swapInfo uniswapv3.SwapInfo,
+func (h *DynamicFeeHook) simulateSwap(amountSpecified *uint256.Int, zeroForOne, calcOut bool) (swapInfo uniswapv3.SwapInfo,
 	err error) {
 	tokenIn, tokenOut := h.poolSim.GetTokens()[0], h.poolSim.GetTokens()[1]
 	if !zeroForOne {
@@ -370,29 +371,29 @@ func (h *DynamicFeeHook) simulateSwap(amountSpecified *big.Int, zeroForOne, calc
 
 	if !calcOut {
 		// CalcIn reverses exact-in: estimate the tick where the pool ends up after giving amountSpecified out
-		var result *pool.CalcAmountInResult
-		if result, err = h.poolSim.CalcAmountIn(pool.CalcAmountInParams{
-			TokenAmountOut: pool.TokenAmount{
-				Token:  tokenOut,
-				Amount: amountSpecified,
-			},
-			TokenIn: tokenIn,
+		var result *pool.CalcAmtInResult
+		if result, err = h.poolSim.CalcAmtIn(pool.CalcAmtInParams{
+			TokenAmountOut: pool.TokenAmt{Token: tokenOut, Amount: *amountSpecified},
+			TokenIn:        tokenIn,
 		}); err != nil {
 			return uniswapv3.SwapInfo{}, err
 		}
 		return result.SwapInfo.(uniswapv3.SwapInfo), nil
 	}
 
-	amountForSim := amountSpecified
+	amountForSim := *amountSpecified
 	if zeroForOne != h.ClankerIsToken0 { // swapping for clanker
-		var fee big.Int
-		bignumber.MulDivDown(&fee, amountSpecified, scaledProtocolFee(h.ProtocolFee), bignumber.BONE)
-		amountForSim = fee.Add(amountSpecified, &fee)
+		var fee uint256.Int
+		fee.SetFromBig(scaledProtocolFee(h.ProtocolFee)) // < 1e18, so the conversion cannot overflow
+		u256.MulWadDown(&fee, amountSpecified, &fee)
+		if _, overflow := amountForSim.AddOverflow(&amountForSim, &fee); overflow {
+			return uniswapv3.SwapInfo{}, uniswapv3.ErrOverflow
+		}
 	}
 
-	var result *pool.CalcAmountOutResult
-	result, err = h.poolSim.CalcAmountOut(pool.CalcAmountOutParams{
-		TokenAmountIn: pool.TokenAmount{
+	var result *pool.CalcAmtOutResult
+	result, err = h.poolSim.CalcAmtOut(pool.CalcAmtOutParams{
+		TokenAmountIn: pool.TokenAmt{
 			Token:  tokenIn,
 			Amount: amountForSim,
 		},
@@ -407,7 +408,7 @@ func (h *DynamicFeeHook) simulateSwap(amountSpecified *big.Int, zeroForOne, calc
 	return
 }
 
-func (h *DynamicFeeHook) getTicks(amountSpecified *big.Int, zeroForOne, calcOut bool) (int64, error) {
+func (h *DynamicFeeHook) getTicks(amountSpecified *uint256.Int, zeroForOne, calcOut bool) (int64, error) {
 	swapInfo, err := h.simulateSwap(amountSpecified, zeroForOne, calcOut)
 	if err != nil {
 		return 0, err

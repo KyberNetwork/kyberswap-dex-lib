@@ -98,18 +98,14 @@ func (p *PoolSimulator) GetExchange() string {
 	return p.exchange
 }
 
-func (p *PoolSimulator) swap(exactIn, swapForY bool, amountIn *big.Int) (*swapResult, error) {
+// swapU is swap on a uint256 amount. It consumes amountsLeft.
+func (p *PoolSimulator) swapU(exactIn, swapForY bool, amountsLeft *uint256.Int) (*swapResult, error) {
 	protocolFee := getZeroForOneFee(p.protocolFee)
 	if !swapForY {
 		protocolFee = getOneForZeroFee(p.protocolFee)
 	}
 
 	swapFee := p.swapFee
-
-	amountsLeft, overflow := uint256.FromBig(amountIn)
-	if overflow {
-		return nil, shared.ErrInvalidAmountIn
-	}
 
 	if p.hookSwapFee > 0 {
 		// beforeSwap: fee = floor(amount * hookSwapFee / 1e6) of the specified amount, taken
@@ -120,7 +116,7 @@ func (p *PoolSimulator) swap(exactIn, swapForY bool, amountIn *big.Int) (*swapRe
 		hookFee.Mul(&hookFee, amountsLeft).Div(&hookFee, _PIPS)
 		if exactIn {
 			amountsLeft.Sub(amountsLeft, &hookFee)
-		} else if _, overflow = amountsLeft.AddOverflow(amountsLeft, &hookFee); overflow {
+		} else if _, overflow := amountsLeft.AddOverflow(amountsLeft, &hookFee); overflow {
 			return nil, shared.ErrInvalidAmountIn
 		}
 		if amountsLeft.IsZero() {
@@ -220,9 +216,10 @@ func (p *PoolSimulator) gas() int64 {
 	return defaultGas
 }
 
-func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
-	tokenIn, tokenOut := params.TokenAmountIn, params.TokenOut
-	indexIn, indexOut := p.GetTokenIndex(tokenIn.Token), p.GetTokenIndex(tokenOut)
+// CalcAmtOut is CalcAmountOut with uint256 amounts.
+func (p *PoolSimulator) CalcAmtOut(params pool.CalcAmtOutParams) (*pool.CalcAmtOutResult, error) {
+	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
+	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, shared.ErrInvalidToken
 	}
@@ -231,46 +228,44 @@ func (p *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 		return nil, shared.ErrUninitializedPool
 	}
 
-	amountIn := tokenIn.Amount
+	amountIn := params.TokenAmountIn.Amount
 	// A native-flagged side trades at native's own decimals on-chain; only Arc's differ (18 vs 6).
-	if p.isNative[indexIn] {
-		amountIn = valueobject.UnwrapNativeAmount(p.chainID, amountIn)
+	if p.isNative[indexIn] && p.chainID == valueobject.ChainIDArc {
+		if _, overflow := amountIn.MulOverflow(&amountIn, arcNativeScale); overflow {
+			return nil, shared.ErrInvalidAmountIn
+		}
 	}
 
-	res, err := p.swap(true, indexIn == 0, amountIn)
+	res, err := p.swapU(true, indexIn == 0, &amountIn)
 	if err != nil {
 		return nil, err
 	}
 
-	amountOut := res.Amount.ToBig()
-	if p.isNative[indexOut] {
-		amountOut = valueobject.WrapNativeAmount(p.chainID, amountOut)
+	amountOut := res.Amount
+	if p.isNative[indexOut] && p.chainID == valueobject.ChainIDArc {
+		amountOut.Div(amountOut, arcNativeScale)
 	}
 
-	return &pool.CalcAmountOutResult{
-		TokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut,
-			Amount: amountOut,
-		},
-		RemainingTokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn.Token,
-			Amount: bignumber.ZeroBI,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenIn.Token,
-			Amount: res.Fee.ToBig(),
-		},
-		Gas: p.gas(),
+	out := &pool.CalcAmtOutResult{
+		TokenAmountOut:         &pool.TokenAmt{Token: tokenOut, Amount: *amountOut},
+		RemainingTokenAmountIn: &pool.TokenAmt{Token: tokenIn},
+		Gas:                    p.gas(),
 		SwapInfo: SwapInfo{
 			NewActiveID:        res.NewActiveID,
 			BinsReserveChanges: res.BinsReserveChanges,
 		},
-	}, nil
+	}
+	return out, nil
 }
 
-func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.CalcAmountInResult, error) {
-	tokenIn, tokenOut := params.TokenIn, params.TokenAmountOut
-	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut.Token)
+// arcNativeScale is the 1e12 decimals gap between Arc's native currency and its wrapped native token.
+var arcNativeScale = uint256.NewInt(1e12)
+
+// CalcAmtIn is the exact-out quote. On Arc a native-flagged side trades at native's 18 decimals, so the amount out is
+// scaled up and the amount in scaled down (floor, as the legacy CalcAmountIn did).
+func (p *PoolSimulator) CalcAmtIn(params pool.CalcAmtInParams) (*pool.CalcAmtInResult, error) {
+	tokenIn, tokenOut := params.TokenIn, params.TokenAmountOut.Token
+	indexIn, indexOut := p.GetTokenIndex(tokenIn), p.GetTokenIndex(tokenOut)
 	if indexIn < 0 || indexOut < 0 {
 		return nil, shared.ErrInvalidToken
 	}
@@ -279,36 +274,27 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 		return nil, shared.ErrUninitializedPool
 	}
 
-	amountOut := tokenOut.Amount
-	// A native-flagged side trades at native's own decimals on-chain; only Arc's differ (18 vs 6).
-	if p.isNative[indexOut] {
-		amountOut = valueobject.UnwrapNativeAmount(p.chainID, amountOut)
+	amountOut := params.TokenAmountOut.Amount
+	if p.isNative[indexOut] && p.chainID == valueobject.ChainIDArc {
+		if _, overflow := amountOut.MulOverflow(&amountOut, arcNativeScale); overflow {
+			return nil, shared.ErrInvalidAmountIn
+		}
 	}
 
-	res, err := p.swap(false, indexIn == 0, amountOut)
+	res, err := p.swapU(false, indexIn == 0, &amountOut)
 	if err != nil {
 		return nil, err
 	}
 
-	amountIn := res.Amount.ToBig()
-	if p.isNative[indexIn] {
-		amountIn = valueobject.WrapNativeAmount(p.chainID, amountIn)
+	amountIn := res.Amount
+	if p.isNative[indexIn] && p.chainID == valueobject.ChainIDArc {
+		amountIn.Div(amountIn, arcNativeScale)
 	}
 
-	return &pool.CalcAmountInResult{
-		TokenAmountIn: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: amountIn,
-		},
-		RemainingTokenAmountOut: &pool.TokenAmount{
-			Token:  tokenOut.Token,
-			Amount: bignumber.ZeroBI,
-		},
-		Fee: &pool.TokenAmount{
-			Token:  tokenIn,
-			Amount: res.Fee.ToBig(),
-		},
-		Gas: p.gas(),
+	return &pool.CalcAmtInResult{
+		TokenAmountIn:           &pool.TokenAmt{Token: tokenIn, Amount: *amountIn},
+		RemainingTokenAmountOut: &pool.TokenAmt{Token: tokenOut},
+		Gas:                     p.gas(),
 		SwapInfo: SwapInfo{
 			NewActiveID:        res.NewActiveID,
 			BinsReserveChanges: res.BinsReserveChanges,
@@ -316,7 +302,9 @@ func (p *PoolSimulator) CalcAmountIn(params pool.CalcAmountInParams) (*pool.Calc
 	}, nil
 }
 
-func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
+// UpdateState moves the active bin and applies the per-bin reserve changes. The swap only needs SwapInfo, so the
+// amounts are ignored. Reserves are replaced, not mutated, because clones share the Int pointers.
+func (p *PoolSimulator) UpdateState(params pool.UpdateStateParams) {
 	swapInfo, ok := params.SwapInfo.(SwapInfo)
 	if !ok {
 		logger.WithFields(logger.Fields{
@@ -325,40 +313,41 @@ func (p *PoolSimulator) UpdateBalance(params pool.UpdateBalanceParams) {
 		return
 	}
 
-	// active bin ID
 	p.activeId = swapInfo.NewActiveID
-
-	// update reserves of bins
-	totalBinReserveChanges := make(map[uint32][2]*uint256.Int)
-	for _, b := range swapInfo.BinsReserveChanges {
-		changes, ok := totalBinReserveChanges[b.BinID]
-		if !ok {
-			totalBinReserveChanges[b.BinID] = [2]*uint256.Int{
-				new(uint256.Int).Sub(b.AmountXIn, b.AmountXOut),
-				new(uint256.Int).Sub(b.AmountYIn, b.AmountYOut),
-			}
+	for _, c := range swapInfo.BinsReserveChanges {
+		idx, err := FindBinArrIndex(p.bins, c.BinID)
+		if err != nil {
 			continue
 		}
-
-		changes[0].Add(changes[0], b.AmountXIn).Sub(changes[0], b.AmountXOut)
-		changes[1].Add(changes[1], b.AmountYIn).Sub(changes[1], b.AmountYOut)
+		b := &p.bins[idx]
+		x := new(uint256.Int).Add(b.ReserveX, c.AmountXIn)
+		y := new(uint256.Int).Add(b.ReserveY, c.AmountYIn)
+		b.ReserveX, b.ReserveY = x.Sub(x, c.AmountXOut), y.Sub(y, c.AmountYOut)
 	}
-	newBins := p.bins[:0]
-	for _, b := range p.bins {
-		if changes, ok := totalBinReserveChanges[b.ID]; ok {
-			b.ReserveX = changes[0].Add(b.ReserveX, changes[0])
-			b.ReserveY = changes[1].Add(b.ReserveY, changes[1])
-		}
-
-		newBins = append(newBins, b)
-	}
-	p.bins = newBins
 }
 
-func (p *PoolSimulator) CloneState() pool.IPoolSimulator {
+func (p *PoolSimulator) CloneState() pool.IPoolSim {
 	cloned := *p
 	cloned.bins = slices.Clone(p.bins)
 	return &cloned
+}
+
+// GetReserves returns the reserves as uint256. A nil, negative, or oversized reserve becomes zero.
+func (p *PoolSimulator) GetReserves() []uint256.Int {
+	out := make([]uint256.Int, len(p.Info.Reserves))
+	for i, r := range p.Info.Reserves {
+		if r != nil && r.Sign() >= 0 {
+			if u, overflow := uint256.FromBig(r); !overflow {
+				out[i] = *u
+			}
+		}
+	}
+	return out
+}
+
+// CalcLimit returns nil: bin pools have no shared inventory limit.
+func (p *PoolSimulator) CalcLimit() map[string]*uint256.Int {
+	return nil
 }
 
 func (p *PoolSimulator) GetMetaInfo(tokenIn string, tokenOut string) any {

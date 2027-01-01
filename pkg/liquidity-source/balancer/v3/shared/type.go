@@ -8,9 +8,10 @@ import (
 )
 
 type StaticExtra struct {
-	Hook         string   `json:"hook,omitempty"`
-	HookType     HookType `json:"hookT,omitempty"`
-	BufferTokens []string `json:"buffs,omitempty"`
+	Hook                      string   `json:"hook,omitempty"`
+	HookType                  HookType `json:"hookT,omitempty"`
+	BufferTokens              []string `json:"buffs,omitempty"`
+	HasUnreviewedRateProvider bool     `json:"unreviewedRP,omitempty"`
 }
 
 type Extra struct {

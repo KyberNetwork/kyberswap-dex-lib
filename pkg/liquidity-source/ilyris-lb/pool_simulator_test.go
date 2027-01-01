@@ -1,11 +1,9 @@
 package ilyrislb
 
 import (
-	"bytes"
 	"math/big"
 	"testing"
 
-	"github.com/KyberNetwork/msgpack/v5"
 	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
@@ -245,25 +243,4 @@ func TestSequentialSwapsMatchFork(t *testing.T) {
 		assert.Equal(t, c.va, s.fee.VolatilityAccumulator)
 	}
 	assert.EqualValues(t, 15_099_880, s.feeRate, "getTotalFeeRate() on the fork after the 4th swap")
-}
-
-// pool-service ships simulators to router-service via msgpack with unexported fields; every
-// pricing field (bins, decimal factor, fee state, guard) must survive or quotes drift.
-func TestMsgpackRoundTrip(t *testing.T) {
-	s := liveSim(t)
-	var buf bytes.Buffer
-	enc := msgpack.NewEncoder(&buf)
-	enc.IncludeUnexported(true)
-	enc.SetForceAsArray(true)
-	require.NoError(t, enc.Encode(s))
-	dec := msgpack.NewDecoder(&buf)
-	dec.IncludeUnexported(true)
-	var decoded PoolSimulator
-	require.NoError(t, dec.Decode(&decoded))
-
-	want := swap(t, s, tokX, big.NewInt(3e15))
-	got := swap(t, &decoded, tokX, big.NewInt(3e15))
-	assert.Equal(t, want.TokenAmountOut.Amount, got.TokenAmountOut.Amount)
-	assert.Equal(t, s.fee, decoded.fee)
-	assert.Equal(t, s.feeRate, decoded.feeRate)
 }

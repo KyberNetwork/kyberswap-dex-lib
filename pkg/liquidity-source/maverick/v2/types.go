@@ -107,6 +107,24 @@ type MaverickPoolState struct {
 	TickSpacing      int32
 	ActiveTick       int32
 	LastTwaD8        int64 // Time-weighted average tick data
+
+	// changedTicks holds the ticks a quote rewrote, so a quote does not copy Ticks.
+	changedTicks map[int32]Tick
+}
+
+func (s *MaverickPoolState) tick(t int32) (Tick, bool) {
+	if v, ok := s.changedTicks[t]; ok {
+		return v, true
+	}
+	v, ok := s.Ticks[t]
+	return v, ok
+}
+
+func (s *MaverickPoolState) setTick(t int32, v Tick) {
+	if s.changedTicks == nil {
+		s.changedTicks = make(map[int32]Tick, 4)
+	}
+	s.changedTicks[t] = v
 }
 
 type Extra struct {
@@ -150,7 +168,8 @@ type TickData struct {
 }
 
 type maverickSwapInfo struct {
-	activeTick int32
-	bins       map[uint32]Bin
-	ticks      map[int32]Tick
+	activeTick   int32
+	bins         map[uint32]Bin
+	ticks        map[int32]Tick // the quoted pool's Ticks, never written
+	changedTicks map[int32]Tick // the ticks the swap rewrote
 }

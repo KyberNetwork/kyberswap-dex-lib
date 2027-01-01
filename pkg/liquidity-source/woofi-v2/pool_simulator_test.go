@@ -64,6 +64,7 @@ func TestPoolSimulator_NewPool(t *testing.T) {
 
 	assert.Nil(t, err)
 	assert.Equal(t, "102869361275421525", result.TokenAmountOut.Amount.String())
+
 }
 
 func TestPoolSimulator_CalcAmountOut_Nil_Oracle(t *testing.T) {
@@ -282,6 +283,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				},
 				Gas: DefaultGas.Swap,
 				SwapInfo: woofiV2SwapInfo{
+					swapFee:  number.NewUint256("121744"),
 					newPrice: number.NewUint256("159708806577"),
 				},
 			},
@@ -345,6 +347,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				},
 				Gas: DefaultGas.Swap,
 				SwapInfo: woofiV2SwapInfo{
+					swapFee:  number.NewUint256("934864"),
 					newPrice: number.NewUint256("159715850993"),
 				},
 			},
@@ -420,6 +423,7 @@ func TestPoolSimulator_CalcAmountOut(t *testing.T) {
 				},
 				Gas: DefaultGas.Swap,
 				SwapInfo: woofiV2SwapInfo{
+					swapFee:       number.NewUint256("13032560"),
 					newBase1Price: number.NewUint256("2660728721692"),
 					newBase2Price: number.NewUint256("159827793868"),
 				},

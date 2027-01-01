@@ -27,7 +27,7 @@ var _ = uniswapv4.RegisterHooksFactory(func(param *uniswapv4.HookParam) uniswapv
 	return h
 }, HookAddresses...)
 
-// Hook embeds BaseHook by value, not the Hook interface, so a simulator survives the msgpack round trip.
+// Hook embeds BaseHook by value, not the Hook interface.
 type Hook struct {
 	uniswapv4.BaseHook `json:"-"`
 	ponsv2.Extra

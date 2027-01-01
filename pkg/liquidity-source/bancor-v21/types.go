@@ -1,6 +1,10 @@
 package bancorv21
 
-import "github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+import (
+	"math/big"
+
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
+)
 
 type ExtraInner struct {
 	AnchorAddress string `json:"AnchorAddress"`
@@ -10,7 +14,7 @@ type ExtraInner struct {
 type Extra struct {
 	InnerPoolByAnchor         map[string]*entity.Pool `json:"innerPoolByAnchor"`
 	AnchorsByConvertibleToken map[string][]string     `json:"anchorsByConvertibleToken"`
-	InnerPools                []entity.Pool           `json:"innerPools"`
+	InnerPools                []entity.Pool           `json:"innerPools,omitempty"`
 	TokensByLpAddress         map[string][]string     `json:"tokensByLpAddress"`
 }
 
@@ -24,5 +28,6 @@ type PoolMetaInner struct {
 }
 
 type SwapInfo struct {
+	amounts        []*big.Int
 	ConversionPath []string `json:"conversionPath"`
 }
