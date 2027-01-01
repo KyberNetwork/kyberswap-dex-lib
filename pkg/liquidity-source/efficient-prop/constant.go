@@ -72,6 +72,9 @@ const (
 	// hour, whatever the chain's block time. A price jumps after a calm, so a move is remembered long: with a fade of
 	// seconds, ETH/USDC quotes 14 s old reverted at 1 bps of slippage twice as often as with the whole cut.
 	staleMostFade = 3_600_000
+	// staleMostLeast is the least that bound comes to, ms: the age whose cut is 1 bps, so that a price that has stood
+	// for hours still leaves room for its smallest moves.
+	staleMostLeast = staleCutDiv / staleCutNum / 10_000
 
 	// refreshEvery is how long a /state fetch no url answered is kept, where blocks are a second apart or more.
 	refreshEvery = time.Second

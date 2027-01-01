@@ -151,9 +151,11 @@ func TestBuilderBoundsTheCutByThePricesMoves(t *testing.T) {
 	require.NoError(t, err)
 	r.p.Extra = string(b)
 
-	move(9_999)
+	assert.Equal(t, uint64(1809), write(), "never under 1 bp of cut")
+
+	move(9_998)
 	moved := write()
-	assert.InDelta(t, 1810, moved, 40, "1 bp, in the same block")
+	assert.InDelta(t, 3620, moved, 60, "2 bps, in the same block")
 	assert.Equal(t, moved, write(), "the same block again")
 	assert.Equal(t, moved*300/301, next(), "a block later")
 	move(10_050)

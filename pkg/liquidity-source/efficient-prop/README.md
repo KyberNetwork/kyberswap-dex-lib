@@ -224,8 +224,8 @@ that block:
   interval and a `/state` read), then cut linearly by 0.55 bps a second, at most 5.25 bps on Ethereum and 5.75 on
   BNB Chain. The age is taken as the simulator is built. With `StaleCheck` off nothing is cut. The cut stops at as much
   as the listing's own price moves (`staleMostMs`): the larger of its last step between two refreshes and the bound
-  before, which halves in an hour. So it stays whole on a pair that has moved as much lately, and is small only on
-  one that has stood for hours.
+  before, which halves in an hour, and never under 1 bps. So it stays whole on a pair that has moved as much lately,
+  and is small only on one that has stood for hours.
 
 ## Refresh
 

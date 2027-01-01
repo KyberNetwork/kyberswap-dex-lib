@@ -152,6 +152,7 @@ func (e Extra) staleMost(held string) *uint64 {
 		}
 		bound = max(bound, uint64(moved))
 	}
+	bound = max(bound, staleMostLeast)
 	return &bound
 }
 
