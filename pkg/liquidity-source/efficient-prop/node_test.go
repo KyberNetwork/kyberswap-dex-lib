@@ -2,8 +2,10 @@ package efficientprop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"math/big"
 	"net/http"
@@ -21,6 +23,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/ethereum/go-ethereum/rpc"
 
 	abiutil "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 )
@@ -132,19 +136,20 @@ type node struct {
 	shortIf []byte
 	// requests is how many JSON-RPC requests of each method the node answered, a batch's each counted
 	requests map[string]int
-	// trips is how many HTTP requests held an eth_call, a batch counted once, and batchMost the most requests one held
-	trips, batchMost int
+	// trips holds the sends (sendOf) whose HTTP requests held an eth_call, and batchMost the most requests one held
+	trips     map[string]bool
+	batchMost int
 	// gasOf, where set, is what a multicall's call costs, and gasCap the gas the node grants an eth_call: one that needs
 	// more fails, as at geth's --rpc.gascap. gasMost is the most one took
 	gasOf           func(to common.Address, data []byte) uint64
 	gasCap, gasMost uint64
 }
 
-// callTrips is how many HTTP requests that held an eth_call the node has answered.
+// callTrips is how many sends that held an eth_call the node has answered: the requests of one send go at once.
 func (n *node) callTrips() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.trips
+	return len(n.trips)
 }
 
 // requestCounts is a copy of how many requests of each method the node has answered.
@@ -199,7 +204,7 @@ func newNode(t testing.TB, block uint64, respond func(common.Address, []byte, ui
 				t.Errorf("a batch the node cannot read: %v", err)
 				return
 			}
-			n.trip(msgs...)
+			n.trip(r.Header.Get(sendHeader), msgs...)
 			replies := make([]map[string]any, len(msgs))
 			for k, m := range msgs {
 				replies[k] = n.answer(m)
@@ -212,23 +217,57 @@ func newNode(t testing.TB, block uint64, respond func(common.Address, []byte, ui
 			t.Errorf("a message the node cannot read: %v", err)
 			return
 		}
-		n.trip(m)
+		n.trip(r.Header.Get(sendHeader), m)
 		_ = json.NewEncoder(w).Encode(n.answer(m))
 	})
 	return n
 }
 
-func (n *node) trip(msgs ...rpcMessage) {
+func (n *node) trip(send string, msgs ...rpcMessage) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.batchMost = max(n.batchMost, len(msgs))
 	if slices.ContainsFunc(msgs, func(m rpcMessage) bool { return m.Method == "eth_call" }) {
-		n.trips++
+		if n.trips == nil {
+			n.trips = map[string]bool{}
+		}
+		n.trips[send] = true
 	}
 }
 
+// sendHeader names the send a request belongs to.
+const sendHeader = "X-Send"
+
+// sendOf numbers its requests by the send they belong to: those of one share a context of their own.
+type sendOf struct {
+	mu    sync.Mutex
+	last  int
+	sends map[context.Context]int
+}
+
+func (s *sendOf) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	k, known := s.sends[r.Context()]
+	if !known {
+		s.last++
+		k = s.last
+	}
+	if r.Context().Done() != nil {
+		s.sends[r.Context()] = k
+	}
+	s.mu.Unlock()
+	r = r.Clone(r.Context())
+	r.Header.Set(sendHeader, fmt.Sprintf("%p %d", s, k))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
 func (n *node) client() *ethrpc.Client {
-	return ethrpc.New(n.URL).SetMulticallContract(multicall3)
+	c, err := rpc.DialOptions(context.Background(), n.URL,
+		rpc.WithHTTPClient(&http.Client{Transport: &sendOf{sends: map[context.Context]int{}}}))
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	return ethrpc.NewWithClient(ethclient.NewClient(c)).SetMulticallContract(multicall3)
 }
 
 func (n *node) calls() []sent {
@@ -637,6 +676,8 @@ type fakeRoute struct {
 	refuses func(amountIn *big.Int, at uint64) bool
 	// planWrong: the plan answers a custody size's output plus one, untagged, which no front state gives
 	planWrong bool
+	// planOver: the plan names one unit more than the door pays for a size it routes
+	planOver bool
 	// planReverts: the front's plan call reverts
 	planReverts bool
 	// planCapOut, where set, is the output token's cap the plan holds a route to (PLAN_ONLY's credit re-walk): it
@@ -673,6 +714,9 @@ func (c *fakeChain) planAtCall(l *fakeListing, dir int, amountIn *big.Int, at, n
 		out, err := l.sides[dir].quoteKeeping(amountIn, 1_000_000-l.cutAt(dir, nowMs, ageNow))
 		if l.stale(ageNow) || err != nil || r.planCapOut != nil && out.Cmp(r.planCapOut) > 0 {
 			return true, packOut(frontABI, "quoteFrom", new(big.Int))
+		}
+		if r.planOver {
+			out = new(big.Int).Add(out, big.NewInt(1))
 		}
 		return true, packOut(frontABI, "quoteFrom", new(big.Int).Or(out, routedTagTest))
 	}

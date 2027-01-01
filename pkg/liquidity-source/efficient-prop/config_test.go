@@ -485,6 +485,24 @@ func TestConfigDefaultsLeaveWhatIsSet(t *testing.T) {
 	assert.ElementsMatch(t, storageTestDesks(), approvedHex(newApprovedDesks(alone)))
 }
 
+func TestConfigCallsAtOnce(t *testing.T) {
+	for chain, want := range map[valueobject.ChainID]int{
+		valueobject.ChainIDEthereum: 1, valueobject.ChainIDBase: 1, valueobject.ChainIDArbitrumOne: 1,
+		valueobject.ChainIDRobinhood: 1, valueobject.ChainIDBSC: 4,
+	} {
+		cfg := Config{ChainID: chain}
+		require.NoError(t, cfg.validate())
+		assert.Equal(t, want, cfg.callsAtOnce(), "chain %d", chain)
+		for _, n := range []uint64{1, 2, 16} {
+			cfg.CallsAtOnce = n
+			require.NoError(t, cfg.validate())
+			assert.EqualValues(t, n, cfg.callsAtOnce())
+		}
+		cfg.CallsAtOnce = 17
+		assert.ErrorIs(t, cfg.validate(), ErrInvalidConfig)
+	}
+}
+
 // approvedHex is the desks d approves, in hex.
 func approvedHex(d *approvedDesks) (out []string) {
 	for _, a := range d.list() {

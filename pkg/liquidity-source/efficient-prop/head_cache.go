@@ -3,6 +3,7 @@ package efficientprop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"strings"
@@ -178,14 +179,39 @@ func (f *builderFacts) hint() *factsHint {
 }
 
 // pricedOut is a refresh's result under one override: the pool's fields the refresh writes, and what the gate that
-// stands outside the reads said (the desk's approval).
+// stands outside the reads said (the desk's approval). word is the listing's quote word it was priced under, renews
+// whether it stands where the maker renews that price (stands), and fullAt the unix second from which every size is to
+// be asked for its quote again (0: none is), owed where it was already and this refresh put it off.
 type pricedOut struct {
+	word        common.Hash
+	renews      bool
+	fullAt      int64
+	owed        bool
 	extra       string
 	reserves    entity.PoolReserves
 	blockNumber uint64
 	timestamp   int64
 	desk        uint32
 	approved    bool
+}
+
+// stands is whether p is what the door answers under word too, a quote word that differs from p's in its version and
+// its maker's time alone (pricedKey), at the unix second now. Of the two a fill reads the time alone, and a later one
+// only lifts a refusal: a word whose life is over, or that is older than the maker's last stop or than a side's last
+// fill. So a state with a ladder on both sides stands under a later one, up to the target block's own time, past which a
+// front may refuse a word as ahead of its clock, and until every size is due its quote.
+func (p *pricedOut) stands(word common.Hash, targetMs uint64, now int64) bool {
+	if p == nil || p.owed || word == p.word {
+		return p != nil && !p.owed
+	}
+	at := makerMs(word)
+	return p.renews && at >= makerMs(p.word) && at <= targetMs && (p.fullAt == 0 || now < p.fullAt)
+}
+
+// renewable is whether a listing's state stands where its maker renews the price: both sides are quoted, no asset module
+// reads the maker's time, and no fill reads the word a block later, where its life may be over.
+func renewable(v DoorView, ladders [2][]Point) bool {
+	return len(ladders[0]) > 0 && len(ladders[1]) > 0 && !assetModule(v) && !carries(v)
 }
 
 // headEntry is one listing's cache at one head. hint is the listing's binding as an earlier head's facts named it,
@@ -346,16 +372,17 @@ func (e *headEntry) setSources(ok bool, lanes []common.Address) {
 	e.mu.Unlock()
 }
 
-func (e *headEntry) getPriced(key string) *pricedOut {
+// getPriced is what was priced under key, and whether anything was priced at this head.
+func (e *headEntry) getPriced(key string) (out *pricedOut, any bool) {
 	if e == nil {
-		return nil
+		return nil, false
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.priced != nil && e.key == key {
-		return e.priced
+		return e.priced, true
 	}
-	return nil
+	return nil, e.priced != nil
 }
 
 func (e *headEntry) setPriced(key string, out *pricedOut) {
@@ -403,6 +430,26 @@ func overrideKey(o override) string {
 		writeAccount(&b, a, acct)
 	}
 	return b.String()
+}
+
+// pricedKey is overrideKey of o but for the version and the maker's time of the listing's own quote word, by which its
+// maker renews a price it keeps, and that word (zero where o writes none).
+func pricedKey(o override, slots listingSlots) (key string, word common.Hash) {
+	if o.state == nil {
+		return overrideKey(o), word
+	}
+	acct := o.state.Overrides[slots.account]
+	word, ok := acct.StateDiff[slots.stampAt]
+	if !ok {
+		return overrideKey(o), word
+	}
+	acct.StateDiff = maps.Clone(acct.StateDiff)
+	acct.StateDiff[slots.stampAt] = common.BigToHash(new(big.Int).AndNot(word.Big(), renewedBits))
+	state := *o.state
+	state.Overrides = maps.Clone(state.Overrides)
+	state.Overrides[slots.account] = acct
+	o.state = &state
+	return overrideKey(o), word
 }
 
 func writeAccount(b *strings.Builder, a common.Address, acct gethclient.OverrideAccount) {

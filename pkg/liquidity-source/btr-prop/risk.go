@@ -128,6 +128,9 @@ func (l StaleLeg) termAt(t uint64) uint64 {
 type PairCut struct {
 	Legs []uint16 `json:"m,omitempty"`
 	Den  uint64   `json:"d,omitempty"`
+	// Px is the smallest sampled sell-leg exec price (post floor) over its mark, in ppm of the
+	// leg's mark (v15 floor haircut bound).
+	Px uint32 `json:"x,omitempty"`
 }
 
 // factor returns num/den, the share of a quote sampled at block time t0 that the pool still pays
@@ -136,10 +139,25 @@ type PairCut struct {
 // (2e6 - spread - d)/(2e6 - spread). d is the path's premium growth over w, plus 1 PBPS for the
 // pool rounding its fee up. ok is false when the growth reaches the whole spread.
 func (c PairCut) factor(legs []StaleLeg, t0, w uint64) (num, den uint64, ok bool) {
+	return c.factorMode(legs, t0, w, false)
+}
+
+// factorV15 sizes the haircut on a v15 pool: a lane class horizon only relaxes the stale free
+// window while the excess keeps the original grace, so the full term at the end of the window
+// is charged (no credit for what the sample already paid).
+func (c PairCut) factorV15(legs []StaleLeg, t0, w uint64) (num, den uint64, ok bool) {
+	return c.factorMode(legs, t0, w, true)
+}
+
+func (c PairCut) factorMode(legs []StaleLeg, t0, w uint64, full bool) (num, den uint64, ok bool) {
 	d := uint64(1)
 	for _, i := range c.Legs {
 		if int(i) < len(legs) {
-			d += legs[i].termAt(t0+w) - legs[i].termAt(t0)
+			if full {
+				d += legs[i].termAt(t0 + w)
+			} else {
+				d += legs[i].termAt(t0+w) - legs[i].termAt(t0)
+			}
 		}
 	}
 	if d >= c.Den {
@@ -231,6 +249,8 @@ type guard struct {
 	// rooms[i] is the settle-time output room of token i (liquidRoom), nil = unknown.
 	rooms       []*uint256.Int
 	now, window uint64
+	// version is Pool.storageVersion(); 15 uses the full-window stale term.
+	version uint64
 }
 
 // legClosed reports whether swap_qe would revert on leg i by the time a quote may execute: its
@@ -330,7 +350,7 @@ func (g *guard) refine(from, to int, hops []common.Address, spread uint64, pts [
 			return nil, PairCut{}
 		}
 	}
-	if _, _, ok := cut.factor(stale, g.now, g.window); !ok {
+	if _, _, ok := cut.factorMode(stale, g.now, g.window, g.version >= 15); !ok {
 		return nil, PairCut{}
 	}
 	return cutAbove(pts, g.rooms[to]), cut

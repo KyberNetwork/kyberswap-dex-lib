@@ -521,12 +521,12 @@ func TestSimulatorAnInflowAddsNothingToTheSharedLimit(t *testing.T) {
 	back := listing("0x9999999999999999999999999999999999999999", [2][]Point{nil, simLadders()[1]}, third)
 	inv := sharedLimit(first, second, back)
 	room := big.NewInt(8991e6)
-	require.Equal(t, room, inv.GetLimit(first.limitKey(1)))
+	require.Equal(t, room, inv.GetLimit(first.limitKeys[1]))
 
 	fillSim(t, first, simWETH, simUSDC, big.NewInt(3e18), inv)
-	require.Zero(t, inv.GetLimit(first.limitKey(1)).Sign(), "the first listing took it all")
+	require.Zero(t, inv.GetLimit(first.limitKeys[1]).Sign(), "the first listing took it all")
 	fillSim(t, back, simUSDC, third, big.NewInt(3000e6), inv)
-	assert.Zero(t, inv.GetLimit(first.limitKey(1)).Sign(), "the pool is paid USDC, and its room for it is as it was")
+	assert.Zero(t, inv.GetLimit(first.limitKeys[1]).Sign(), "the pool is paid USDC, and its room for it is as it was")
 	_, err := calc(second, simWETH, simUSDC, big.NewInt(1e17), inv)
 	assert.ErrorIs(t, err, pool.ErrNotEnoughInventory)
 }

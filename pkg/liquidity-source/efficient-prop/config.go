@@ -62,10 +62,16 @@ type Config struct {
 	// (InclusionAllowanceMs). Refused on BNB Chain, whose block is under a second.
 	InclusionAllowance uint64 `json:"inclusionAllowance,omitempty"`
 	// InclusionAllowanceMs is the same on a builder chain in milliseconds, which it takes in place of
-	// InclusionAllowance: it is taken off the 10 s past its block that a state is quoted for. Zero: InclusionAllowance
+	// InclusionAllowance: it is taken off the 15 s past its block that a state is quoted for. Zero: InclusionAllowance
 	// where that is set, else the chain's (1,000 on Ethereum, 100 on BNB Chain). It must be under the chain's block
 	// time and at least the chain's least (1,000 on Ethereum, 50 on BNB Chain); set on any other chain, it is refused.
 	InclusionAllowanceMs uint64 `json:"inclusionAllowanceMs,omitempty"`
+
+	// CallsAtOnce is how many eth_calls of one listing's read are at the node at a time, each in a request of its own.
+	// 1: all go in one JSON-RPC batch. geth works the calls of a batch off one after the other, so several at a time
+	// read a listing that borrows sooner, for more requests. Zero: 4 on BNB Chain, whose blocks are under half a second
+	// apart, 1 on any other. At most maxCallsAtOnce.
+	CallsAtOnce uint64 `json:"callsAtOnce,omitempty"`
 }
 
 // Front is one PropAMM front (its proxy) and the factory of its listing doors. The config names no code hash: the
@@ -236,6 +242,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("%w: an inclusion allowance of %d s, want under %d: no word stands longer, so none would "+
 			"ever be quoted", ErrInvalidConfig, c.InclusionAllowance, maxWordLife)
 	}
+	if c.CallsAtOnce > maxCallsAtOnce {
+		return fmt.Errorf("%w: callsAtOnce=%d, want at most %d", ErrInvalidConfig, c.CallsAtOnce, maxCallsAtOnce)
+	}
 	if len(c.Fronts) == 0 {
 		return fmt.Errorf("%w: no fronts", ErrInvalidConfig)
 	}
@@ -376,6 +385,16 @@ func (c *Config) listingCapOK(front string, listing uint32, capWei uint64) bool 
 // doorKey names a listing across chains and fronts.
 func doorKey(chain valueobject.ChainID, front string, listing uint32) string {
 	return fmt.Sprintf("%d:%s:%d", chain, strings.ToLower(front), listing)
+}
+
+func (c *Config) callsAtOnce() int {
+	switch {
+	case c.CallsAtOnce != 0:
+		return int(c.CallsAtOnce)
+	case c.ChainID == valueobject.ChainIDBSC:
+		return bnbCallsAtOnce
+	}
+	return 1
 }
 
 func (c *Config) inclusionAllowance() uint64 {

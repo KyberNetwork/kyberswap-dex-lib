@@ -36,13 +36,16 @@ func coverageRoom(bits uint32, knee uint16, neg bool, kNeg uint64, r, l *uint256
 		span = new(uint256.Int).Sub(t, pole)
 		kb = kNeg
 		kneePole, basePole := uint64(knee&63), uint64(bits&63)
-		if kb2 = kappaBps(uint64(knee >> 6)); kb2 != 0 && kneePole > basePole {
+		// kappa bits 6..11 only: bits 12..15 carry flatLo (CovLib.kneeKappaBps).
+		if kb2 = kappaBps(uint64(knee>>6) & 63); kb2 != 0 && kneePole > basePole {
 			bk = (kneePole - basePole) * 2e16
 		}
 	} else {
 		pole = u(105e16 + uint64((bits>>15)&31)*5e16)
 		span = new(uint256.Int).Sub(pole, t)
 		span.Sub(span, u(uint64((bits>>12)&7)*5e16))
+		// flat = hi*500 + flatLo*50 bps (CovLib.flatBps).
+		span.Sub(span, u(uint64((knee>>12)&15)*5e15))
 		kb = kappaBps(uint64(bits >> 26))
 	}
 
@@ -100,9 +103,10 @@ func legRoom(a *rpcAsset, neg bool) *uint256.Int {
 	if r.SetFromBig(a.Reserves) || l.SetFromBig(a.Liabilities) {
 		return nil
 	}
-	var knee uint16
-	if a.Flags&KneeBit != 0 {
-		knee = a.KneeBits
+	// CovLib.kneeOf: the knee code only with KNEE_BIT, flatLo bits always.
+	knee := a.KneeBits
+	if a.Flags&KneeBit == 0 {
+		knee &= 0xf000
 	}
 	return coverageRoom(a.CovBits, knee, neg, kappaBps(uint64((a.CovBits>>20)&63)), &r, &l)
 }

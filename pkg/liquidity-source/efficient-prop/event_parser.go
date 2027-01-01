@@ -21,7 +21,7 @@ import (
 )
 
 // EventParser maps the logs that move a listing's price or fill to its door, the pool, so the pool is refreshed at
-// once rather than at its next scheduled refresh (PoolTracker.NextUpdateAt):
+// once rather than at its next scheduled refresh:
 //   - the front's logs naming a listing: its fills (PoolFill, through any door or entry; with it the other listings of
 //     its pool that the parser has learned, as they are quoted from the same tokens and loans), its book and controls posts
 //     (DepthPosted, ControlsPosted), its status, settings, key, binding and asset module (PoolStatus, SettingsSet,
@@ -66,7 +66,7 @@ import (
 //
 // On the storage chains (Base, Arbitrum One, Robinhood Chain) the desk is the packed desk, which logs DeskPush only
 // where its record asks (byte 13, bit 5) and logs no LaneFill: a post it does not log is seen at the listing's next
-// scheduled refresh, a second after its state's block.
+// scheduled refresh.
 type EventParser struct {
 	cfg          *Config
 	cfgErr       error

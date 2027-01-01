@@ -241,5 +241,8 @@ func (d *PoolTracker) forceUpdateState(
 		return nil, fmt.Errorf("fetching pool state: %w", err)
 	}
 
+	if len(pools) != 1 {
+		return nil, fmt.Errorf("expected one refreshed pool, got %d", len(pools))
+	}
 	return &pools[0].PoolWithBlockNumber, nil
 }

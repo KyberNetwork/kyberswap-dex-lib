@@ -139,12 +139,18 @@ func (r *multiRead) answers(batch []rpc.BatchElem) ([][]byte, error) {
 	return out, nil
 }
 
-// send asks batch of the node, at most maxRequests in one JSON-RPC batch and several of those at once. Where an eth_call
-// ran out of the gas the node grants one, the tracker's next reads ask half as many calls in one, down to minCalls.
+// send asks batch of the node as Config.CallsAtOnce says: each eth_call in a request of its own and that many at a
+// time, or at most maxRequests in one JSON-RPC batch and several of those at once. Where an eth_call ran out of the gas
+// the node grants one, the tracker's next reads ask half as many calls in one, down to minCalls.
 func (t *PoolTracker) send(ctx context.Context, batch []rpc.BatchElem) error {
 	most := t.calls.Load()
-	var g errgroup.Group
-	for part := range slices.Chunk(batch, maxRequests) {
+	g, ctx := errgroup.WithContext(ctx)
+	size := maxRequests
+	if n := t.cfg.callsAtOnce(); n > 1 {
+		g.SetLimit(n)
+		size = 1
+	}
+	for part := range slices.Chunk(batch, size) {
 		g.Go(func() error {
 			return eth.BatchCallWithRetry(ctx, t.ethrpcClient.GetETHClient().Client(), part, eth.DefaultBatchRetry)
 		})

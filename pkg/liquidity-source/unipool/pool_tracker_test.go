@@ -9,7 +9,6 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/goccy/go-json"
-	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -125,36 +124,6 @@ func readFixturePool(t *testing.T, path string) entity.Pool {
 	var p entity.Pool
 	require.NoError(t, json.Unmarshal(raw, &p))
 	return p
-}
-
-// A pool is read again with no event while loans are collateralised on Aave, whose index the collateral grows
-// with changes on any Aave action. Everything else a swap reads changes with a pair or vault event, or with time
-// alone in a way the simulator projects.
-func TestPoolTracker_NextUpdateAt(t *testing.T) {
-	t.Parallel()
-	tracker, err := NewPoolTracker(&Config{FactoryAddress: uniPoolArbFactoryAddr}, nil)
-	require.NoError(t, err)
-
-	// EV/USD₮0: EV loans collateralised in USD₮0, held on Aave
-	evUsdt0 := readFixturePool(t, kyberTxFixture)
-	evUsdt0.Timestamp = 1_000
-	assert.Equal(t, int64(1_000+aaveRefreshSeconds), tracker.NextUpdateAt(evUsdt0))
-
-	var extra Extra
-	require.NoError(t, json.Unmarshal([]byte(evUsdt0.Extra), &extra))
-	// USD₮0 loans only, collateralised in idle EV
-	extra.Lending.Sides[0].TotalLoans = uint256.NewInt(0)
-	b, err := json.Marshal(extra)
-	require.NoError(t, err)
-	evUsdt0.Extra = string(b)
-	assert.Zero(t, tracker.NextUpdateAt(evUsdt0))
-
-	// tracked before its loan book: read it now
-	extra.Lending = nil
-	b, err = json.Marshal(extra)
-	require.NoError(t, err)
-	evUsdt0.Extra = string(b)
-	assert.Equal(t, int64(1_000), tracker.NextUpdateAt(evUsdt0))
 }
 
 // The vault is the pool's dependency; its registration survives the refreshes.

@@ -783,8 +783,7 @@ func TestBuilderQuotesNothingOnAMapAtTheHeadsSecond(t *testing.T) {
 
 // The slot must be the next slot: an answer is read only where its slot is the head's slot plus one, so its second is
 // the head's plus 12 s. A later slot, whether a missed slot or an answer ahead of the wall clock, quotes nothing for
-// that refresh. It does not back off: the next refresh comes a second later as for any unquoted state, and reads the
-// next answer as usual.
+// that refresh. The next one reads the next answer as usual.
 func TestBuilderQuotesOnlyTheNextSlot(t *testing.T) {
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
@@ -796,10 +795,9 @@ func TestBuilderQuotesOnlyTheNextSlot(t *testing.T) {
 	for _, later := range []uint64{2, 3, 6} {
 		st.set(head+later, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
 		before, now := len(n.calls()), slotTime(head)+3
-		got, next := ethRead(t, n, cfg, p, now)
+		got := ethRead(t, n, cfg, p, now)
 		unserved(t, got, "a slot later than the head's next")
 		assert.Empty(t, quotesAfter(n, before), "slot +%d: no door asked", later)
-		assert.Equal(t, int64(now+1), next, "slot +%d: the next refresh a second on, no back-off", later)
 	}
 
 	// the next poll's answer names the head's next slot: quoted, valid to its second less the allowance
@@ -1034,10 +1032,9 @@ func TestNodeReadsUnderALockHaveATimeLimit(t *testing.T) {
 	assert.LessOrEqual(t, slices.Max(limits), relearnTimeout)
 }
 
-// A listing not quoted for a standing reason (its desk not approved) is idle: its state says so and its next refresh
-// is asked for idleRefreshEvery on, on a builder chain and on a chain read at the head. One with no ladder for its
-// block alone (no answer yet) is not idle and is read again a second on, as a quoted one is.
-func TestIdleListingIsRefreshedLessOften(t *testing.T) {
+// A listing not quoted for a standing reason (its desk not approved) is idle and its state says so, on a builder chain
+// and on a chain read at the head. One with no ladder for its block alone (no answer yet) is not idle.
+func TestOnlyAStandingReasonMakesAListingIdle(t *testing.T) {
 	chain := ethChain()
 	n := builderNode(t, chain, 1234)
 	st := newStateServer(t)
@@ -1045,29 +1042,26 @@ func TestIdleListingIsRefreshedLessOften(t *testing.T) {
 	cfg := ethConfig(st.URL)
 	p := ethListed(t, n, cfg)
 	now := time.Unix(int64(n.time)+1, 0)
-	next := func(cfg *Config) (Extra, int64) {
+	read := func(cfg *Config) Extra {
 		tr := ethTracker(t, n, cfg, now)
 		got, err := tr.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{})
 		require.NoError(t, err)
-		return extraOf(t, got), tr.NextUpdateAt(got) - now.Unix()
+		return extraOf(t, got)
 	}
-	e, in := next(cfg)
+	e := read(cfg)
 	require.NotEmpty(t, e.Ladders[0])
 	assert.False(t, e.Idle)
-	assert.Equal(t, int64(refreshEvery/time.Second), in, "quoted")
 
 	unapproved := ethConfig(st.URL)
 	unapproved.ApprovedDesks = nil
-	e, in = next(unapproved)
+	e = read(unapproved)
 	assert.Empty(t, e.Ladders[0])
 	assert.True(t, e.Idle)
-	assert.Equal(t, int64(idleRefreshEvery/time.Second), in, "its desk not approved")
 
 	st.set(slotAfter(n.time), 1235, nil)
-	e, in = next(cfg)
+	e = read(cfg)
 	assert.Empty(t, e.Ladders[0])
-	assert.False(t, e.Idle, "no answer for the next block yet: its next is a block away")
-	assert.Equal(t, int64(refreshEvery/time.Second), in)
+	assert.False(t, e.Idle, "no answer for the next block yet")
 
 	// read at the head
 	base := trackedChain()
@@ -1080,15 +1074,10 @@ func TestIdleListingIsRefreshedLessOften(t *testing.T) {
 	got, err := tr.GetNewPoolState(context.Background(), bp, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
 	assert.True(t, extraOf(t, got).Idle)
-	assert.Equal(t, max(got.Timestamp, extraOf(t, got).ReadAt)+int64(idleRefreshEvery/time.Second), tr.NextUpdateAt(got))
-	quoted := track(t, bn, bp)
-	assert.False(t, extraOf(t, quoted).Idle)
-	assert.Equal(t, max(quoted.Timestamp, extraOf(t, quoted).ReadAt)+int64(refreshEvery/time.Second),
-		tr.NextUpdateAt(quoted))
+	assert.False(t, extraOf(t, track(t, bn, bp)).Idle)
 }
 
-// A listing whose maker's update for the head's next block is not up yet is not idle: its refresh is due as a quoted
-// one's.
+// A listing whose maker's update for the head's next block is not up yet is not idle.
 func TestAListingWaitingForItsUpdateIsNotIdle(t *testing.T) {
 	for name, words := range map[string]map[common.Address]*big.Int{
 		"covered": {testCellA: deskSlot0(1235, false)},
@@ -1104,66 +1093,21 @@ func TestAListingWaitingForItsUpdateIsNotIdle(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, words != nil, pointsOf(t, got) > 0, name)
 		assert.False(t, extraOf(t, got).Idle, name)
-		assert.Equal(t, now.Add(refreshEvery).Unix(), tr.NextUpdateAt(got), name)
-	}
-}
-
-// A service may ask NextUpdateAt once, after a refresh, or again and again of the state it holds. A state read through
-// /state names one second to both, counted from its own read, so it falls due whichever the service does.
-func TestBuilderScheduleIsTheStatesOwn(t *testing.T) {
-	now := uint64(time.Now().Unix())
-	eth, bnb := ethChain(), bnbChain()
-	for _, c := range []struct {
-		name        string
-		n           *node
-		cfg         func(url string) *Config
-		slot        uint64
-		quoted, set int64
-	}{
-		{"Ethereum", builderNode(t, eth, 1234), ethConfig, 0, 1, 5},
-		{"BNB Chain", bnbNode(t, bnb, 1234, now*1000+100, true, nil), bnbConfig, 1235, 0, 5},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			st, slot, read := newStateServer(t), c.slot, now
-			if slot == 0 {
-				slot, read = slotAfter(c.n.time), c.n.time+1
-			}
-			st.set(slot, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-			cfg := c.cfg(st.URL)
-			p := ethListed(t, c.n, cfg)
-			due := func(cfg *Config, in int64, state string) Extra {
-				t.Helper()
-				got, _ := ethRead(t, c.n, cfg, p, read)
-				for _, later := range []int64{0, 1, 5, 60} {
-					asked := ethTracker(t, c.n, cfg, time.Unix(int64(read)+later, 0)).NextUpdateAt(got)
-					assert.Equal(t, int64(read)+in, asked, "%s, asked %d s after its read", state, later)
-				}
-				return extraOf(t, got)
-			}
-			require.NotEmpty(t, due(cfg, c.quoted, "quoted").Ladders[0])
-			unapproved := c.cfg(st.URL)
-			unapproved.ApprovedDesks = nil
-			require.True(t, due(unapproved, c.set, "idle").Idle)
-			st.set(slot, 1235, nil)
-			waiting := due(cfg, c.quoted, "waiting on its next block's answer")
-			require.True(t, len(waiting.Ladders[0]) == 0 && !waiting.Idle)
-		})
 	}
 }
 
 // A refresh that finds the head and the answer it priced already, or a node a block behind, hands on the state that
-// stands as read now, so its next refresh is a second on again and not at once.
-func TestBuilderStateThatStandsKeepsItsPace(t *testing.T) {
+// stands as read now.
+func TestBuilderStateThatStandsIsHandedOn(t *testing.T) {
 	r := newHeadRig(t)
 	r.now = time.Unix(int64(r.n.time)+1, 0)
 	r.answer(0, 1)
 	r.refresh()
 	first := r.p
 	require.NotEmpty(t, extraOf(t, first).Ladders[0])
-	require.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p))
 	stands := func(msg string) {
 		t.Helper()
-		assert.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p), msg)
+		assert.Equal(t, r.now.Unix(), extraOf(t, r.p).ReadAt, msg)
 		assert.Equal(t, extraOf(t, first).Ladders, extraOf(t, r.p).Ladders, msg)
 		assert.Equal(t, first.Timestamp, r.p.Timestamp, msg)
 		assert.Equal(t, first.BlockNumber, r.p.BlockNumber, msg)
@@ -1719,7 +1663,6 @@ func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
 			t.Helper()
 			r.refresh()
 			assert.Equal(t, r.now.Unix(), extraOf(t, r.p).ReadAt, msg)
-			assert.Equal(t, r.now.Unix()+1, r.tr.NextUpdateAt(r.p), msg)
 			want := extraOf(t, held)
 			want.ReadAt = r.now.Unix()
 			assert.Equal(t, want, extraOf(t, r.p), msg)
@@ -1730,8 +1673,8 @@ func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
 		stands("the same head")
 		r.newHead()
 		stands("a new head")
-		// its block's time and ten seconds, less the allowance of one
-		r.now = time.Unix(int64(slotTime(slotAfter(r.n.time)))+9, 0).Add(-stateShareWindow)
+		// its block's time and fifteen seconds, less the allowance of one
+		r.now = time.Unix(int64(slotTime(slotAfter(r.n.time)))+14, 0).Add(-stateShareWindow)
 		stands("its last moment")
 		r.refresh()
 		unserved(t, r.p, "past its end")
@@ -1765,8 +1708,8 @@ func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
 		e := extraOf(t, r.p)
 		require.NotEmpty(t, e.Ladders[0])
 		require.Greater(t, e.ValidUntil, slotTime(slot), "the block it carries into is sampled")
-		assert.True(t, e.validAt(slotTime(slot)*1000+9_000))
-		assert.False(t, e.validAt(slotTime(slot)*1000+9_001), "ten seconds past its own block, less the allowance")
+		assert.True(t, e.validAt(slotTime(slot)*1000+14_000))
+		assert.False(t, e.validAt(slotTime(slot)*1000+14_001), "fifteen seconds past its own block, less the allowance")
 	})
 	t.Run("an update that quotes nothing", func(t *testing.T) {
 		r := quoted(t)
@@ -1779,7 +1722,7 @@ func TestBuilderStateStandsUntilTheMakersNextUpdate(t *testing.T) {
 }
 
 // A /state url down for minutes: the state held is quoted to its own end and no later, every refresh fails, and a service
-// that asks for the state it holds whenever that is due asks the url once a second at most, and the node nothing.
+// that asks ten times a second asks the url once a second at most, and the node nothing.
 func TestBuilderURLDownForMinutes(t *testing.T) {
 	r := newHeadRig(t)
 	r.now = time.Unix(int64(r.n.time)+1, 0)
@@ -1791,11 +1734,9 @@ func TestBuilderURLDownForMinutes(t *testing.T) {
 	reads, asked := r.st.hits.Load(), len(r.n.calls())
 	probes := r.n.requestCounts()["eth_getBlockByNumber"]
 	const down = 120
+	r.now = r.now.Add(stateShareWindow) // past the good answer's share
 	for range down * 10 {
 		r.now = r.now.Add(100 * time.Millisecond)
-		if r.tr.NextUpdateAt(r.p) > r.now.Unix() {
-			continue
-		}
 		got, err := r.tr.GetNewPoolState(context.Background(), r.p, pool.GetNewPoolStateParams{})
 		require.ErrorContains(t, err, "502 Bad Gateway")
 		r.p = got
@@ -1805,8 +1746,8 @@ func TestBuilderURLDownForMinutes(t *testing.T) {
 	assert.LessOrEqual(t, r.n.requestCounts()["eth_getBlockByNumber"]-probes, 1, "the node's head")
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: r.p})
 	require.NoError(t, err)
-	assert.True(t, sim.validAtMs(end+9_000))
-	assert.False(t, sim.validAtMs(end+9_001), "dark from its own end on")
+	assert.True(t, sim.validAtMs(end+14_000))
+	assert.False(t, sim.validAtMs(end+14_001), "dark from its own end on")
 
 	r.st.status.Store(0)
 	r.n.block, r.n.time = 1235, r.n.time+slotSeconds
