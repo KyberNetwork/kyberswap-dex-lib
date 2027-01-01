@@ -1,9 +1,12 @@
 package efficientprop
 
 import (
+	"math"
 	"time"
 
+	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 )
 
 // StaticExtra is a listing door's immutable routing data. The pool's address is the door itself.
@@ -47,6 +50,9 @@ type Extra struct {
 	// allowance (validAt). On a front read at the head both are zero.
 	ValidUntilMs uint64 `json:"validUntilMs,omitempty"`
 	AllowanceMs  uint64 `json:"allowanceMs,omitempty"`
+	// StaleMostMs, beside ValidUntilMs, is the most of the state's age past staleLeniency that cuts its quotes, ms: how
+	// long the cut takes to reach what the listing's price moves (staleMost). Nil bounds nothing.
+	StaleMostMs *uint64 `json:"staleMostMs,omitempty"`
 	// Idle is whether the listing is not quoted for a reason no new block lifts (its desk not approved, its tip cap,
 	// its pool or its pair's kind, not live).
 	Idle bool `json:"idle,omitempty"`
@@ -114,6 +120,40 @@ func (e Extra) validAt(now uint64) bool {
 		return now+e.AllowanceMs <= e.ValidUntilMs+uint64(maxAge/time.Millisecond)
 	}
 	return now/1000+e.Allowance <= e.ValidUntil
+}
+
+// staleMost is the StaleMostMs of e, read behind the state held (JSON): the age whose cut is as much as either
+// direction's price at its least size moved since, but not under held's own, which fades with the time between the two
+// target blocks (staleMostFade). So the cut stays whole on a pair that moves fast and goes on one whose price stands. It
+// is maxAge, which cuts as no bound does, where held has none or no price to compare.
+func (e Extra) staleMost(held string) *uint64 {
+	const most = uint64(maxAge / time.Millisecond)
+	var last Extra
+	if held != "" {
+		_ = json.Unmarshal([]byte(held), &last)
+	}
+	bound := most
+	if last.StaleMostMs != nil {
+		passed := max(e.ValidUntilMs, last.ValidUntilMs) - last.ValidUntilMs
+		bound = *last.StaleMostMs * staleMostFade / (staleMostFade + passed)
+	}
+	price := func(p Point) float64 { return p[1].Float64() / p[0].Float64() }
+	was := last.ladders()
+	for dir, l := range e.ladders() {
+		if len(l) == 0 {
+			continue
+		}
+		if len(was[dir]) == 0 {
+			return lo.ToPtr(most)
+		}
+		moved := math.Abs(price(l[0])/price(was[dir][0]) - 1)
+		if moved *= staleCutDiv / staleCutNum; !(moved < float64(most)) {
+			return lo.ToPtr(most)
+		}
+		bound = max(bound, uint64(moved))
+	}
+	bound = max(bound, staleMostLeast)
+	return &bound
 }
 
 // standsAt is whether the state holds a ladder route finding quotes at unix millisecond now.
