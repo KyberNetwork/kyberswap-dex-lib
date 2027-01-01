@@ -68,9 +68,10 @@ const (
 	staleCutNum   = 21
 	staleCutDiv   = 380_000_000
 
-	// staleMostFade is how fast a state's bound on that cut (Extra.StaleMostMs) fades, ms: three quarters of it stay
-	// after 12 s, whatever the chain's block time.
-	staleMostFade = 36_000
+	// staleMostFade is how fast a state's bound on that cut (Extra.StaleMostMs) fades, ms: half of it stays after an
+	// hour, whatever the chain's block time. A price jumps after a calm, so a move is remembered long: with a fade of
+	// seconds, ETH/USDC quotes 14 s old reverted at 1 bps of slippage twice as often as with the whole cut.
+	staleMostFade = 3_600_000
 
 	// refreshEvery is how long a /state fetch no url answered is kept, where blocks are a second apart or more.
 	refreshEvery = time.Second

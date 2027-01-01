@@ -76,8 +76,8 @@ func TestStaleCutStopsAtItsBound(t *testing.T) {
 	}
 }
 
-// The bound fades with the time between two target blocks, so as fast on a chain of 450 ms blocks as on one of 12 s. A
-// state for the same block or an earlier one, and one behind a state without a bound, keep it whole.
+// The bound fades with the time between two target blocks, half of it in an hour: a calm of minutes does not undo the
+// cut. A state for the same block or an earlier one keeps it, and one behind a state without a bound keeps it whole.
 func TestStaleMostFadesWithTime(t *testing.T) {
 	t.Parallel()
 	ladders := [2][]Point{{{uint256.NewInt(1e6), uint256.NewInt(2e6)}}, {{uint256.NewInt(2e6), uint256.NewInt(1e6)}}}
@@ -91,21 +91,17 @@ func TestStaleMostFadesWithTime(t *testing.T) {
 		return *got
 	}
 	held := uint64(8000)
-	assert.Equal(t, uint64(6000), after(&held, 12_000), "a block of Ethereum")
-	assert.Equal(t, uint64(7901), after(&held, 450), "a block of BNB Chain")
+	assert.Equal(t, uint64(7973), after(&held, 12_000), "a block of Ethereum")
+	assert.Equal(t, uint64(7999), after(&held, 450), "a block of BNB Chain")
+	assert.Equal(t, held/2, after(&held, 3_600_000), "an hour")
 	assert.Equal(t, held, after(&held, 0), "the same block")
 	assert.Equal(t, held, after(&held, -12_000), "an earlier block")
 	assert.Equal(t, most, after(nil, 12_000), "a state without a bound")
-	bound := held
-	for range 27 { // 12.15 s of 450 ms blocks
-		bound = after(&bound, 450)
-	}
-	assert.InDelta(t, 6000, bound, 300, "27 blocks of BNB Chain are one of Ethereum")
 }
 
 // A state's bound follows its listing's price: the first state is bounded by nothing below its life, each block at which
-// the price stands leaves three quarters of the bound, a refresh in the same block all of it, and a price that moves
-// raises it to the age whose cut is as much as the move.
+// the price stands fades it a little, a refresh in the same block not at all, and a price that moves raises it to the
+// age whose cut is as much as the move.
 func TestBuilderBoundsTheCutByThePricesMoves(t *testing.T) {
 	r := newHeadRig(t)
 	block, price := uint64(1234), uint(0)
@@ -143,16 +139,23 @@ func TestBuilderBoundsTheCutByThePricesMoves(t *testing.T) {
 	assert.Equal(t, most, write(), "the first state")
 	bound := most
 	for range 30 {
-		bound = bound * 3 / 4
+		bound = bound * 300 / 301 // 12 s of the hour's fade
 		require.Equal(t, bound, next(), "a price that stands")
 	}
-	assert.Less(t, bound, uint64(10))
+	assert.Greater(t, bound, most*9/10, "six calm minutes keep the cut")
+
+	// as after hours of calm
+	e := extraOf(t, r.p)
+	e.StaleMostMs = new(uint64)
+	b, err := json.Marshal(e)
+	require.NoError(t, err)
+	r.p.Extra = string(b)
 
 	move(9_999)
 	moved := write()
 	assert.InDelta(t, 1810, moved, 40, "1 bp, in the same block")
 	assert.Equal(t, moved, write(), "the same block again")
-	assert.Equal(t, moved*3/4, next(), "a block later")
+	assert.Equal(t, moved*300/301, next(), "a block later")
 	move(10_050)
 	assert.Equal(t, most, next(), "50 bps are more than a state's life takes off")
 }
