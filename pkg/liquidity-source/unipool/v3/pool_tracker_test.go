@@ -2,7 +2,10 @@ package unipoolv3
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -29,6 +32,7 @@ type node struct {
 	code    hexutil.Bytes // of the implementation
 	hash    common.Hash   // of the latest block
 	proxied int           // the reads of the pair's own code
+	trips   atomic.Int32  // the HTTP requests, a round trip each
 }
 
 func newNode(t *testing.T) *node {
@@ -84,7 +88,13 @@ func chunks(data []byte) func(func(common.Hash) bool) {
 func (n *node) tracker(t *testing.T) *PoolTracker {
 	server := rpc.NewServer()
 	require.NoError(t, server.RegisterName("eth", n))
-	client := rpc.DialInProc(server)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.trips.Add(1)
+		server.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	client, err := rpc.DialHTTP(srv.URL)
+	require.NoError(t, err)
 	t.Cleanup(client.Close)
 	return &PoolTracker{config: testConfig(), reader: tracker.NewReader(client,
 		common.HexToAddress(testConfig().BeaconAddress), crypto.Keccak256Hash(n.code),
@@ -115,9 +125,12 @@ func TestPoolTracker(t *testing.T) {
 	assert.Equal(t, want.Pool.BlockNumber, first.BlockNumber)
 	assert.Equal(t, want.Pool.Reserves, first.Reserves)
 
+	n.trips.Store(0)
 	next, err := tr.GetNewPoolState(t.Context(), first, pool.GetNewPoolStateParams{})
 	require.NoError(t, err)
 	assertState(t, want.Pool, next)
+	// the header, the last read's slots with the checks, then the balances
+	assert.EqualValues(t, 3, n.trips.Load())
 
 	// a reorg took the block of the last read back: the latest block alone is read again
 	n.hash = common.Hash{2}

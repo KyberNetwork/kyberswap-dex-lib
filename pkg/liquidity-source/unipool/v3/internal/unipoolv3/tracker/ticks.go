@@ -24,7 +24,8 @@ func (t *tickWalk) ticks() (ticks, shared []int32) {
 }
 
 // slots are the slots to read next: the bitmap words below the ones read, and for every tick known, its cell's idle
-// word and its version word, then, once it is read, its buckets or its loans at the version they are at.
+// word, its version word, and its buckets or loans at the version that word names. Until the word is read they are
+// asked at version 0, a tick's first, which saves a round trip when it holds.
 func (t *tickWalk) slots(w *words) []uint256.Int {
 	out := t.bitmaps(w)
 	ticks, exec := t.ticks()
@@ -41,23 +42,64 @@ func (t *tickWalk) slots(w *words) []uint256.Int {
 		for _, tick := range exec {
 			versions := execVersionsSlot(side, tick)
 			span(versions, 1)
-			if w.has(&versions) {
-				lent, _ := leg(w.word(&versions), tick, true)
-				dead, _ := leg(w.word(&versions), tick, false)
-				span(execBucketSlot(side, true, tick, lent), bucketWords)
-				span(execBucketSlot(side, false, tick, dead), bucketWords)
-			}
+			lent, _ := leg(w.word(&versions), tick, true)
+			dead, _ := leg(w.word(&versions), tick, false)
+			span(execBucketSlot(side, true, tick, lent), bucketWords)
+			span(execBucketSlot(side, false, tick, dead), bucketWords)
 		}
 		for _, tick := range t.loans[side] {
 			version := tickVersionSlot(side, tick)
 			span(version, 1)
-			if w.has(&version) {
-				span(tickDataSlot(side, tick, w.word(&version).Uint64()), tickDataWords)
-			}
+			span(tickDataSlot(side, tick, w.word(&version).Uint64()), tickDataWords)
 		}
 	}
 	slices.SortFunc(out, func(a, b uint256.Int) int { return a.Cmp(&b) })
 	return slices.DeleteFunc(slices.Compact(out), func(s uint256.Int) bool { return w.has(&s) })
+}
+
+// readAhead are the slots prev's ticks were found in and read from. Asked with the first words, they let a read whose
+// ticks did not move skip the levels below the bitmaps' roots. They only fill the cache: the state is still assembled
+// from what this block's bitmaps name.
+func readAhead(prev *unipoolv3.State) (slots []uint256.Int) {
+	var t tickWalk
+	var held [2]map[int32]unipoolv3.ExecTick
+	words := func(side int, exec bool, tick int32) {
+		base, index := bitmapBase(side, exec), indexOfTick(tick)
+		slots = append(slots, add(&base, bitmapSlotMid+index>>16), element(&base, 0, *uint256.NewInt(index >> 8)))
+	}
+	span := func(first uint256.Int, n uint64) {
+		for k := range n {
+			slots = append(slots, add(&first, k))
+		}
+	}
+	for side := range 2 {
+		held[side] = map[int32]unipoolv3.ExecTick{}
+		for _, e := range prev.Exec[side].Ticks {
+			held[side][e.Tick] = e
+			if e.Populated {
+				t.exec[side] = append(t.exec[side], e.Tick)
+				words(side, true, e.Tick)
+			}
+		}
+		for _, l := range prev.Loans[side] {
+			words(side, false, l.Tick)
+			span(tickVersionSlot(side, l.Tick), 1)
+		}
+	}
+	ticks, exec := t.ticks()
+	for _, tick := range ticks {
+		cell := flipCellSlot(tick)
+		span(add(&cell, cellIdleSlot), 1)
+	}
+	for side := range 2 {
+		for _, tick := range exec {
+			e := held[side][tick] // a tick prev lacks held nothing, at version 0
+			span(execVersionsSlot(side, tick), 1)
+			span(execBucketSlot(side, true, tick, e.Lent.Version), bucketWords)
+			span(execBucketSlot(side, false, tick, e.Dead.Version), bucketWords)
+		}
+	}
+	return slots
 }
 
 // bitmaps walks the four bitmaps down over the words read so far: a set top bit names a mid word (the home region's is
