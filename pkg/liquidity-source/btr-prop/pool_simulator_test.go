@@ -582,3 +582,61 @@ func TestV15ImpactFloorSellHaircut(t *testing.T) {
 	require.Equal(t, spread.Dec(), res.TokenAmountOut.Amount.String())
 	require.Negative(t, res.TokenAmountOut.Amount.Cmp(big.NewInt(500_000_000)))
 }
+
+// A second swap through a leg pays for the first one: the floor on top of the carried size, and
+// the follow-on toll the first one armed. Without both the route's second chunk over-quotes.
+func TestV15RouteSecondSwapPaysCarryAndToll(t *testing.T) {
+	sim := func(kb uint8) *PoolSimulator {
+		return newSimExtra(t, Extra{
+			Version: 15, Base: usdc,
+			Floors: []FloorLeg{{}, {A: 1000, Lam: 40, Cap: 5, Dz: 20000, Kb: kb, Ud: 25,
+				Book: uint256.NewInt(10_000_000), FloorAt: 1000}},
+			Flags: []uint16{liveCoreFlags, 142}, SwapsOpen: true,
+			Ladders: [][]Ladder{{{}, {}}, {newLadder(pts(1_000_000, 500_000_000, 2_000_000, 1_000_000_000)), {}}},
+			Time:    1000,
+			Cuts:    [][]PairCut{{{}, {}}, {{Den: 2*pbps - 2000, Px: 1_000_000}, {}}},
+		})
+	}
+	params := pool.CalcAmountOutParams{
+		TokenAmountIn: pool.TokenAmount{Token: wmon, Amount: big.NewInt(1_000_000)}, TokenOut: usdc,
+	}
+	second := func(kb uint8) (first, next int64) {
+		s := sim(kb)
+		r, err := s.CalcAmountOut(params)
+		require.NoError(t, err)
+		s.UpdateBalance(pool.UpdateBalanceParams{TokenAmountIn: params.TokenAmountIn, TokenAmountOut: *r.TokenAmountOut})
+		r2, err := s.CalcAmountOut(params)
+		require.NoError(t, err)
+		return r.TokenAmountOut.Amount.Int64(), r2.TokenAmountOut.Amount.Int64()
+	}
+	first, floorOnly := second(0)
+	require.Less(t, floorOnly, first, "floor on the carried size, the ladder being linear")
+	tolledFirst, tolled := second(60)
+	require.Equal(t, first, tolledFirst, "no toll before this route armed the leg")
+	// toll = spread(2000)*kb/20e6 * (1 + min(m, 3ud)/ud), m = 10% of book, ud = 2.5%: 4x60bps.
+	require.InEpsilon(t, 240e-4, float64(floorOnly-tolled)/500_000_000, 0.01)
+}
+
+// A spoke-to-spoke route chains both legs' ratios: with both already used, the product must not
+// wrap 256 bits (a wrapped factor quotes more than the first swap).
+func TestV15RouteSecondSwapBothLegsArmed(t *testing.T) {
+	leg := FloorLeg{A: 1000, Lam: 40, Cap: 5, Dz: 20000, Kb: 80, Ud: 25,
+		Book: uint256.NewInt(10_000_000), FloorAt: 1000,
+		MidSell: uint256.NewInt(1e18), MidBuy: uint256.MustFromDecimal("1000000000000000000")}
+	sim := newSimExtra(t, Extra{
+		Version: 15, Floors: []FloorLeg{leg, leg}, Flags: []uint16{142, 142}, SwapsOpen: true,
+		Ladders: [][]Ladder{{{}, newLadder(pts(1_000_000, 1_000_000, 2_000_000, 2_000_000))}, {{}, {}}},
+		Time:    1000,
+		Cuts:    [][]PairCut{{{}, {Den: 2*pbps - 2000, Px: 1_000_000}}, {{}, {}}},
+	})
+	first, err := calc(sim, 1_000_000)
+	require.NoError(t, err)
+	sim.UpdateBalance(pool.UpdateBalanceParams{
+		TokenAmountIn:  pool.TokenAmount{Token: usdc, Amount: big.NewInt(1_000_000)},
+		TokenAmountOut: pool.TokenAmount{Token: wmon, Amount: first},
+	})
+	second, err := calc(sim, 1_000_000)
+	require.NoError(t, err)
+	require.Less(t, second.Int64(), first.Int64())
+	require.Greater(t, second.Int64(), first.Int64()*8/10)
+}

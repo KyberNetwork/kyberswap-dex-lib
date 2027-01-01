@@ -321,7 +321,7 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	// The recall decision is on what the pool pays (the sampled output), before the haircut.
 	sampled := amountOut
 	if s.extra.Version >= ImpactFloorVersion {
-		if fn, fd, active := s.floorFactor(i, j, &amountIn, &amountOut, age); active {
+		if fn, fd, active := s.floorFactor(i, j, &amountIn, 2_000_000-num, age); active {
 			if fn.IsZero() {
 				amountOut.Clear()
 			} else if fn.Cmp(&fd) != 0 {
@@ -466,9 +466,10 @@ func (s *PoolSimulator) buyVolume(i, j int, amountIn *uint256.Int) *uint256.Int 
 //     sample's floor credit, future/sample >= 1 - a/Px.
 //   - buy leg (tokenOut != base): pre-floor price is at least mark; future/sample >= 1/(1+a).
 //
-// a = floorAdjRatio, which bounds adj/mark over the window. active is false when no leg of the
-// pair carries a floor.
-func (s *PoolSimulator) floorFactor(i, j int, amountIn, amountOut *uint256.Int, age uint64) (num, den uint256.Int, active bool) {
+// a = floorAdjRatio, which bounds adj/mark over the window, including what earlier swaps of this
+// route add to it. spread is the pair's spread in PBPS at tExec. active is false when no leg of
+// the pair carries a floor.
+func (s *PoolSimulator) floorFactor(i, j int, amountIn *uint256.Int, spread, age uint64) (num, den uint256.Int, active bool) {
 	num.SetUint64(1)
 	den.SetUint64(1)
 	if len(s.extra.Floors) != len(s.Info.Tokens) {
@@ -485,7 +486,7 @@ func (s *PoolSimulator) floorFactor(i, j int, amountIn, amountOut *uint256.Int, 
 		if r == 0 {
 			r = 100_000 // the contract's price floor: 10% of mark
 		}
-		an, ad := floorAdjRatio(fl, amountIn, tExec)
+		an, ad := floorAdjRatio(fl, amountIn, s.used(i), spread, tExec)
 		if !an.IsZero() {
 			var rU, adScaled, anScaled, fnum uint256.Int
 			rU.SetUint64(r)
@@ -505,7 +506,7 @@ func (s *PoolSimulator) floorFactor(i, j int, amountIn, amountOut *uint256.Int, 
 	if !num.IsZero() && !s.isBase(j) && s.extra.Floors[j].A != 0 {
 		fl := &s.extra.Floors[j]
 		vol := s.buyVolume(i, j, amountIn)
-		an, ad := floorAdjRatio(fl, vol, tExec)
+		an, ad := floorAdjRatio(fl, vol, s.used(j), spread, tExec)
 		if !an.IsZero() {
 			var sum uint256.Int
 			sum.Add(&ad, &an)
@@ -515,6 +516,15 @@ func (s *PoolSimulator) floorFactor(i, j int, amountIn, amountOut *uint256.Int, 
 		}
 	}
 	return num, den, active
+}
+
+// used is what earlier UpdateBalance calls moved through token k's leg, either way.
+func (s *PoolSimulator) used(k int) *uint256.Int {
+	var res uint256.Int
+	if k < len(s.inUsed) {
+		res.Add(&s.inUsed[k], &s.outTaken[k])
+	}
+	return &res
 }
 
 // taken is the output of token j that earlier UpdateBalance calls moved, zero before any.

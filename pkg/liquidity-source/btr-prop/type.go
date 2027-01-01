@@ -77,6 +77,10 @@ type FloorLeg struct {
 	Lam uint8  `json:"l,omitempty"`
 	Cap uint8  `json:"c,omitempty"`
 	Dz  uint32 `json:"z,omitempty"`
+	// Kb and Ud size the follow-on toll an armed leg charges: Kb/20 of the spread, growing with
+	// the carried |D| in depth units of Ud*1000 ppm.
+	Kb uint8 `json:"k,omitempty"`
+	Ud uint8 `json:"d,omitempty"`
 	// M0 is |D| decayed to the sample block time (ppm).
 	M0 uint32 `json:"m,omitempty"`
 	// Book is max(R, L) in the leg's token units; nil reads as an unknown (full-book) size.

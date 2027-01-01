@@ -77,6 +77,8 @@ func legFloor(imp *rpcImpact, ok bool, flags uint16, codes *big.Int, codesOK boo
 		Lam:     uint8(field(&p, pLam, 7)),
 		Cap:     uint8(field(&p, pCap, 4)),
 		Dz:      uint32(field(&p, pDz, 17)),
+		Kb:      uint8(field(&p, pKb, 8)),
+		Ud:      uint8(field(&p, pUd, 8)),
 		M0:      uint32(m),
 		Book:    book,
 		FloorAt: leg.obs + free,
