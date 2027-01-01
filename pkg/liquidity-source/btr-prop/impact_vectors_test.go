@@ -64,17 +64,54 @@ var impactVectorRows = [][11]string{
 	{"3000000000000000000000", "3000000000000000000000", "100000000000000000", "340282366920938463463374607431768211457000000000000000000000", "2262260453209075905918041839874614390329440020495222267556474829104587210752", "1765000000", "900000", "1", "1765000000", "300000000000000000000", "2262260453209075905918041840160063928870631996706879461446373856381136535552"},
 }
 
-func TestImpactFloorVectors(t *testing.T) {
-	zero := uint256.NewInt(0)
-	ca := uint256.NewInt(255)
+// The quote-time bound (floor plus, for a leg already armed, the toll) is never below the price
+// move the contract makes, on every vector that fills a fresh size into a priced leg.
+func TestFloorAdjRatioBoundsContractVectors(t *testing.T) {
+	checked, tolled := 0, 0
 	for k, row := range impactVectorRows {
 		v := make([]uint256.Int, 11)
 		for j := range v {
 			v[j] = *uint256.MustFromDecimal(row[j])
 		}
-		selling := !v[7].IsZero()
-		px, c3 := impactStep(&v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], selling, zero, v[8].Uint64(), ca)
-		require.Equal(t, v[9].Dec(), px.Dec(), "row %d px", k)
-		require.Equal(t, v[10].Dec(), c3.Dec(), "row %d c3", k)
+		px, mark, vol, s0, c3, s, out := &v[0], &v[1], &v[2], &v[3], &v[4], &v[6], &v[9]
+		obs, now := v[5].Uint64(), v[8].Uint64()
+
+		var p uint256.Int
+		p.Rsh(c3, 176)
+		fl := &FloorLeg{
+			A: uint16(field(&p, 0, 13)), Lam: uint8(field(&p, pLam, 7)), Cap: uint8(field(&p, pCap, 4)),
+			Dz: uint32(field(&p, pDz, 17)), Kb: uint8(field(&p, pKb, 8)), Ud: uint8(field(&p, pUd, 8)),
+			M0:      uint32(field(c3, 88, 20)), // |D| as stored: decay only lowers it
+			FloorAt: obs,
+		}
+		var book, lia uint256.Int
+		book.Rsh(s0, 128)
+		lia.Lsh(s0, 128).Rsh(&lia, 128)
+		if lia.Gt(&book) {
+			book = lia
+		}
+		fl.Book = &book
+		// al = c3 bits 173..175: armed by an earlier swap, so this one pays the toll.
+		var used *uint256.Int
+		if field(c3, 173, 3) != 0 && !s.IsZero() {
+			used = new(uint256.Int) // M0 already carries the earlier size
+			used.SetOne()
+			tolled++
+		}
+		num, den := floorAdjRatio(fl, vol, used, s.Uint64(), now)
+
+		var moved, lhs, rhs uint256.Int
+		if px.Gt(out) {
+			moved.Sub(px, out)
+		} else {
+			moved.Sub(out, px)
+		}
+		lhs.Mul(&num, mark)
+		lhs.Add(&lhs, &den) // the contract rounds its adjustment up: 1 wei of price
+		rhs.Mul(&moved, &den)
+		require.False(t, lhs.Lt(&rhs), "row %d: bound %s/%s of mark, contract moved %s", k, num.Dec(), den.Dec(), moved.Dec())
+		checked++
 	}
+	require.Equal(t, len(impactVectorRows), checked)
+	t.Log("rows with an armed toll:", tolled)
 }

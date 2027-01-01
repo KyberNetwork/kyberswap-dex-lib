@@ -100,9 +100,9 @@ func floorStats(
 	floors []FloorLeg,
 	probes, grids []*pairProbe,
 	bisects []*pairProbe,
-) ([][]uint32, [][]uint32) {
+) [][]uint32 {
 	if len(floors) != n {
-		return nil, nil
+		return nil
 	}
 	baseIdx := -1
 	for i, a := range addrs {
@@ -111,7 +111,7 @@ func floorStats(
 		}
 	}
 	if baseIdx < 0 {
-		return nil, nil
+		return nil
 	}
 	pairQuotes := make(map[int][]*pairProbe, n*n)
 	add := func(pp *pairProbe) { pairQuotes[pp.from*n+pp.to] = append(pairQuotes[pp.from*n+pp.to], pp) }
@@ -202,5 +202,5 @@ func floorStats(
 		}
 		px[from][to] = minR
 	}
-	return px, nil
+	return px
 }

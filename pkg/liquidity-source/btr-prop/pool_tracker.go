@@ -374,7 +374,7 @@ func (t *PoolTracker) GetNewPoolState(
 				}
 			}
 		}
-		pxStats, _ := floorStats(n, addrs, base, legs, floors, probes, grids, bisects)
+		pxStats := floorStats(n, addrs, base, legs, floors, probes, grids, bisects)
 		for k, g := range grids {
 			spread := max(g.probes.maxSpread(), g.maxSpread())
 			if bisects[k] != nil {
