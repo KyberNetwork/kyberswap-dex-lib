@@ -11,17 +11,23 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
-// testSim is mainnet block 26743887 as the tracker read it. ETH out is closed there: the
+// testSimEntity is mainnet block 26743887 as the tracker read it. ETH out is closed there: the
 // LiquidityPool holds 188 ETH, below the watermark.
-func testSim(t *testing.T) *PoolSimulator {
+func testSimEntity(t *testing.T) entity.Pool {
 	t.Helper()
 	data, err := os.ReadFile("testdata/pool.json")
 	require.NoError(t, err)
 	var p entity.Pool
 	require.NoError(t, json.Unmarshal(data, &p))
-	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	return p
+}
+
+func testSim(t *testing.T) *PoolSimulator {
+	t.Helper()
+	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: testSimEntity(t)})
 	require.NoError(t, err)
 	return sim
 }
@@ -170,4 +176,14 @@ func TestPoolSimulator_CalcAmtIn(t *testing.T) {
 		Token: sim.Info.Tokens[idxStETH], Amount: *uint256.MustFromDecimal("100000000000000000000")}})
 	require.NoError(t, err)
 	require.NotNil(t, res.RemainingTokenAmountOut)
+}
+
+// The WETH output is paid in native ETH, which consumers must know to wrap it.
+func TestPoolSimulator_NativeSwap(t *testing.T) {
+	t.Parallel()
+	sim := testSim(t)
+	tokens, chain := sim.Info.Tokens, valueobject.ChainIDEthereum
+	assert.True(t, sim.SwapReturnNativeOut(tokens[idxEETH], tokens[idxWETH], chain))
+	assert.False(t, sim.SwapReturnNativeOut(tokens[idxEETH], tokens[idxStETH], chain))
+	assert.False(t, sim.SwapReceiveNativeIn(tokens[idxEETH], tokens[idxWETH], chain))
 }

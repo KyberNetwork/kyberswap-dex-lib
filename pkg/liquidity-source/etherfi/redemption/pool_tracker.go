@@ -100,6 +100,10 @@ func (t *PoolTracker) getNewPoolState(
 	if err != nil {
 		return p, err
 	}
+	// ethrpc returns no error and no block when the result count differs from the call count
+	if resp.BlockNumber == nil {
+		return p, ErrNoBlockNumber
+	}
 	if err := allSucceeded(resp); err != nil {
 		return p, err
 	}

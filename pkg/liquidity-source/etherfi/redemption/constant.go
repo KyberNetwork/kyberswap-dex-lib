@@ -47,4 +47,5 @@ var (
 	ErrBurnRateLimit      = errors.New("etherfi-redemption: eETH burn rate limit")
 	ErrStaleStETHPrice    = errors.New("etherfi-redemption: stale stETH price")
 	ErrInvalidStETHPrice  = errors.New("etherfi-redemption: invalid stETH price")
+	ErrNoBlockNumber      = errors.New("etherfi-redemption: no block number")
 )

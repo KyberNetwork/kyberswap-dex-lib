@@ -12,6 +12,7 @@ import (
 
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/big256"
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
 // PoolSimulator prices EtherFiRedemptionManager.redeemEEth/redeemWeEth: eETH or weETH in, ETH
@@ -28,6 +29,8 @@ var (
 	_ pool.IPoolSim    = (*PoolSimulator)(nil)
 	_ pool.ICalcAmtIn  = (*PoolSimulator)(nil)
 	_ pool.ICalcAmtOut = (*PoolSimulator)(nil)
+
+	_ pool.IPoolSupportNativeSwap = (*PoolSimulator)(nil)
 )
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
@@ -341,6 +344,14 @@ func (s *PoolSimulator) CanSwapFrom(address string) []string {
 		return slices.Clone(s.Info.Tokens[idxStETH:])
 	}
 	return nil
+}
+
+// SwapReceiveNativeIn is false: the inputs are eETH and weETH.
+func (s *PoolSimulator) SwapReceiveNativeIn(_, _ string, _ valueobject.ChainID) bool { return false }
+
+// SwapReturnNativeOut: the manager pays native ETH for the WETH output.
+func (s *PoolSimulator) SwapReturnNativeOut(_, tokenOut string, chainID valueobject.ChainID) bool {
+	return valueobject.IsWrappedNative(tokenOut, chainID)
 }
 
 // GetApprovalAddress is the manager: it pulls eETH or weETH from the caller.
