@@ -252,6 +252,11 @@ func (t *PoolTracker) GetNewPoolState(
 	if !versionOK || version == nil || version.Cmp(big.NewInt(MinStorageVersion)) < 0 {
 		clear(flagOK) // an older or unknown flag layout: every leg reads as swap disabled
 	}
+	if ver >= ImpactFloorVersion {
+		for i := range addrs { // an unread floor would quote above the pool: close the leg
+			flagOK[i] = flagOK[i] && impactOK[i] && baseOK
+		}
+	}
 	legs := make([]*markLeg, n)
 	rooms := make([]*uint256.Int, n)
 	recalls := make([]recall, n)
