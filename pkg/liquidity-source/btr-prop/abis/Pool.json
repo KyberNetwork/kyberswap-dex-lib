@@ -215,6 +215,25 @@
     "type": "address"
    }
   ],
+  "name": "getLegGraceCodes",
+  "outputs": [
+   {
+    "internalType": "uint24",
+    "name": "",
+    "type": "uint24"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "address",
+    "name": "tk",
+    "type": "address"
+   }
+  ],
   "name": "getLiquidReserves",
   "outputs": [
    {
@@ -342,6 +361,43 @@
   "type": "function"
  },
  {
+  "inputs": [],
+  "name": "hotGate",
+  "outputs": [
+   {
+    "internalType": "address[4]",
+    "name": "g",
+    "type": "address[4]"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [
+   {
+    "internalType": "address",
+    "name": "token",
+    "type": "address"
+   }
+  ],
+  "name": "impactOf",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "c3",
+    "type": "uint256"
+   },
+   {
+    "internalType": "bool",
+    "name": "armed",
+    "type": "bool"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
   "inputs": [
    {
     "internalType": "address",
@@ -350,6 +406,32 @@
    }
   ],
   "name": "inSwapGate",
+  "outputs": [
+   {
+    "internalType": "bool",
+    "name": "",
+    "type": "bool"
+   }
+  ],
+  "stateMutability": "view",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "storageVersion",
+  "outputs": [
+   {
+    "internalType": "uint256",
+    "name": "",
+    "type": "uint256"
+   }
+  ],
+  "stateMutability": "pure",
+  "type": "function"
+ },
+ {
+  "inputs": [],
+  "name": "swapGated",
   "outputs": [
    {
     "internalType": "bool",

@@ -41,6 +41,29 @@ func TestInSwapGateABI(t *testing.T) {
 	require.Equal(t, true, out[0])
 }
 
+// TestV14GateABI pins the v14 reads the tracker adds: storageVersion (selector 0x403ebd03),
+// swapGated (0x1c65650f) and hotGate (0xd962cad8, four address slots).
+func TestV14GateABI(t *testing.T) {
+	for m, sel := range map[string][]byte{
+		"storageVersion": {0x40, 0x3e, 0xbd, 0x03}, "swapGated": {0x1c, 0x65, 0x65, 0x0f}, "hotGate": {0xd9, 0x62, 0xca, 0xd8},
+	} {
+		require.Equal(t, sel, poolABI.Methods[m].ID, m)
+	}
+	var version *big.Int
+	require.NoError(t, poolABI.UnpackIntoInterface(&version, "storageVersion", common.LeftPadBytes([]byte{14}, 32)))
+	require.Zero(t, version.Cmp(big.NewInt(14)))
+	var gated bool
+	require.NoError(t, poolABI.UnpackIntoInterface(&gated, "swapGated", common.LeftPadBytes([]byte{1}, 32)))
+	require.True(t, gated)
+	exec := common.HexToAddress(DefaultExecutor)
+	raw := make([]byte, 4*32)
+	copy(raw[2*32+12:], exec[:])
+	var hot [4]common.Address
+	require.NoError(t, poolABI.UnpackIntoInterface(&hot, "hotGate", raw))
+	require.Equal(t, exec, hot[2])
+	require.Equal(t, common.Address{}, hot[0])
+}
+
 // getAsset's tuple must decode into rpcAssetResult.Asset field for field (v2 layout: covBits,
 // kneeBits at the tail), or every refresh loses the cap clamp.
 func TestAssetUnpack(t *testing.T) {
@@ -319,4 +342,57 @@ func TestBisectOnlyAfterRevert(t *testing.T) {
 	// A gap of one unit has no interior size.
 	tight := probe([]uint64{10, 11}, []int64{10, -1})
 	require.Nil(t, tight.bisectAmounts(tight.ladder()))
+}
+
+// v15 CovLib: kappa2 is bits 6..11 only (flatLo rides bits 12..15), and flat adds flatLo*50 bps.
+// Expected values from CovLib.cap (bits 1356042250, knee 37583: c_k 15, kappa2 code 11 = 14 bps,
+// flatHi 500 bps + flatLo 450 bps).
+func TestCoverageRoomFlatLo(t *testing.T) {
+	for _, c := range []struct {
+		bits uint32
+		knee uint16
+		neg  bool
+		kNeg uint64
+		r, l string
+		want string
+	}{
+		{1356042250, 37583, false, 0, "500000000000000000000", "300000000000000000000", "0"},
+		{1356042250, 37583, true, 600, "500000000000000000000", "300000000000000000000", "382900285828293623000"},
+		{1356042250, 37583, true, 1200, "123456789012", "100000000000", "77270642183"},
+		{1356042250, 37583, false, 0, "123456789012", "100000000000", "14110981708"},
+	} {
+		r, l := uint256.MustFromDecimal(c.r), uint256.MustFromDecimal(c.l)
+		got := coverageRoom(c.bits, c.knee, c.neg, c.kNeg, r, l)
+		require.Equal(t, c.want, got.Dec(), "bits=%d knee=%d neg=%v", c.bits, c.knee, c.neg)
+	}
+}
+
+// CovLib.kneeOf keeps flatLo bits 12..15 without KNEE_BIT and ignores the knee code.
+func TestLegRoomKneeMask(t *testing.T) {
+	rBig, _ := new(big.Int).SetString("500000000000000000000", 10)
+	lBig, _ := new(big.Int).SetString("300000000000000000000", 10)
+	a := &rpcAsset{Reserves: rBig, Liabilities: lBig, Flags: 0, CovBits: 1356042250, KneeBits: 37583}
+	r, l := uint256.MustFromBig(a.Reserves), uint256.MustFromBig(a.Liabilities)
+	want := coverageRoom(a.CovBits, 0x9000, false, kappaBps(uint64((a.CovBits>>20)&63)), r, l)
+	require.Equal(t, want.Dec(), legRoom(a, false).Dec())
+	a.Flags = KneeBit
+	want = coverageRoom(a.CovBits, a.KneeBits, false, kappaBps(uint64((a.CovBits>>20)&63)), r, l)
+	require.Equal(t, want.Dec(), legRoom(a, false).Dec())
+}
+
+// TestV15ImpactABI pins the v15 floor and grace reads.
+func TestV15ImpactABI(t *testing.T) {
+	require.Equal(t, []byte{0x4f, 0x22, 0x3d, 0x48}, poolABI.Methods["impactOf"].ID)
+	require.Equal(t, []byte{0xfc, 0x4e, 0x09, 0xf0}, poolABI.Methods["getLegGraceCodes"].ID)
+	raw, err := poolABI.Methods["impactOf"].Outputs.Pack(big.NewInt(7), true)
+	require.NoError(t, err)
+	var imp rpcImpact
+	require.NoError(t, poolABI.UnpackIntoInterface(&imp, "impactOf", raw))
+	require.Equal(t, int64(7), imp.C3.Int64())
+	require.True(t, imp.Armed)
+	var code *big.Int
+	raw, err = poolABI.Methods["getLegGraceCodes"].Outputs.Pack(big.NewInt(0))
+	require.NoError(t, err)
+	require.NoError(t, poolABI.UnpackIntoInterface(&code, "getLegGraceCodes", raw))
+	require.Zero(t, code.Int64())
 }

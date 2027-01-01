@@ -3,6 +3,7 @@ package btrprop
 import (
 	"math/big"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -32,6 +33,8 @@ type PoolSimulator struct {
 	// staleCheck is the route-finding mode: quotes take their age from the clock and are
 	// dropped past MaxAge. Off (indexing), a quote is priced at the sample time.
 	staleCheck bool
+	// decimals[i] is token i's ERC-20 decimals (sizes the v15 buy-leg volume).
+	decimals []uint8
 }
 
 // nowUnix is the quote clock.
@@ -57,9 +60,14 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		return nil, ErrBTRBadState
 	}
 
+	// A halted or swap-disabled leg has no route: getSwapQuote ignores both, so a ladder through
+	// it would only quote swaps that revert.
 	ladders := make([][]Point, n*n)
 	for from := 0; from < min(n, len(extra.Ladders)); from++ {
 		for to := 0; to < min(n, len(extra.Ladders[from])); to++ {
+			if !swappable(extra.Flags[from]) || !swappable(extra.Flags[to]) {
+				continue
+			}
 			if pts := extra.Ladders[from][to].points(); from != to && validPoints(pts) {
 				ladders[from*n+to] = pts
 			}
@@ -88,9 +96,20 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 		},
 		extra:      extra,
 		ladders:    ladders,
-		gated:      lo.SomeBy(extra.Flags, func(f uint16) bool { return gate(f, extra.GateOK) != nil }),
+		gated:      lo.SomeBy(extra.Flags, func(f uint16) bool { return gate(f, extra.callerOK()) != nil }),
 		staleCheck: params.Opts.StaleCheck,
+		decimals:   tokenDecimals(ep.Tokens),
 	}, nil
+}
+
+func tokenDecimals(tokens []*entity.PoolToken) []uint8 {
+	res := make([]uint8, len(tokens))
+	for i, t := range tokens {
+		if t != nil {
+			res[i] = t.Decimals
+		}
+	}
+	return res
 }
 
 // validPoints requires a non-empty ladder with In > 0 and strictly increasing
@@ -107,13 +126,17 @@ func validPoints(pts []Point) bool {
 	return true
 }
 
-// gate mirrors swap_qe's checks: halted or swap-disabled legs revert, and a
-// SWAP_GATED leg reverts unless the executor is in the pool's swap gate (gateOK).
-func gate(flags uint16, gateOK bool) error {
-	if flags&HaltMask != 0 || flags&SwapEnabledBit == 0 {
+// swappable reports whether a leg's flags let a public swap through it: not halted, swap enabled.
+func swappable(flags uint16) bool { return flags&(HaltMask|SwapEnabledBit) == SwapEnabledBit }
+
+// gate mirrors swap_qe's checks (SwapKernel._gates): a halted or swap-disabled leg reverts, and
+// while the pool's swap gate is closed every swap reverts unless the executor is a member
+// (callerOK: gate open, or the executor in it).
+func gate(flags uint16, callerOK bool) error {
+	if !swappable(flags) {
 		return ErrBTRGated
 	}
-	if flags&SwapGatedBit != 0 && !gateOK {
+	if !callerOK {
 		return ErrBTRGatedCaller
 	}
 	return nil
@@ -233,8 +256,8 @@ func invert(pts []Point, y, res *uint256.Int) {
 }
 
 // CalcAmountOut returns the BTR output for an exact-in amount, from the sampled
-// ladder. It refuses a leg the executor cannot swap: halted, disabled, or
-// SWAP_GATED with the executor outside the swap gate.
+// ladder. It refuses a leg the executor cannot swap: halted or disabled, or any leg while the
+// pool's swap gate is closed and the executor is outside it.
 func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.CalcAmountOutResult, error) {
 	tokenIn, tokenOut := params.TokenAmountIn.Token, params.TokenOut
 	i, j := s.GetTokenIndex(tokenIn), s.GetTokenIndex(tokenOut)
@@ -245,10 +268,10 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	if amt := params.TokenAmountIn.Amount; amt == nil || amt.Sign() <= 0 || amountIn.SetFromBig(amt) {
 		return nil, ErrBTRInvalidAmount
 	}
-	if err := gate(s.extra.Flags[i], s.extra.GateOK); err != nil {
+	if err := gate(s.extra.Flags[i], s.extra.callerOK()); err != nil {
 		return nil, err
 	}
-	if err := gate(s.extra.Flags[j], s.extra.GateOK); err != nil {
+	if err := gate(s.extra.Flags[j], s.extra.callerOK()); err != nil {
 		return nil, err
 	}
 
@@ -297,6 +320,15 @@ func (s *PoolSimulator) CalcAmountOut(params pool.CalcAmountOutParams) (*pool.Ca
 	}
 	// The recall decision is on what the pool pays (the sampled output), before the haircut.
 	sampled := amountOut
+	if s.extra.Version >= ImpactFloorVersion {
+		if fn, fd, active := s.floorFactor(i, j, &amountIn, &amountOut, age); active {
+			if fn.IsZero() {
+				amountOut.Clear()
+			} else if fn.Cmp(&fd) != 0 {
+				big256.MulDivDown(&amountOut, &amountOut, &fn, &fd)
+			}
+		}
+	}
 	if num != den {
 		big256.MulDivDown(&amountOut, &amountOut, uint256.NewInt(num), uint256.NewInt(den))
 	}
@@ -384,6 +416,105 @@ func (s *PoolSimulator) GetApprovalAddress(_, _ string) string { return s.Info.A
 // stale reports whether the tracker snapshot is older than MaxAge.
 func stale(timestamp int64) bool {
 	return timestamp > 0 && time.Since(time.Unix(timestamp, 0)) > MaxAge
+}
+
+// isBase reports whether token index i is the pool's base token.
+func (s *PoolSimulator) isBase(i int) bool {
+	return s.extra.Base != "" && i < len(s.Info.Tokens) && strings.EqualFold(s.Info.Tokens[i], s.extra.Base)
+}
+
+// buyVolume upper-bounds the contract's buy-leg walk volume for a pair from token i to j:
+// estChild = amountInBase / midBuy, and the sell leg's output is at most amountIn * midSell
+// (its walk starts at the mid). Mid points are from the token's direct base pairs; a 1% margin
+// covers the mid reconstruction. nil = unknown (the floor takes a full-book size).
+func (s *PoolSimulator) buyVolume(i, j int, amountIn *uint256.Int) *uint256.Int {
+	n := len(s.Info.Tokens)
+	if len(s.extra.Floors) != n || len(s.decimals) != n || i >= n || j >= n {
+		return nil
+	}
+	ms, mb := s.extra.Floors[i].MidSell, s.extra.Floors[j].MidBuy
+	if ms == nil || mb == nil || mb.IsZero() {
+		return nil
+	}
+	dFrom, dTo := int(s.decimals[i]), int(s.decimals[j])
+	var num, den, scaled uint256.Int
+	scaled.Set(amountIn)
+	if dTo >= dFrom {
+		if d := dTo - dFrom; d > 0 {
+			var p uint256.Int
+			p.Exp(uint256.NewInt(10), uint256.NewInt(uint64(d)))
+			scaled.Mul(&scaled, &p)
+		}
+		den.Set(mb)
+	} else {
+		var p uint256.Int
+		p.Exp(uint256.NewInt(10), uint256.NewInt(uint64(dFrom-dTo)))
+		den.Mul(mb, &p)
+	}
+	num.Mul(&scaled, ms)
+	var vv uint256.Int
+	big256.MulDivUp(&vv, &num, one, &den)
+	// 1% upper margin, rounded up.
+	big256.MulDivUp(&vv, &vv, uint256.NewInt(1001), uint256.NewInt(1000))
+	return &vv
+}
+
+// floorFactor is the v15 impact floor's worst-case share of a sampled pair output over the quote
+// window (from sample to age + InclusionAllowance), from the per-leg floor inputs and the pair's
+// sampled price bounds:
+//   - sell leg (tokenIn != base): pre-floor price is at most mark and at least Px; ignoring the
+//     sample's floor credit, future/sample >= 1 - a/Px.
+//   - buy leg (tokenOut != base): pre-floor price is at least mark; future/sample >= 1/(1+a).
+//
+// a = floorAdjRatio, which bounds adj/mark over the window. active is false when no leg of the
+// pair carries a floor.
+func (s *PoolSimulator) floorFactor(i, j int, amountIn, amountOut *uint256.Int, age uint64) (num, den uint256.Int, active bool) {
+	num.SetUint64(1)
+	den.SetUint64(1)
+	if len(s.extra.Floors) != len(s.Info.Tokens) {
+		return num, den, false
+	}
+	tExec := s.extra.Time + age + uint64(InclusionAllowance/time.Second)
+	var cut PairCut
+	if i < len(s.extra.Cuts) && j < len(s.extra.Cuts[i]) {
+		cut = s.extra.Cuts[i][j]
+	}
+	if !s.isBase(i) && s.extra.Floors[i].A != 0 {
+		fl := &s.extra.Floors[i]
+		r := uint64(cut.Px)
+		if r == 0 {
+			r = 100_000 // the contract's price floor: 10% of mark
+		}
+		an, ad := floorAdjRatio(fl, amountIn, tExec)
+		if !an.IsZero() {
+			var rU, adScaled, anScaled, fnum uint256.Int
+			rU.SetUint64(r)
+			adScaled.Mul(&rU, &ad)
+			anScaled.Mul(&an, uint256.NewInt(1_000_000))
+			if anScaled.Cmp(&adScaled) >= 0 {
+				num.Clear()
+				den.Set(&adScaled)
+			} else {
+				fnum.Sub(&adScaled, &anScaled)
+				den.Mul(&den, &adScaled)
+				num.Mul(&num, &fnum)
+			}
+			active = true
+		}
+	}
+	if !num.IsZero() && !s.isBase(j) && s.extra.Floors[j].A != 0 {
+		fl := &s.extra.Floors[j]
+		vol := s.buyVolume(i, j, amountIn)
+		an, ad := floorAdjRatio(fl, vol, tExec)
+		if !an.IsZero() {
+			var sum uint256.Int
+			sum.Add(&ad, &an)
+			num.Mul(&num, &ad)
+			den.Mul(&den, &sum)
+			active = true
+		}
+	}
+	return num, den, active
 }
 
 // taken is the output of token j that earlier UpdateBalance calls moved, zero before any.
