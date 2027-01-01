@@ -27,10 +27,7 @@ type PoolTracker struct {
 
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
 
-var (
-	_ pool.IPoolTracker             = (*PoolTracker)(nil)
-	_ pool.IPoolTrackerWithSchedule = (*PoolTracker)(nil)
-)
+var _ pool.IPoolTracker = (*PoolTracker)(nil)
 
 func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, error) {
 	if err := config.validate(); err != nil {
@@ -94,6 +91,3 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, _ pool
 		Info("Finished getting new pool state")
 	return p, nil
 }
-
-// NextUpdateAt asks for a re-read refreshSeconds after the last one, with or without a log of the pair.
-func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 { return p.Timestamp + refreshSeconds }
