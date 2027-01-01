@@ -76,6 +76,9 @@ func bitmapBase(side int, exec bool) uint256.Int {
 // tickOfIndex is the tick of a bitmap's bit: int24(0x807fff − index).
 func tickOfIndex(index uint64) int32 { return int32((0x807fff-uint32(index))<<8) >> 8 }
 
+// indexOfTick is the bitmap bit of a tick, tickOfIndex's inverse.
+func indexOfTick(tick int32) uint64 { return uint64(0x807fff - tick) }
+
 // execVersionsSlot is the word holding the versions of a limit-order tick and of tick ^ 1.
 func execVersionsSlot(side int, tick int32) uint256.Int {
 	base := tokenBase(side)
