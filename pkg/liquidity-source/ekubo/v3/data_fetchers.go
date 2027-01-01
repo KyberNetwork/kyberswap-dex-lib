@@ -24,6 +24,7 @@ const (
 	twammDataFetcherMethod              = "getPoolState"
 	boostedFeesDataFetcherMethod        = "getPoolState"
 	ve33DataFetcherMethod               = "getVe33QuoteData"
+	zeroSeedLaunchMethod                = "getLaunch"
 )
 
 type (
@@ -99,13 +100,12 @@ func (f *dataFetchers) fetchPools(
 	}
 
 	twammPoolKeys, boostedFeeConcentratedPoolKeys, ve33PoolKeys, basicPoolKeys := make([]pools.AnyPoolKey, 0), make([]pools.AnyPoolKey, 0), make([]pools.AnyPoolKey, 0), make([]poolKeyWithExtType, 0)
-	var launchPoolKeys []pools.AnyPoolKey
 
 	for _, key := range poolKeys {
 		extType := f.config.ExtensionType(key.Extension())
 
 		switch extType {
-		case ExtensionTypeNoSwapCallPoints, ExtensionTypeMevCapture, ExtensionTypeOracle:
+		case ExtensionTypeNoSwapCallPoints, ExtensionTypeMevCapture, ExtensionTypeOracle, ExtensionTypeZeroSeedLaunch:
 			basicPoolKeys = append(basicPoolKeys, poolKeyWithExtType{
 				key,
 				extType,
@@ -116,21 +116,12 @@ func (f *dataFetchers) fetchPools(
 			boostedFeeConcentratedPoolKeys = append(boostedFeeConcentratedPoolKeys, key)
 		case ExtensionTypeVe33:
 			ve33PoolKeys = append(ve33PoolKeys, key)
-		case ExtensionTypeZeroSeedLaunch:
-			launchPoolKeys = append(launchPoolKeys, key)
 		default:
 			logger.Errorf("unknown extension %v", key.Extension())
 		}
 	}
 
 	fetchedPools := make([]fetchedPool, 0, len(poolKeys))
-	if len(launchPoolKeys) != 0 {
-		launches, err := f.fetchLaunchPools(ctx, launchPoolKeys, overrides)
-		if err != nil {
-			return nil, err
-		}
-		fetchedPools = append(fetchedPools, launches...)
-	}
 
 	for _, poolKeyBatch := range lo.Chunk(basicPoolKeys, maxBatchSize) {
 		req := f.ethrpcClient.R().SetContext(ctx)
@@ -139,6 +130,23 @@ func (f *dataFetchers) fetchPools(
 		}
 
 		batchQuoteData := make([]quoteData, len(poolKeyBatch))
+		// Launch parameters ride in the same multicall, so they are pinned to the same block.
+		launches := make([]struct{ Launch pools.Launch }, len(poolKeyBatch))
+		for i, keyWithExtType := range poolKeyBatch {
+			if keyWithExtType.extType != ExtensionTypeZeroSeedLaunch {
+				continue
+			}
+			id, err := keyWithExtType.key.NumId()
+			if err != nil {
+				return nil, fmt.Errorf("computing pool id: %w", err)
+			}
+			req.AddCall(&ethrpc.Call{
+				ABI:    abis.ZeroSeedLaunchABI,
+				Target: keyWithExtType.key.Extension().Hex(),
+				Method: zeroSeedLaunchMethod,
+				Params: []any{common.BytesToHash(id)},
+			}, []any{&launches[i]})
+		}
 		resp, err := req.AddCall(&ethrpc.Call{
 			ABI:    abis.QuoteDataFetcherABI,
 			Target: f.config.QuoteDataFetcher,
@@ -159,7 +167,7 @@ func (f *dataFetchers) fetchPools(
 			blockNumber = resp.BlockNumber.Uint64()
 		}
 
-		for _, tuple := range lo.Zip2(batchQuoteData, poolKeyBatch) {
+		for i, tuple := range lo.Zip2(batchQuoteData, poolKeyBatch) {
 			data := &tuple.A
 			poolKeyWithExtType := tuple.B
 			poolKey, extType := poolKeyWithExtType.key, poolKeyWithExtType.extType
@@ -193,6 +201,21 @@ func (f *dataFetchers) fetchPools(
 					logger.Errorf("expected concentrated pool type config for MEVCapture pool, received %T", config)
 					continue
 				}
+			case ExtensionTypeZeroSeedLaunch:
+				concentratedConfig, ok := config.(pools.ConcentratedPoolTypeConfig)
+				if !ok {
+					logger.Errorf("expected concentrated pool type config for ZeroSeedLaunch pool, received %T", config)
+					continue
+				}
+				launchPool, err := pools.NewZeroSeedLaunchPool(poolKey.ToConcentrated(concentratedConfig),
+					&pools.ZeroSeedLaunchPoolState{
+						UnderlyingPoolState: newConcentratedPoolState(data), Launch: launches[i].Launch,
+					})
+				if err != nil {
+					logger.Errorf("invalid ZeroSeedLaunch pool: %v", err)
+					continue
+				}
+				pool = launchPool
 			default:
 				logger.Errorf("received unknown extension type %v for basic pool key", extType)
 				continue

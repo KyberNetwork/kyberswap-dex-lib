@@ -186,16 +186,30 @@ func TestLimitedToken1Output(t *testing.T) {
 func TestRoundSqrtRatio(t *testing.T) {
 	t.Parallel()
 
+	round := func(x *uint256.Int, up bool) *uint256.Int { return RoundSqrtRatio(new(uint256.Int), x, up) }
 	for _, ratio := range []*uint256.Int{MinSqrtRatio, MaxSqrtRatio, ToSqrtRatio(-1_000_000), ToSqrtRatio(12_345_678)} {
-		require.True(t, IsValidSqrtRatio(ratio))
-		require.Equal(t, ratio, RoundSqrtRatio(ratio, false))
-		require.Equal(t, ratio, RoundSqrtRatio(ratio, true))
+		require.Equal(t, ratio, round(ratio, false))
+		require.Equal(t, ratio, round(ratio, true))
 		above := new(uint256.Int).AddUint64(ratio, 1)
-		require.False(t, IsValidSqrtRatio(above))
-		require.Equal(t, ratio, RoundSqrtRatio(above, false))
-		require.True(t, RoundSqrtRatio(above, true).Gt(above))
+		require.Equal(t, ratio, round(above, false))
+		require.True(t, round(above, true).Gt(above))
 	}
 	// rounding up into the next region
-	require.Equal(t, big256.U2Pow96, RoundSqrtRatio(new(uint256.Int).SubUint64(big256.U2Pow96, 1), true))
-	require.Equal(t, new(uint256.Int).SetAllOne(), RoundSqrtRatio(new(uint256.Int).SetAllOne(), true))
+	require.Equal(t, big256.U2Pow96, round(new(uint256.Int).SubUint64(big256.U2Pow96, 1), true))
+	require.Equal(t, new(uint256.Int).SetAllOne(), round(new(uint256.Int).SetAllOne(), true))
+}
+
+// A falling price that rounds up onto the limit has not passed it, so Core consumes the whole amount.
+func TestRoundedPriceOnLimitConsumesAll(t *testing.T) {
+	t.Parallel()
+
+	liquidity, start, limit := big256.New("1000000000000000000000000"), ToSqrtRatio(2000), ToSqrtRatio(1000)
+	toLimit, err := Amount0Delta(limit, start, liquidity, true)
+	require.NoError(t, err)
+	amount := new(uint256.Int).AddUint64(toLimit, 1)
+
+	res, err := ComputeStep(start, liquidity, limit, amount, false, 0)
+	require.NoError(t, err)
+	require.Equal(t, limit, res.SqrtRatioNext)
+	require.Equal(t, amount, res.ConsumedAmount)
 }

@@ -68,9 +68,7 @@ func (d *PoolTracker) getNewPoolState(
 		blockNumber: p.BlockNumber,
 	}
 
-	// Launch fees use the refresh block's timestamp even when there are no
-	// launch-specific events. Refresh state and schedule together at one block.
-	needRpcCall := len(params.Logs) == 0 || staticExtra.ExtensionType == ExtensionTypeZeroSeedLaunch
+	needRpcCall := len(params.Logs) == 0
 	if !needRpcCall {
 		if err := d.applyLogs(params, poolWithBlockNumber); err != nil {
 			lg.Errorf("apply log failed, falling back to RPC, error: %v", err)

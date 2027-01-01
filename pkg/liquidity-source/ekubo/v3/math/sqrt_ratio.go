@@ -125,10 +125,10 @@ var sqrtRatioRegions = [...]struct {
 	{98, big256.U2Pow192},
 }
 
-// RoundSqrtRatio rounds a fixed point sqrt ratio to the precision Core stores it with, in the given direction, like
-// `toSqrtRatio` in the contracts: the region is chosen after rounding, so rounding up can move a ratio into the next,
+// RoundSqrtRatio sets z (which may be sqrtRatio) to sqrtRatio rounded to the precision Core stores, like
+// `toSqrtRatio` in the contracts: the region is chosen after rounding, so rounding up can move into the next,
 // coarser region. Ratios too large to be stored round to the maximum uint256.
-func RoundSqrtRatio(sqrtRatio *uint256.Int, roundUp bool) *uint256.Int {
+func RoundSqrtRatio(z, sqrtRatio *uint256.Int, roundUp bool) *uint256.Int {
 	var rounded uint256.Int
 	for _, region := range sqrtRatioRegions {
 		rounded.Set(sqrtRatio)
@@ -140,13 +140,8 @@ func RoundSqrtRatio(sqrtRatio *uint256.Int, roundUp bool) *uint256.Int {
 			}
 		}
 		if rounded.Lt(region.bound) {
-			return rounded.Lsh(rounded.Rsh(&rounded, region.shift), region.shift)
+			return z.Lsh(rounded.Rsh(&rounded, region.shift), region.shift)
 		}
 	}
-	return rounded.SetAllOne()
-}
-
-// IsValidSqrtRatio reports whether a fixed point sqrt ratio is a sqrt ratio Core can store and swap to.
-func IsValidSqrtRatio(sqrtRatio *uint256.Int) bool {
-	return !sqrtRatio.Lt(MinSqrtRatio) && !sqrtRatio.Gt(MaxSqrtRatio) && RoundSqrtRatio(sqrtRatio, false).Eq(sqrtRatio)
+	return z.SetAllOne()
 }

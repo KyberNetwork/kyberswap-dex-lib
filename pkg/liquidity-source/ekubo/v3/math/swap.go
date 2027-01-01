@@ -86,10 +86,12 @@ func ComputeStep(
 	// Core stores the next sqrt ratio rounded to its compact representation: towards the starting price for the
 	// input and away from it for the output, i.e. up for token0 amounts and down for token1 amounts.
 	if err == nil {
-		sqrtRatioNext = RoundSqrtRatio(sqrtRatioNext, !isToken1)
+		RoundSqrtRatio(sqrtRatioNext, sqrtRatioNext, !isToken1)
 	}
 	if err == nil {
-		if sqrtRatioNext.Gt(sqrtRatioLimit) != increasing {
+		// Like Core, only a price strictly past the limit hits it: landing on it consumes the whole amount.
+		hitLimit := lo.Ternary(increasing, sqrtRatioNext.Gt(sqrtRatioLimit), sqrtRatioNext.Lt(sqrtRatioLimit))
+		if !hitLimit {
 			if sqrtRatioNext.Eq(sqrtRatio) {
 				return &SwapResult{
 					ConsumedAmount:   new(uint256.Int).Set(amount),

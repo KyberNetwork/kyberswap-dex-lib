@@ -45,7 +45,7 @@ func frozenLaunchPools(t *testing.T) ([]*ZeroSeedLaunchPool, launchFixture) {
 			index = 1
 		}
 		state := NewConcentratedPoolState(NewConcentratedPoolSwapState(ekubomath.ToSqrtRatio(v.Initial), liquidity, index), ticks, [2]int32{v.Lower, v.Upper}, v.Initial)
-		p, err := NewZeroSeedLaunchPool(key, &ZeroSeedLaunchPoolState{state, Launch{Controller: common.HexToAddress("0x123"), TradingStart: 1000, DecayRateX32: 68913100933, InitialFee: 922337203685477580, FinalFee: 55340232221128654, TickLower: v.Lower, TickUpper: v.Upper}, 1000})
+		p, err := NewZeroSeedLaunchPool(key, &ZeroSeedLaunchPoolState{state, Launch{Controller: common.HexToAddress("0x123"), TradingStart: 1000, DecayRateX32: 68913100933, InitialFee: 922337203685477580, FinalFee: 55340232221128654, TickLower: v.Lower, TickUpper: v.Upper}})
 		require.NoError(t, err)
 		result = append(result, p)
 	}
@@ -58,7 +58,7 @@ func TestZeroSeedLaunchFrozenTrades(t *testing.T) {
 		v := fixture.Create[i]
 		t.Run(v.Order+"/"+v.Decimals, func(t *testing.T) {
 			tokenIs1 := v.Order == "t1"
-			q, err := p.Quote(uint256.NewInt(1), tokenIs1)
+			q, err := p.quoteAt(uint256.NewInt(1), tokenIs1, 1000)
 			require.NoError(t, err)
 			require.True(t, q.ConsumedAmount.IsZero(), "there is no bid before a buy")
 			for _, trade := range fixture.Trade {
@@ -83,7 +83,7 @@ func TestZeroSeedLaunchFrozenTrades(t *testing.T) {
 				}
 				before, err := json.Marshal(p.GetState())
 				require.NoError(t, err)
-				q, err := p.Quote(a, isToken1)
+				q, err := p.quoteAt(a, isToken1, 1000)
 				require.NoError(t, err, trade["step"])
 				after, err := json.Marshal(p.GetState())
 				require.NoError(t, err)
@@ -110,27 +110,25 @@ func TestZeroSeedLaunchLimits(t *testing.T) {
 	ps, _ := frozenLaunchPools(t)
 	for i, p := range ps {
 		isQuoteToken1 := i < 2
-		p.blockTimestamp = 999
-		_, err := p.Quote(uint256.NewInt(1), isQuoteToken1)
+		_, err := p.quoteAt(uint256.NewInt(1), isQuoteToken1, 999)
 		require.ErrorContains(t, err, "not started")
-		p.blockTimestamp = 1000
 		p.launch.InitialFee = ^uint64(0)
 		p.launch.FinalFee = 0
-		q, err := p.Quote(uint256.NewInt(1), isQuoteToken1)
+		q, err := p.quoteAt(uint256.NewInt(1), isQuoteToken1, 1000)
 		require.NoError(t, err)
 		require.True(t, q.CalculatedAmount.IsZero(), "maximum fee may leave zero net output")
 		large := new(uint256.Int).Lsh(uint256.NewInt(1), 126)
-		q, err = p.Quote(large, isQuoteToken1)
+		q, err = p.quoteAt(large, isQuoteToken1, 1000)
 		require.NoError(t, err)
 		require.True(t, q.ConsumedAmount.Lt(large), "exhaustion must be a partial fill")
 		require.Equal(t, ekubomath.ToSqrtRatio(map[bool]int32{true: p.launch.TickUpper, false: p.launch.TickLower}[isQuoteToken1]), q.SwapInfo.SwapStateAfter.(*ConcentratedPoolSwapState).SqrtRatio)
 		tooLarge := new(uint256.Int).Lsh(uint256.NewInt(1), 127)
-		_, err = p.Quote(tooLarge, isQuoteToken1)
+		_, err = p.quoteAt(tooLarge, isQuoteToken1, 1000)
 		require.Error(t, err)
 		// Maximum fee grosses up one raw input by 2**64; a sufficiently
 		// large exact-output request exceeds the signed input delta.
 		large.Neg(large)
-		q, err = p.Quote(large, !isQuoteToken1)
+		q, err = p.quoteAt(large, !isQuoteToken1, 1000)
 		if i%2 == 0 {
 			require.ErrorIs(t, err, ekubomath.ErrOverflow)
 		} else {

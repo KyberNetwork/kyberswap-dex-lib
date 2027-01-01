@@ -104,17 +104,17 @@ func TestZeroSeedLaunchEthereumFork(t *testing.T) {
 			state := NewConcentratedPoolState(NewConcentratedPoolSwapState(ekubomath.ToSqrtRatio(sc.InitialTick), active, index), ticks, [2]int32{sc.TickLower, sc.TickUpper}, sc.InitialTick)
 			launch := Launch{Controller: common.HexToAddress("0x123"), TradingStart: sc.Launch.TradingStart, DecayRateX32: sc.Launch.DecayRateX32,
 				InitialFee: sc.Launch.InitialFee, FinalFee: sc.Launch.FinalFee, TickLower: sc.TickLower, TickUpper: sc.TickUpper}
-			p, err := NewZeroSeedLaunchPool(key.ToConcentrated(NewConcentratedPoolTypeConfig(sc.TickSpacing)), &ZeroSeedLaunchPoolState{state, launch, sc.Launch.TradingStart})
+			p, err := NewZeroSeedLaunchPool(key.ToConcentrated(NewConcentratedPoolTypeConfig(sc.TickSpacing)), &ZeroSeedLaunchPoolState{state, launch})
 			require.NoError(t, err)
 
 			for i, st := range sc.Steps {
 				offset, err := strconv.ParseInt(st.TimestampOffset, 10, 64)
 				require.NoError(t, err)
-				p.blockTimestamp = uint64(int64(sc.Launch.TradingStart) + offset)
+				now := uint64(int64(sc.Launch.TradingStart) + offset)
 				require.Equal(t, st.SqrtRatioBefore, ekubomath.FixedSqrtRatioToFloat(p.ConcentratedPoolState.SqrtRatio, false).String(), "step %d price before", i)
 
 				amount := signed256(t, st.Amount)
-				q, err := p.Quote(amount, st.IsToken1)
+				q, err := p.quoteAt(amount, st.IsToken1, now)
 				if st.Reverted {
 					require.Error(t, err, "step %d reverted on chain", i)
 					reverted++

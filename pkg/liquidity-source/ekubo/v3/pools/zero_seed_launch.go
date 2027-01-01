@@ -2,6 +2,7 @@ package pools
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
@@ -22,21 +23,20 @@ type Launch struct {
 	TickUpper    int32          `json:"tickUpper"`
 }
 
+// ZeroSeedLaunchPoolState: Launch is set once at pool creation on chain; swaps only move the underlying state.
 type ZeroSeedLaunchPoolState struct {
 	UnderlyingPoolState *ConcentratedPoolState `json:"underlyingPoolState"`
 	Launch              Launch                 `json:"launch"`
-	BlockTimestamp      uint64                 `json:"blockTimestamp"`
 }
 
 type ZeroSeedLaunchPool struct {
 	*ConcentratedPool
-	launch         Launch
-	blockTimestamp uint64
+	launch Launch
 }
 
 func NewZeroSeedLaunchPool(key *ConcentratedPoolKey, state *ZeroSeedLaunchPoolState) (*ZeroSeedLaunchPool, error) {
-	if state == nil || state.UnderlyingPoolState == nil || state.BlockTimestamp == 0 {
-		return nil, fmt.Errorf("missing launch snapshot or block timestamp")
+	if state == nil || state.UnderlyingPoolState == nil {
+		return nil, fmt.Errorf("missing launch snapshot")
 	}
 	l := state.Launch
 	if key.Config.Fee != 0 || l.Controller == (common.Address{}) || l.FinalFee > l.InitialFee ||
@@ -48,11 +48,11 @@ func NewZeroSeedLaunchPool(key *ConcentratedPoolKey, state *ZeroSeedLaunchPoolSt
 		s.SqrtRatio.Gt(ekubomath.ToSqrtRatio(l.TickUpper)) || s.TickBounds[0] > l.TickLower || s.TickBounds[1] < l.TickUpper {
 		return nil, fmt.Errorf("incomplete launch range snapshot")
 	}
-	return &ZeroSeedLaunchPool{NewConcentratedPool(key, s), l, state.BlockTimestamp}, nil
+	return &ZeroSeedLaunchPool{NewConcentratedPool(key, s), l}, nil
 }
 
 func (p *ZeroSeedLaunchPool) GetState() any {
-	return &ZeroSeedLaunchPoolState{p.ConcentratedPoolState, p.launch, p.blockTimestamp}
+	return &ZeroSeedLaunchPoolState{p.ConcentratedPoolState, p.launch}
 }
 
 func (p *ZeroSeedLaunchPool) CloneSwapStateOnly() Pool {
@@ -61,9 +61,14 @@ func (p *ZeroSeedLaunchPool) CloneSwapStateOnly() Pool {
 	return &cloned
 }
 
+// Quote charges the fee at the current time: the fee never rises, so the later execution block charges no more.
 func (p *ZeroSeedLaunchPool) Quote(amount *uint256.Int, isToken1 bool) (*quoting.Quote, error) {
-	if p.blockTimestamp < p.launch.TradingStart {
-		return nil, fmt.Errorf("launch trading has not started at snapshot timestamp")
+	return p.quoteAt(amount, isToken1, uint64(time.Now().Unix()))
+}
+
+func (p *ZeroSeedLaunchPool) quoteAt(amount *uint256.Int, isToken1 bool, now uint64) (*quoting.Quote, error) {
+	if now < p.launch.TradingStart {
+		return nil, fmt.Errorf("launch trading has not started")
 	}
 	var magnitude uint256.Int
 	magnitude.Abs(amount)
@@ -84,7 +89,7 @@ func (p *ZeroSeedLaunchPool) Quote(amount *uint256.Int, isToken1 bool) (*quoting
 	if quote.CalculatedAmount.Gt(&signedBoundary) {
 		return nil, ekubomath.ErrOverflow
 	}
-	rate := ekubomath.DecayedLaunchFee(p.launch.InitialFee, p.launch.FinalFee, p.launch.DecayRateX32, p.blockTimestamp-p.launch.TradingStart)
+	rate := ekubomath.DecayedLaunchFee(p.launch.InitialFee, p.launch.FinalFee, p.launch.DecayRateX32, now-p.launch.TradingStart)
 	if amount.Sign() >= 0 {
 		fee := ekubomath.ComputeFee(quote.CalculatedAmount, rate)
 		quote.CalculatedAmount.Sub(quote.CalculatedAmount, fee)

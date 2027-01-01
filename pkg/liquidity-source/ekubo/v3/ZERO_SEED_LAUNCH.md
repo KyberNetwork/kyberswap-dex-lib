@@ -7,40 +7,15 @@ The reviewed source is `1d74ed414a5a91100440b128ef07fbe15acf37a5`; canonical mai
 
 ## Chains
 
-The extension `0x517621Ea1bf51F31826819b118fa4dfEb4D198D2` and its periphery
-`0x52378E3Cf26554bc83bBA4fa9ADe6d70Cfa23921` are deployed at the same addresses,
-with the same runtime code, on every chain that has the canonical Core
-`0x00000000000014aA86C5d3c41765bb24e11bd701`. Launch pools are recognised by
-`poolKey.extension` alone: there is no chain check and no configuration field, so
-every chain configured for `ekubo-v3` discovers and quotes them. Other launch
+The extension `0x517621Ea1bf51F31826819b118fa4dfEb4D198D2` is deployed at the same address, with the same runtime
+code, on every chain that has the canonical Core. Set it as `zeroSeedLaunch` in the source config. Other launch
 addresses use earlier ABIs and are not aliases for this implementation.
-
-Extension deployment blocks, for indexers that start from a block:
-
-| Chain | ID | Block |
-|---|---|---|
-| Ethereum | 1 | 26572476 |
-| Optimism | 10 | 160488606 |
-| BNB Chain | 56 | 137798202 |
-| Gnosis | 100 | 49651882 |
-| Unichain | 130 | 65827630 |
-| Polygon | 137 | 98580329 |
-| Monad | 143 | 128489372 |
-| World Chain | 480 | 38620175 |
-| MegaETH | 4326 | 33778978 |
-| Robinhood | 4663 | 106030313 |
-| Base | 8453 | 66928056 |
-| Arbitrum One | 42161 | 530841901 |
-| Ink | 57073 | 63077576 |
-| Elysium | 99901 | 18632184 |
 
 ## Discovery, state and quotes
 
-Discovery includes the extension in the existing Core initialization subgraph
-query. The tracker reads Core state/ticks and `getLaunch(poolId)` at one header's
-block number, stores that header's timestamp, and verifies its hash again after
-the reads. Launch refreshes use RPC even when Core logs are supplied: fee decay
-must not depend on the last swap or wall-clock time.
+Discovery includes the extension in the Core initialization subgraph query. `getLaunch(poolId)` is set once at
+creation, so it rides in the quote data multicall and Core logs refresh the pool without RPC. The simulator charges
+the decaying fee at the current time: the fee never rises, so execution charges no more.
 
 The creator fee is rounded up on actual output for exact input; exact output
 grosses up actual input. The returned fee asset is the calculated token. Core's
@@ -71,7 +46,7 @@ and a non-zero creator fee ledger.
 
 - the twelve frozen trade vectors (both token orders, 18/18 and 18/6 decimals),
   five fee-curve digests, maximum-fee, overflow and partial-fill limits,
-  discovery, serialization and a pinned/reorg RPC fixture;
+  discovery, serialization and the RPC/log refresh;
 - `testdata/zero-seed-launch-ethereum-fork.json`: 47 swaps executed on a pinned
   Ethereum mainnet fork (block 26573300) against the deployed Core, extension and
   periphery, through `Core.forward` with this adapter's metadata. Eight launches
