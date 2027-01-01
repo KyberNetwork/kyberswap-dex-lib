@@ -758,11 +758,14 @@ type headRead struct {
 	stepCapViews [2][]byte
 	// bounds is where the first of two lender steps ends in each direction (stepBounds)
 	bounds [2]*big.Int
-	// ce is the listing's cache entry at the head the refresh read (nil: none), key the bytes of its override, and held
-	// what was priced under both before: the refresh then reads nothing more
-	ce   *headEntry
-	key  string
-	held *pricedOut
+	// ce is the listing's cache entry at the head the refresh read (nil: none), first whether nothing was priced at that
+	// head yet, key and word its override (pricedKey), and held what was priced under them before: the refresh then reads
+	// nothing more
+	ce    *headEntry
+	first bool
+	key   string
+	word  common.Hash
+	held  *pricedOut
 	// targetMs is the time of the answer's target block, ms, where the read is ahead (0: none): its beacon slot's
 	// second on Ethereum, the head's milliseconds plus one block on a chain with no beacon slot
 	targetMs uint64
@@ -785,7 +788,7 @@ type headRead struct {
 
 // prefetch is what a refresh's head read asked ahead under its override, at the sizes the listing's last quoted refresh
 // named for this one (nextAsk): in the head read (own), the target block's time and number (block) and what is asked of
-// the sizes there (first, answered by asked); beside it, in the same batch, what is asked at each sample the listing's
+// the sizes there (first, answered by asked); beside it, at the same time, what is asked at each sample the listing's
 // window may take (later, at each of at, each one's answers in samples, nil where the node refused it). The calls are the
 // pinned read's and the window's own, in the same block on the same override, so their answers are those reads': probe
 // and sampleWindow take them where all they ask was asked, and read as they would where it was not. On a front read at the
@@ -803,14 +806,18 @@ type prefetch struct {
 // near is what pf asked at the state's block where each of the sizes the refresh draws (drawn) is within 1/2048 of one
 // asked and each asked of one drawn, else drawn: a move of the price moves the sizes at the levels' ends and at a side's
 // own by as much, and a side is asked 1/1024 under its end (underDepth). The two may differ in number: where the depth
-// goes up, the last ladder's top is drawn beside the new one.
+// goes up, the last ladder's top is drawn beside the new one, and pf may have asked more sizes for their quote.
 func (pf *prefetch) near(drawn asks) asks {
 	if pf == nil {
 		return drawn
 	}
 	for k := range drawn {
 		for dir := range 2 {
-			if !eachNear(drawn[k][dir], pf.first[k][dir]) || !eachNear(pf.first[k][dir], drawn[k][dir]) {
+			of := drawn[k][dir]
+			if k == 0 {
+				of = drawn.points()[dir]
+			}
+			if !eachNear(drawn[k][dir], pf.first[k][dir]) || !eachNear(pf.first[k][dir], of) {
 				return drawn
 			}
 		}
@@ -1042,8 +1049,10 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	}
 
 	// the same head under the same override: what the refresh priced then stands
-	h.key = overrideKey(o)
-	if held := ce.getPriced(h.key); held != nil && !skipHeld {
+	h.key, h.word = pricedKey(o, hp.slots)
+	held, priced := ce.getPriced(h.key)
+	h.first = ce != nil && !priced
+	if !skipHeld && held.stands(h.word, hp.targetMs, t.now().Unix()) {
 		h.held = held
 		return h, o, false, nil
 	}
@@ -1213,7 +1222,7 @@ func (t *PoolTracker) askHead(front, door common.Address, se StaticExtra, tokens
 	ha.again, ha.againHolder = rule.read(front, hp.b)
 	calls = append(calls, ha.again)
 	// the calls the pinned read and the window will make, asked ahead at the sizes the listing's last quoted refresh
-	// named for this one: in the head read, and each window sample beside it in the same batch
+	// named for this one: in the head read, and each window sample beside it at the same time
 	var asked []call
 	plan, sr := &planRead{front: front, listing: se.Listing}, &stepRead{pool: custody}
 	if hp.ahead && next != nil {

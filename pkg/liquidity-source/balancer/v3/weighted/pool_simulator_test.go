@@ -447,3 +447,14 @@ func TestWeightedPoolV2(t *testing.T) {
 		require.Equal(t, uint64(26455234), meta.BlockNumber)
 	})
 }
+
+// A disabled pool once stored with no reserves while extra still holds its balances: building the simulator returns an
+// error instead of panicking on the missing reserves.
+func TestNewPoolSimulator_MissingReserves(t *testing.T) {
+	t.Parallel()
+	var p entity.Pool
+	require.NoError(t, json.Unmarshal([]byte(`{"address":"0x3b1ac37851fd14579ff20fd0c645dab50ee02ad6","exchange":"balancer-v3-weighted","type":"balancer-v3-weighted","tokens":[{"address":"0x0fd7a301b51d0a83fcaf6718628174d527b373b6","decimals":18,"swappable":true},{"address":"0x833589fcd6edb6e08f4c7c32d4f71b54bda02913","decimals":6,"swappable":true}],"extra":"{\"hook\":{\"dynFee\":true},\"fee\":\"10000000000000000\",\"aggrFee\":\"250000000000000000\",\"balsE18\":[\"1006626\",\"1000000000000\"],\"decs\":[\"1\",\"1000000000000\"],\"rates\":[\"1000000000000000000\",\"1000000000000000000\"],\"buffs\":[null,null],\"normalizedWeights\":[\"990000000000000000\",\"10000000000000000\"]}","staticExtra":"{\"hook\":\"0xdb8d758bcb971e482b2c45f7f8a7740283a1bd3a\",\"hookT\":\"STABLE_SURGE\",\"buffs\":[\"\",\"\"]}"}`), &p))
+
+	_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	assert.ErrorIs(t, err, shared.ErrInvalidExtra)
+}

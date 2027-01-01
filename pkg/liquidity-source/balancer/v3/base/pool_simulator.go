@@ -41,6 +41,10 @@ func NewPoolSimulator(params pool.FactoryParams, extra *shared.Extra, staticExtr
 	if err := validateExtra(extra); err != nil {
 		return nil, err
 	}
+	// The pool's tokens and reserves must cover every balance in extra, or indexing them below panics.
+	if n := len(extra.BalancesLiveScaled18); len(entityPool.Tokens) < n || len(entityPool.Reserves) < n {
+		return nil, shared.ErrInvalidExtra
+	}
 
 	if extra.Buffers == nil {
 		extra.Buffers = make([]*shared.ExtraBuffer, len(entityPool.Tokens))

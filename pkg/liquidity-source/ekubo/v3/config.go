@@ -19,6 +19,8 @@ type Config struct {
 	BoostedFeesDataFetcher  string               `json:"boostedFeesDataFetcher"`
 	Ve33                    common.Address       `json:"ve33"`
 	Ve33DataFetcher         string               `json:"ve33DataFetcher"`
+	// ZeroSeedLaunch is the packed-metadata/tick-rate revision; earlier launch deployments use another ABI.
+	ZeroSeedLaunch common.Address `json:"zeroSeedLaunch"`
 
 	supportedExtensions map[common.Address]ExtensionType
 }
@@ -80,6 +82,9 @@ func (c *Config) ExtensionType(extension common.Address) ExtensionType {
 		}
 		if c.Ve33 != (common.Address{}) {
 			c.supportedExtensions[c.Ve33] = ExtensionTypeVe33
+		}
+		if c.ZeroSeedLaunch != (common.Address{}) {
+			c.supportedExtensions[c.ZeroSeedLaunch] = ExtensionTypeZeroSeedLaunch
 		}
 	}
 

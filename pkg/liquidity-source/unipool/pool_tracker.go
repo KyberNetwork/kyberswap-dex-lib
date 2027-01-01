@@ -23,10 +23,6 @@ import (
 	utileth "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/eth"
 )
 
-// aaveRefreshSeconds is how often a pool whose loans are collateralised on Aave is read again with no event: the
-// Aave index the collateral grows with is projected exactly only until the next Aave action on that reserve.
-const aaveRefreshSeconds = 60
-
 type PoolTracker struct {
 	config       *Config
 	ethrpcClient *ethrpc.Client
@@ -34,11 +30,8 @@ type PoolTracker struct {
 
 var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
 
-// pool-service finds the schedule and the vault dependency by type assertion: a signature drift must not compile.
-var (
-	_ pool.IPoolTrackerWithSchedule     = (*PoolTracker)(nil)
-	_ pool.IPoolTrackerWithDependencies = (*PoolTracker)(nil)
-)
+// pool-service finds the vault dependency by type assertion: a signature drift must not compile.
+var _ pool.IPoolTrackerWithDependencies = (*PoolTracker)(nil)
 
 func NewPoolTracker(config *Config, ethrpcClient *ethrpc.Client) (*PoolTracker, error) {
 	if err := config.validate(); err != nil {
@@ -594,23 +587,6 @@ func (t *PoolTracker) readTicks(ctx context.Context, pairAddress string, static 
 		}
 	}
 	return nil
-}
-
-// NextUpdateAt schedules a read every aaveRefreshSeconds while loans are collateralised in a token held on Aave
-// (or about to move there): its yield accrues at the Aave reserve's current rate, which any Aave action on the
-// reserve changes with no event of the pair or the vault.
-func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
-	var extra Extra
-	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil || extra.Lending == nil {
-		return p.Timestamp
-	}
-	for s, side := range extra.Lending.Sides {
-		collateral := extra.Lending.Vault[1-s]
-		if side.TotalLoans != nil && !side.TotalLoans.IsZero() && (!collateral.IsIdle || collateral.AaveSupported) {
-			return p.Timestamp + aaveRefreshSeconds
-		}
-	}
-	return 0
 }
 
 // GetDependencies returns the vault: it emits the events of the other pairs' deposits, withdrawals and

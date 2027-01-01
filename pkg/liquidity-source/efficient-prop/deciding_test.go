@@ -74,6 +74,8 @@ type standRig struct {
 	tr  *PoolTracker
 	now time.Time
 	p   entity.Pool
+	// quiet is whether nothing moves in what the head answers. Else the maker writes the same price anew before each refresh.
+	quiet bool
 }
 
 func newStandRig(t *testing.T, ch *fakeChain, n *node) *standRig {
@@ -86,10 +88,22 @@ func newStandRig(t *testing.T, ch *fakeChain, n *node) *standRig {
 	return r
 }
 
+// last is the state that the last refresh wrote.
+func (r *standRig) last() Extra { return extraOf(r.t, r.p) }
+
 // refresh answers the state after the next refresh, that much later, and what it asked of the node.
 func (r *standRig) refresh(later time.Duration) (Extra, []sent, int) {
 	r.t.Helper()
 	r.now = r.now.Add(later)
+	if !r.quiet {
+		r.n.mu.Lock()
+		w, l := new(big.Int), r.ch.listings[1]
+		if l.view.Word != nil {
+			w.Set(l.view.Word)
+		}
+		l.view.Word = w.SetBit(w, 200, w.Bit(200)^1)
+		r.n.mu.Unlock()
+	}
 	from, trips := len(r.n.calls()), r.n.callTrips()
 	p, err := r.tr.GetNewPoolState(context.Background(), r.p, pool.GetNewPoolStateParams{})
 	require.NoError(r.t, err)
@@ -233,14 +247,16 @@ func readLentCases(t *testing.T) []lentCase {
 	return cases.Cases
 }
 
-// The state a refresh writes from the few sizes that answer for the others is the one it writes from every size at every
-// moment: after a full read, and in the first refresh a second after the pool moved. A pool with a safety hook is read the
-// second way, and the hook changes nothing else but the gas limit. A state that stands was drawn once less than the one
-// read beside it, so its gaps can be the wider ones: from then on each has to hold every size of the other (holds).
+// The state a refresh writes from the few sizes that answer for the others is the one it writes from every size at
+// every moment, also in the first refresh a second after the pool moved. A pool with a safety hook is read the second
+// way, and the hook changes nothing else but the gas limit. A state that stands while the head answers the same was drawn
+// once less than the one read beside it, so its gaps can be the wider ones: from then on each has to hold every size of the
+// other (holds).
 func TestFewSizesGiveTheStateOfAllSizes(t *testing.T) {
 	test.SkipCI(t) // minutes under -race
-	for _, c := range readLentCases(t) {
-		t.Run(c.Name, func(t *testing.T) {
+	for k, c := range slices.Repeat(readLentCases(t), 2) {
+		quiet := k%2 == 1
+		t.Run(fmt.Sprintf("%s, quiet %t", c.Name, quiet), func(t *testing.T) {
 			var few, all *standRig
 			var setFew, setAll func(int)
 			inOneSecond(func() {
@@ -248,19 +264,16 @@ func TestFewSizesGiveTheStateOfAllSizes(t *testing.T) {
 				all, setAll = c.rig(t)
 			})
 			all.ch.poolAnswer(testPoolA, "safetyHooks", packOut(fakePoolABI, "safetyHooks", []common.Address{testHook}))
+			few.quiet, all.quiet = quiet, quiet
 			alike := true
 			for k := range c.States {
 				setFew(k)
 				setAll(k)
 				for i := range settled {
-					later := stillFor + time.Second // past stillFor, so that every refresh reads the block's sizes anew
-					if k > 0 && i == 0 {
-						later = time.Second
-					}
-					got, less, _ := few.refresh(later)
-					want, more, _ := all.refresh(later)
+					got, less, _ := few.refresh(time.Second)
+					want, more, _ := all.refresh(time.Second)
 					msg := fmt.Sprintf("state %d, refresh %d", k, i)
-					alike = alike && (got.Head == "" || got.FullAt == few.now.Unix())
+					alike = alike && (!quiet || got.FullAt == 0 || got.FullAt == few.now.Unix())
 					if alike {
 						sameLent(t, want, got, msg)
 					} else {
@@ -281,7 +294,11 @@ func TestFewSizesGiveTheStateOfAllSizes(t *testing.T) {
 						require.NotEmpty(t, got.Credit.Ladders[0])
 						at, after := asked(few.n, less, doorQuote)
 						was, wasAfter := asked(all.n, more, doorQuote)
-						assert.Equal(t, was, at, "every size once at the block")
+						if got.FullAt != few.now.Unix() && got.FullAt != 0 {
+							assert.Less(t, at*3, was*2, "few at the block")
+						} else {
+							assert.Equal(t, was, at, "every size at the block")
+						}
 						if c.States[k].Later == nil && c.Lenders[0].Kind != lenderMoolah {
 							assert.Less(t, after*2, wasAfter, "and few at a later moment")
 						}
@@ -352,25 +369,34 @@ func (c *Credit) gaps(dir int) (gaps [][2]Point) {
 	return gaps
 }
 
-// The same where time alone moves what the front pays: less later, or an end of the pool's own tokens that another block
-// has elsewhere.
+// The same where the front pays something else: less later, or an end of the pool's own tokens that another block has
+// elsewhere, or the door less than its plan names, at every size that the pool lends for.
 func TestFewSizesGiveTheStateOfAllSizesWhereTheFrontMoves(t *testing.T) {
 	test.SkipCI(t)
 	for name, move := range map[string]func(*fakeListing){
 		"less is paid later":              func(l *fakeListing) { l.decayPpmPerS = 40 },
 		"the end of its own tokens moves": func(l *fakeListing) { l.route[0].laterAt, l.route[0].laterTo = 901, 22e17 },
+		"the plan names more":             func(l *fakeListing) { l.route[0].planOver = true },
 	} {
-		var a, b *standRig
+		var few, all *standRig
 		inOneSecond(func() {
-			few, all := lending(oneLender, oneLoan), lending(oneLender, oneLoan)
-			move(few.listings[1])
-			move(all.listings[1])
-			all.poolAnswer(testPoolA, "safetyHooks", packOut(fakePoolABI, "safetyHooks", []common.Address{testHook}))
-			a, b = newStandRig(t, few, few.node(t, 900)), newStandRig(t, all, all.node(t, 900))
+			rig := func() *standRig { ch := lending(oneLender, oneLoan); return newStandRig(t, ch, ch.node(t, 900)) }
+			few, all = rig(), rig()
+			all.now = few.now
+			all.ch.listings[1].view.Word = few.ch.listings[1].view.Word
+			all.ch.poolAnswer(testPoolA, "safetyHooks", packOut(fakePoolABI, "safetyHooks", []common.Address{testHook}))
 		})
-		for k := range settled {
-			got, _, _ := a.refresh(stillFor + time.Second)
-			want, _, _ := b.refresh(stillFor + time.Second)
+		for k := range 2 * settled {
+			if k == settled {
+				require.NotZero(t, few.last().FullAt, "%s: it stands", name)
+				for _, r := range []*standRig{few, all} {
+					r.n.mu.Lock()
+					move(r.ch.listings[1])
+					r.n.mu.Unlock()
+				}
+			}
+			got, _, _ := few.refresh(time.Second)
+			want, _, _ := all.refresh(time.Second)
 			sameLent(t, want, got, fmt.Sprintf("%s, refresh %d", name, k))
 		}
 	}
@@ -382,6 +408,7 @@ func TestFewSizesGiveTheStateOfAllSizesWhereTheFrontMoves(t *testing.T) {
 func TestAListingThatStandsIsReadAtTheEndsOfItsRuns(t *testing.T) {
 	ch := lending(oneLender, oneLoan)
 	r := newStandRig(t, ch, ch.node(t, 900))
+	r.quiet = true
 	var last Extra
 	for range settled {
 		last, _, _ = r.refresh(time.Second)
@@ -396,6 +423,9 @@ func TestAListingThatStandsIsReadAtTheEndsOfItsRuns(t *testing.T) {
 		e, calls, trips := r.refresh(time.Second)
 		assert.Equal(t, r.now.Unix(), e.ReadAt)
 		assert.Equal(t, 2, trips, "refresh %d", k)
+		quotes, _ := asked(r.n, calls, doorQuote)
+		plans, _ := asked(r.n, calls, planSelector)
+		assert.Equal(t, quotes, plans, "refresh %d", k)
 		if full(calls) {
 			whole++
 			assert.GreaterOrEqual(t, r.now.Unix()-since, int64(10), "refresh %d", k)
@@ -405,50 +435,346 @@ func TestAListingThatStandsIsReadAtTheEndsOfItsRuns(t *testing.T) {
 		assert.Equal(t, since, e.FullAt)
 	}
 	assert.Equal(t, 2, whole)
+	_, calls, _ := r.refresh(time.Second)
+	require.False(t, full(calls))
+	_, calls, _ = r.refresh(-time.Minute)
+	assert.True(t, full(calls), "a state that a clock ahead of this one wrote")
 }
 
-// What the head answers doesn't say how much a lender still holds. Where it holds less, an end of a run is refused, and the
-// same refresh reads every size; a side that filled none is asked every size each time, so it is quoted at the first refresh
-// after its lender lends again.
-func TestAListingThatStandsIsReadWholeWhereAnEndMoved(t *testing.T) {
+// A listing that stood since a refresh of few quotes is read at the ends alone too, and not only one that stood since
+// every size was asked.
+func TestAListingThatStandsBehindFewQuotesIsReadAtTheEndsOfItsRuns(t *testing.T) {
 	ch := lending(oneLender, oneLoan)
-	l := ch.listings[1]
 	r := newStandRig(t, ch, ch.node(t, 900))
-	stand := func() (e Extra) {
-		t.Helper()
-		for range settled {
-			e, _, _ = r.refresh(time.Second)
+	for k := 0; k < settled || r.last().FullAt != r.now.Unix(); k++ {
+		r.refresh(time.Second)
+	}
+	for k := range 8 {
+		r.quiet = k%2 == 1
+		_, calls, _ := r.refresh(time.Second)
+		quotes, _ := asked(r.n, calls, doorQuote)
+		plans, _ := asked(r.n, calls, planSelector)
+		if r.quiet {
+			assert.Equal(t, quotes, plans, "refresh %d", k)
+			assert.Less(t, plans, 20, "refresh %d", k)
+		} else {
+			assert.Greater(t, plans, 20, "refresh %d", k)
 		}
-		require.NotEmpty(t, e.Head, "it stands")
+	}
+}
+
+// The sum tells answers apart that hold the same bytes in all.
+func TestSumOf(t *testing.T) {
+	seen := map[string]int{}
+	for k, answers := range [][][]byte{{{1, 2}, {3}}, {{1}, {2, 3}}, {{1, 2, 3}}, {{1, 2, 3}, {}}, {{1, 2, 3}, nil}} {
+		sum := sumOf(answers)
+		assert.Equal(t, sum, sumOf(answers))
+		assert.NotContains(t, seen, sum, "answers %d", k)
+		seen[sum] = k
+	}
+}
+
+// Where one lender of a kind takes a payback up to a size and another one from there on, the end of that run doesn't show
+// in the ladders, so few quotes can't answer for all: every size is asked where the head moved. Where it didn't, the ends
+// of the ladders' runs are asked alone all the same.
+func TestARunWhoseEndDoesNotShowIsAskedWhole(t *testing.T) {
+	c := lentCase{States: []lentState{{Own: [2]string{"2000000000000000000", "2000000000"},
+		Now: [2][][2]string{{{"4300000000000000000", "1:0:0"}, {"", "1:0:1"}}, nil}}}}
+	require.NoError(t, json.Unmarshal([]byte(`[{"pair": 0, "in": 0, "out": 1, "kind": 0, "flags": 1},
+		{"pair": 0, "in": 0, "out": 1, "kind": 0, "flags": 5}]`), &c.Lenders))
+	r, _ := c.rig(t)
+	for k := range 2 * settled {
+		r.quiet = k%4 == 3
+		e, calls, _ := r.refresh(time.Second)
+		if k < settled {
+			continue
+		}
+		require.NotEmpty(t, e.Credit.Ladders[0])
+		quotes, _ := asked(r.n, calls, doorQuote)
+		plans, _ := asked(r.n, calls, planSelector)
+		assert.Equal(t, quotes, plans, "refresh %d", k)
+		assert.False(t, e.Few, "refresh %d", k)
+		assert.Equal(t, r.quiet, quotes < 20, "refresh %d: %d", k, quotes)
+		assert.Equal(t, r.quiet, e.FullAt != r.now.Unix(), "refresh %d", k)
+	}
+}
+
+// Once a refresh finds nothing that the one before it didn't hold, the next ones ask the door at the ends of the
+// ladders' runs and the next size past each top alone: for ten seconds, and then at every size again. The plan is asked
+// of every size all along.
+func TestTheDoorIsAskedAtTheEndsOfTheRuns(t *testing.T) {
+	ch := lending(oneLender, oneLoan)
+	ch.listings[1].settings = shl(1|6<<18, 160) // the least that its door fills, 1 USDC
+	r := newStandRig(t, ch, ch.node(t, 900))
+	for range settled {
+		r.refresh(time.Second)
+	}
+	whole, since := 0, r.last().FullAt
+	require.NotZero(t, since)
+	refresh := func(later time.Duration) bool {
+		t.Helper()
+		e, calls, trips := r.refresh(later)
+		assert.Equal(t, 2, trips)
+		assert.NotEmpty(t, e.Credit.Ladders[0])
+		quotes, _ := asked(r.n, calls, doorQuote)
+		plans, _ := asked(r.n, calls, planSelector)
+		if quotes < plans {
+			assert.Less(t, quotes, 20, "of %d", plans)
+			assert.Equal(t, since, e.FullAt)
+			return false
+		}
+		since = r.now.Unix()
+		assert.Equal(t, since, e.FullAt)
+		return true
+	}
+	for range 25 {
+		was := since
+		if refresh(time.Second) {
+			whole++
+			assert.Equal(t, int64(10), since-was)
+		}
+	}
+	assert.Equal(t, 2, whole)
+	assert.False(t, refresh(time.Second))
+	assert.True(t, refresh(-time.Minute), "a state that a clock ahead of this one wrote")
+}
+
+// On Ethereum and BNB Chain the head read asks ahead what the next refresh will: few sizes while they stand, and every
+// one when that is due. So a refresh under a new word makes one read, and its state is the one of a tracker that asked
+// nothing ahead.
+func TestTheSizesThatDecideAreAskedAhead(t *testing.T) {
+	ch := asOnEthereum(lending(oneLender, oneLoan))
+	ch.listings[1].settings = shl(1|6<<18, 160)
+	n := builderNode(t, ch, 1234)
+	st := newStateServer(t)
+	slot, cfg := slotAfter(n.time), ethConfig(st.URL)
+	r := &standRig{t: t, ch: ch, n: n, tr: ethTracker(t, n, cfg, time.Now()), now: time.Now(), p: ethListed(t, n, cfg)}
+	r.tr.now = func() time.Time { return r.now }
+	var whole, few int
+	for k := range settled + 27 {
+		w := deskSlot0(1235, false)
+		st.set(slot, 1235, map[common.Address]*big.Int{testCellA: w.SetBit(w, 100+k, 1)})
+		was := r.p
+		e, calls, trips := r.refresh(time.Second)
+		fresh := *r
+		fresh.p, fresh.now, fresh.tr = was, r.now.Add(-time.Second), ethTracker(t, n, cfg, r.now)
+		want, _, _ := fresh.refresh(time.Second)
+		// every size is asked ahead a second early, as the next refresh may come later than this one did
+		want.FullAt = e.FullAt
+		require.Equal(t, want, e, "refresh %d", k)
+		if k < settled {
+			continue
+		}
+		assert.Equal(t, 1, trips, "refresh %d", k)
+		_, quotes := asked(n, calls, doorQuote)
+		if _, plans := asked(n, calls, planSelector); quotes < plans {
+			assert.Less(t, quotes, 20, "of %d", plans)
+			few++
+		} else {
+			whole++
+			assert.Equal(t, r.now.Unix(), e.FullAt)
+			assert.Equal(t, int64(9), e.FullAt-extraOf(t, was).FullAt)
+		}
+	}
+	assert.Equal(t, [2]int{3, 24}, [2]int{whole, few})
+}
+
+// The front's plan gives a size that the door wasn't asked for its price, but none next to one that the door refused.
+// It stands for the door no more where the door names another amount, or fills one size and refuses another with others
+// between.
+func TestSpread(t *testing.T) {
+	const no = -1
+	of := func(xs ...int64) [2][]*big.Int {
+		out := make([]*big.Int, len(xs))
+		for i, x := range xs {
+			if x != no {
+				out[i] = big.NewInt(x)
+			}
+		}
+		return [2][]*big.Int{out, {}}
+	}
+	for _, c := range []struct {
+		name          string
+		asked, quotes [2][]*big.Int
+		planned       [2][]*big.Int
+		want          [2][]*big.Int
+		stands        bool
+	}{
+		{"between two that fill", of(1, 4), of(10, 40), of(10, 20, 30, 40), of(10, 20, 30, 40), true},
+		{"past one that is refused", of(1, 2), of(10, no), of(10, 20, 30, 40), of(10, no, no, no), true},
+		{"below one that is refused", of(3, 4), of(no, 40), of(10, 20, 30, 40), of(no, no, no, 40), true},
+		{"all refused with others between", of(1, 4), of(no, no), of(10, 20, 30, 40), of(no, no, no, no), false},
+		{"all refused with others past them", of(1, 2), of(no, no), of(10, 20, 30, 40), of(no, no, no, no), false},
+		{"every size refused", of(1, 2, 3, 4), of(no, no, no, no), of(10, 20, 30, 40), of(no, no, no, no), true},
+		{"between two that are refused", of(1, 2, 4), of(10, no, no), of(10, 20, 30, 40), of(10, no, no, no), false},
+		{"none that the plan names between", of(1, 2, 4), of(10, no, no), of(10, 20, 0, 40), of(10, no, no, no), true},
+		{"past the last asked", of(1, 2), of(10, 20), of(10, 20, 30, 40), of(10, 20, 30, 40), true},
+		{"a size that the plan refuses", of(1, 4), of(10, 40), of(10, 0, 30, 40), of(10, no, 30, 40), true},
+		{"a size whose plan reverts", of(1, 4), of(10, 40), of(10, no, 30, 40), of(10, no, 30, 40), true},
+		{"filled past a refusal", of(1, 2, 4), of(10, no, 40), of(10, 20, 30, 40), of(10, no, no, 40), false},
+		{"refused past one that fills", of(1, 4), of(10, no), of(10, 20, 30, 40), of(10, no, no, no), false},
+		{"filled next to a refusal", of(1, 2, 3, 4), of(10, no, 30, 40), of(10, 20, 30, 40), of(10, no, 30, 40), true},
+		{"another amount", of(1, 4), of(10, 39), of(10, 20, 30, 40), of(10, 20, 30, 39), false},
+		{"no plan where the door fills", of(1, 4), of(10, 40), of(10, 20, 30, 0), of(10, 20, 30, 40), false},
+	} {
+		for i, plan := range c.planned[0] {
+			if plan != nil && plan.Sign() > 0 && i%2 == 0 {
+				c.planned[0][i] = new(big.Int).Or(plan, routedTagTest)
+			}
+		}
+		got, stands := spread(of(1, 2, 3, 4), c.asked, c.quotes, c.planned)
+		assert.Equal(t, c.want[0], got[0], c.name)
+		assert.Equal(t, c.stands, stands, c.name)
+	}
+}
+
+func TestWithNext(t *testing.T) {
+	of := func(xs ...int64) (out []*big.Int) {
+		for _, x := range xs {
+			out = append(out, big.NewInt(x))
+		}
+		return out
+	}
+	points := [2][]*big.Int{of(1, 2, 3, 4, 5, 6), of(1, 2, 3)}
+	got := withNext(points, [2][]*big.Int{of(3, 4), of(1, 3)})
+	assert.Equal(t, [2][]*big.Int{of(2, 3, 4, 5), of(1, 3)}, got)
+	got = withNext(points, [2][]*big.Int{of(1, 5), nil})
+	assert.Equal(t, [2][]*big.Int{of(1, 5, 6), nil}, got)
+}
+
+// Where the price moved by more than the ends are looked for in, every size is one.
+func TestLastEnds(t *testing.T) {
+	points := [2][]*big.Int{{big.NewInt(100_000), big.NewInt(150_000), big.NewInt(200_000)}, {big.NewInt(5)}}
+	at := func(sizes ...int64) (e Extra) {
+		for _, x := range sizes {
+			e.Ladders[0] = append(e.Ladders[0], Point{u(x), u(x)})
+		}
 		return e
 	}
-	top := func(e Extra) uint64 { return e.Credit.Ladders[0][len(e.Credit.Ladders[0])-1][0].Uint64() }
-	set := func(reach int64, custody int64) {
-		r.n.mu.Lock()
-		defer r.n.mu.Unlock()
-		l.route[0].routeTo, l.route[0].custodyTo = reach, custody
-	}
-	require.Greater(t, top(stand()), uint64(49e17))
-
-	set(31e17, 2e18)
-	e, _, _ := r.refresh(time.Second)
-	require.NotEmpty(t, e.Credit.Ladders[0])
-	assert.LessOrEqual(t, top(e), uint64(31e17), "no size that its lender refuses now")
-	assert.Greater(t, top(e), uint64(2e18), "and the routed ones that it doesn't")
-
-	// the side fills nothing: the pool holds none of the token and its lender lends none
-	ch.balances[[2]common.Address{testUSDC, testPoolA}] = new(big.Int)
-	set(1, 0)
-	e = stand()
-	require.Empty(t, e.Credit.Ladders[0])
-	set(0, 0)
-	e, _, _ = r.refresh(time.Second)
-	assert.NotEmpty(t, e.Credit.Ladders[0], "quoted at the first refresh after its lender lends")
+	near, far, half := at(100_100, 150_000, 199_900), at(102_000, 150_000, 204_000), at(100_100, 150_000, 204_000)
+	assert.Equal(t, [2][]*big.Int{{points[0][0], points[0][2]}, points[1]}, lastEnds(&near, points))
+	assert.Equal(t, points, lastEnds(&far, points))
+	assert.Equal(t, [2][]*big.Int{points[0][:1], points[1]}, lastEnds(&half, points))
 }
 
-// Every answer of the head read is compared: a listing whose maker, pool or lender moved is read at every size.
-func TestAnotherHeadAnswerReadsEverySize(t *testing.T) {
-	test.SkipCI(t)
+// Few sizes stand for all where both ends of every run are among them, though door and plan agree at each one asked.
+func TestStands(t *testing.T) {
+	sizes := []*big.Int{big.NewInt(1), big.NewInt(2), big.NewInt(3), big.NewInt(4)}
+	points := [2][]*big.Int{sizes, nil}
+	ends := [2][]*big.Int{{sizes[0], sizes[3]}, nil}
+	loan := swapStepPlan{poolPath: 3, stepCount: 1, step1: stepDesc{op: stepOpBorrowOwing}}
+	payback := swapStepPlan{poolPath: 3, stepCount: 1, step1: stepDesc{op: stepOpRepayPartial}}
+	s := pinned{planStands: true, outputs: [2][]*big.Int{sizes, nil}, routed: [2][]bool{{true, true, true, true}, nil},
+		stepPlans: [2][]swapStepPlan{{loan, loan, loan, loan}, nil}, stepOK: [2][]bool{{true, true, true, true}, nil}}
+	assert.True(t, s.stands(points, ends))
+	s.planStands = false
+	assert.False(t, s.stands(points, ends))
+	s.planStands = true
+	s.stepPlans[0] = []swapStepPlan{payback, payback, loan, loan}
+	assert.False(t, s.stands(points, ends))
+	assert.True(t, s.stands(points, points))
+}
+
+// A pool with two lenders on one pair can pay a few sizes at the other one, and later no more: a gap whose two sides are paid
+// alike. Both are asked later too.
+func TestBothSidesOfAGapAreAskedLater(t *testing.T) {
+	state := func(low string) lentState {
+		return lentState{Own: [2]string{"2000000000000000000", "2000000000"},
+			Now:   [2][][2]string{{{"4360000000000000000", "5:0:0"}, {"4380000000000000000", "5:1:1"}, {"", "5:0:0"}}, nil},
+			Later: &[2][][2]string{{{low, "5:0:0"}, {"4360000000000000000", "none"}, {"", "5:0:0"}}, nil}}
+	}
+	c := lentCase{States: []lentState{state("4360000000000000000"), state("4200000000000000000")}}
+	require.NoError(t, json.Unmarshal([]byte(`[{"pair": 0, "in": 0, "out": 1, "kind": 0, "flags": 5},
+		{"pair": 0, "in": 0, "out": 1, "kind": 1, "flags": 5}]`), &c.Lenders))
+	for _, quiet := range []bool{false, true} {
+		r, set := c.rig(t)
+		r.quiet = quiet
+		refused := func(e Extra) bool { // in the second state, a moment later
+			return slices.ContainsFunc(e.Credit.Ladders[0], func(p Point) bool { return c.States[1].paid(0, p[0].ToBig(), true) == "none" })
+		}
+		var e Extra
+		for k := 0; k < settled || e.FullAt != r.now.Unix(); k++ {
+			require.Less(t, k, 4*settled, "it stands")
+			e, _, _ = r.refresh(time.Second)
+		}
+		require.Len(t, e.Credit.gaps(0), 2, "past its own tokens, and where the other lender pays")
+		require.True(t, refused(e), "the low side of the second")
+		set(1)
+		e, _, _ = r.refresh(time.Second)
+		assert.NotEmpty(t, e.Credit.gaps(0))
+		assert.False(t, refused(e))
+	}
+}
+
+// Of two lenders of one kind and one pair the second can pay later what the first pays at the refresh, and the pool refuse
+// a size under it then. Nothing is quoted there, though each size that was asked fills at both moments, for one charge.
+func TestASizeRefusedLaterBetweenTwoLendersOfAKindIsNotQuoted(t *testing.T) {
+	c := lentCase{States: []lentState{{Own: [2]string{"2000000000000000000", "2000000000"},
+		Now:   [2][][2]string{{{"4600000000000000000", "5:0:0"}, {"", "5:0:1"}}, nil},
+		Later: &[2][][2]string{{{"4298000000000000000", "5:0:0"}, {"4302000000000000000", "none"}, {"", "5:0:1"}}, nil}}}}
+	require.NoError(t, json.Unmarshal([]byte(`[{"pair": 0, "in": 0, "out": 1, "kind": 0, "flags": 5},
+		{"pair": 0, "in": 0, "out": 1, "kind": 0, "flags": 5}]`), &c.Lenders))
+	r, _ := c.rig(t)
+	refused := u(43e17)
+	for k := range settled {
+		e, _, _ := r.refresh(time.Second)
+		run := e.Credit.Ladders[0]
+		require.True(t, run[len(run)-1][0].Gt(refused), "refresh %d", k)
+		assert.True(t, slices.ContainsFunc(e.Credit.gaps(0), func(gap [2]Point) bool {
+			return gap[0][0].Lt(refused) && gap[1][0].Gt(refused)
+		}), "refresh %d: %v", k, run)
+	}
+}
+
+// The plan doesn't say how much a lender still holds. Where it holds less, an end of a run is refused, and where it
+// holds more, the next size past the top fills: the same refresh asks every size. A side that filled none is asked
+// every size each time, so it is quoted at the first refresh after its lender lends again.
+func TestEverySizeIsAskedWhereAnEndMoved(t *testing.T) {
+	for _, quiet := range []bool{false, true} {
+		ch := lending(oneLender, oneLoan)
+		l := ch.listings[1]
+		r := newStandRig(t, ch, ch.node(t, 900))
+		r.quiet = quiet
+		stand := func() (e Extra) {
+			t.Helper()
+			for range settled {
+				e, _, _ = r.refresh(time.Second)
+			}
+			require.NotZero(t, e.FullAt, "it stands")
+			return e
+		}
+		top := func(e Extra) uint64 { return e.Credit.Ladders[0][len(e.Credit.Ladders[0])-1][0].Uint64() }
+		set := func(reach int64, custody int64) {
+			r.n.mu.Lock()
+			defer r.n.mu.Unlock()
+			l.route[0].routeTo, l.route[0].custodyTo = reach, custody
+		}
+		require.Greater(t, top(stand()), uint64(49e17))
+
+		set(31e17, 2e18)
+		e, _, _ := r.refresh(time.Second)
+		require.NotEmpty(t, e.Credit.Ladders[0])
+		assert.LessOrEqual(t, top(e), uint64(31e17), "no size that its lender refuses now")
+		assert.Greater(t, top(e), uint64(2e18), "and the routed ones that it doesn't")
+
+		low := top(stand())
+		set(5e18, 2e18)
+		e, _, _ = r.refresh(time.Second)
+		assert.Greater(t, top(e), low, "a larger size as soon as it lends for one")
+
+		// the side fills nothing: the pool holds none of the token and its lender lends none
+		ch.balances[[2]common.Address{testUSDC, testPoolA}] = new(big.Int)
+		set(1, 0)
+		e = stand()
+		require.Empty(t, e.Credit.Ladders[0])
+		set(0, 0)
+		e, _, _ = r.refresh(time.Second)
+		assert.NotEmpty(t, e.Credit.Ladders[0], "quoted at the first refresh after its lender lends")
+	}
+}
+
+// Every answer of the head read is compared: a listing whose maker, pool or lender moved is asked the plan of every size.
+func TestAnotherHeadAnswerAsksEverySizesPlan(t *testing.T) {
 	for name, move := range map[string]func(*fakeChain){
 		"a new word":            func(ch *fakeChain) { ch.listings[1].view.Word.SetBit(ch.listings[1].view.Word, 200, 1) },
 		"another balance":       func(ch *fakeChain) { ch.balances[[2]common.Address{testUSDC, testPoolA}] = big.NewInt(7_100e6) },
@@ -462,23 +788,24 @@ func TestAnotherHeadAnswerReadsEverySize(t *testing.T) {
 			ch.listings[1].view.Word = new(big.Int)
 		}
 		r := newStandRig(t, ch, ch.node(t, 900))
+		r.quiet = true
 		for range settled {
 			r.refresh(time.Second)
 		}
 		_, calls, _ := r.refresh(time.Second)
-		still, _ := asked(r.n, calls, doorQuote)
+		still, _ := asked(r.n, calls, planSelector)
 		r.n.mu.Lock()
 		move(ch)
 		r.n.mu.Unlock()
 		_, calls, _ = r.refresh(time.Second)
-		head, _ := asked(r.n, calls, doorQuote)
+		head, _ := asked(r.n, calls, planSelector)
 		assert.Greater(t, head, 2*still, name)
 	}
 }
 
 // A listing on a front read at the head is read in two requests from its second refresh on: the head, then its sizes with
 // every moment of its window beside them. One that reads a price print takes four, and its sources' entries are read from
-// storage until they have stood for half an hour.
+// storage until two reads half an hour apart agree.
 func TestTheRequestsOfARefreshAtTheHead(t *testing.T) {
 	plain := trackedChain()
 	r := newStandRig(t, plain, plain.node(t, 900))
@@ -557,9 +884,10 @@ func TestAHeadReadAsksForThePoolsLenders(t *testing.T) {
 }
 
 // Where time alone can move a price, where a hook or an asset module has a word in a fill, where a lender has a least loan
-// or can't be read, and where no lender stands behind a size, all sizes are asked.
+// or can't be read or isn't known, and where no lender stands behind a size, all sizes are asked.
 func TestWhereAllSizesAreAsked(t *testing.T) {
 	v, plan := zeroView(), &planRead{}
+	v.Scopes = 1 << 1 // it reads no print
 	steps := func(change func(*stepRead)) *stepRead {
 		sr := &stepRead{kinds: [2][]uint8{{lenderMorphoBlue}, {lenderVenus}}}
 		if change != nil {
@@ -571,7 +899,17 @@ func TestWhereAllSizesAreAsked(t *testing.T) {
 	stock.PairWord = new(big.Int).SetBit(new(big.Int), pairAssetBit, 1)
 	assert.True(t, ruleOf(v, 0, nil, plan, steps(nil)).few)
 	assert.False(t, ruleOf(v, 0, nil, plan, steps(nil)).two)
-	assert.True(t, ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) { sr.twoLend[1] = true })).two)
+	assert.False(t, ruleOf(v, 0, nil, plan, steps(nil)).every)
+	assert.True(t, ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) { sr.kinds[0] = []uint8{31, 15, lenderAaveV4} })).few)
+	lent := ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) { sr.twoLend[1] = true }))
+	assert.True(t, lent.two && lent.few && !lent.every)
+	assert.False(t, steps(nil).holes(0))
+	for _, kind := range []uint8{lenderMoolah, 40} {
+		assert.True(t, steps(func(sr *stepRead) { sr.kinds[0] = append(sr.kinds[0], kind) }).holes(0))
+	}
+	print := v
+	print.Scopes = 0
+	assert.True(t, ruleOf(print, 0, nil, plan, steps(nil)).every)
 	for name, r := range map[string]askRule{
 		"a safety hook":               ruleOf(v, 1, nil, plan, steps(nil)),
 		"a guarded source":            ruleOf(v, 0, []common.Address{testHook}, plan, steps(nil)),
@@ -579,6 +917,9 @@ func TestWhereAllSizesAreAsked(t *testing.T) {
 		"no lender":                   ruleOf(v, 0, nil, nil, nil),
 		"a pool that names no steps":  ruleOf(v, 0, nil, plan, nil),
 		"a lender that can't be read": ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) { sr.incomplete[0] = true })),
+		"a lender of a kind not known": ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) {
+			sr.kinds[0] = append(sr.kinds[0], 40)
+		})),
 		"a least loan": ruleOf(v, 0, nil, plan, steps(func(sr *stepRead) {
 			sr.kinds[1] = append(sr.kinds[1], lenderMoolah)
 		})),

@@ -190,7 +190,7 @@ func msCalls(n *node) int {
 // On BNB Chain a /state answer's slot is its block number, and names no second: the target block, the head's next, is
 // at the head's milliseconds (the node's milliTimestamp) plus one 450 ms block. The refresh samples the door there,
 // at that block's second, and a second later too, a block that comes late, each size keeping its lower output. The
-// state holds the target block's time in ms, and route finding quotes it for ten seconds more, less 100 ms (BNB Chain's
+// state holds the target block's time in ms, and route finding quotes it for fifteen seconds more, less 100 ms (BNB Chain's
 // allowance): a route search works on a state some seconds old, by when BNB Chain is many blocks on.
 func TestBNBSamplesTheTargetBlockAtTheHeadsMillisecondsPlusOneBlock(t *testing.T) {
 	chain := bnbChain()
@@ -219,8 +219,8 @@ func TestBNBSamplesTheTargetBlockAtTheHeadsMillisecondsPlusOneBlock(t *testing.T
 	assert.Equal(t, uint64(100_000_000), e.TipCapWei)
 	sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: got, Opts: pool.FactoryOpts{StaleCheck: true}})
 	require.NoError(t, err)
-	assert.True(t, sim.validAtMs(targetMs+9_900), "ten seconds past the target block, less the allowance")
-	assert.False(t, sim.validAtMs(targetMs+9_901))
+	assert.True(t, sim.validAtMs(targetMs+14_900), "fifteen seconds past the target block, less the allowance")
+	assert.False(t, sim.validAtMs(targetMs+14_901))
 
 	seconds := map[uint64]int{}
 	for _, q := range quotesAfter(n, before) {
@@ -640,38 +640,6 @@ func TestBNBDefaultTipCapFloor(t *testing.T) {
 	assert.True(t, e.Idle)
 }
 
-// On BNB Chain a second is two blocks and more: a state that is not idle, quoted or waiting on its next block's
-// update, is asked for at once, and an idle one idleRefreshEvery on, as on Ethereum, where a state that is not idle is
-// asked for a second on.
-func TestBNBAsksForAStateThatIsNotIdleAtOnce(t *testing.T) {
-	chain := bnbChain()
-	now := uint64(time.Now().Unix())
-	n := bnbNode(t, chain, 1234, now*1000+100, true, nil)
-	st := newStateServer(t)
-	st.set(1235, 1235, map[common.Address]*big.Int{testCellA: deskSlot0(1235, false)})
-	cfg := bnbConfig(st.URL)
-	p := ethListed(t, n, cfg)
-
-	quoted, next := ethRead(t, n, cfg, p, now)
-	require.NotEmpty(t, extraOf(t, quoted).Ladders[0])
-	assert.Equal(t, int64(now), next, "a quoted state")
-
-	st.set(1235, 1235, nil)
-	waiting, next := ethRead(t, n, cfg, p, now)
-	e := extraOf(t, waiting)
-	require.Empty(t, e.Ladders[0], "no update for the head's next block")
-	require.False(t, e.Idle)
-	assert.Equal(t, int64(now), next, "a state waiting on its update")
-
-	eth := ethTracker(t, n, ethConfig(st.URL), time.Unix(int64(now), 0))
-	assert.Equal(t, int64(now+1), eth.NextUpdateAt(waiting), "Ethereum: a second on")
-
-	cfg.ApprovedDesks = nil
-	idle, next := ethRead(t, n, cfg, p, now)
-	require.True(t, extraOf(t, idle).Idle)
-	assert.Equal(t, int64(now)+int64(idleRefreshEvery/time.Second), next, "an idle state")
-}
-
 // pammAPI is 48club's subscription serving a frame for each of its blocks: the desk's quote word for it.
 type pammAPI struct{ blocks []uint64 }
 
@@ -769,11 +737,10 @@ func TestBNBCapZeroIsNoCap(t *testing.T) {
 	assert.Zero(t, e.TipCapWei)
 
 	st.set(1235, 1235, nil)
-	waiting, next := ethRead(t, n, cfg, p, now)
+	waiting := ethRead(t, n, cfg, p, now)
 	e = extraOf(t, waiting)
 	require.Empty(t, e.Ladders[0], "no update for the head's next block")
 	assert.False(t, e.Idle, "waiting for its update, not idle")
-	assert.Equal(t, int64(now), next)
 }
 
 // BNB Chain's /state fetch waits 100 ms for the other urls once one answer holds an account, where Ethereum's waits
@@ -920,12 +887,12 @@ func TestBNBHeadMillisecondsOutsideItsSecondAreNotRead(t *testing.T) {
 }
 
 // A route search works on a state some seconds old, by when BNB Chain is many blocks on: the state read at a head is
-// quoted for the ten seconds after it, though its own block came 450 ms after the head, and no longer.
+// quoted for the fifteen seconds after it, though its own block came 450 ms after the head, and no longer.
 func TestBNBQuotesAStateSecondsOld(t *testing.T) {
 	for _, c := range []struct {
 		ageMs  uint64
 		quoted bool
-	}{{500, true}, {2_100, true}, {4_000, true}, {7_300, true}, {11_000, false}} {
+	}{{500, true}, {2_100, true}, {4_000, true}, {7_300, true}, {12_000, true}, {16_000, false}} {
 		headMs := uint64(time.Now().UnixMilli()) - c.ageMs
 		n := bnbNode(t, bnbChain(), 1234, headMs, true, nil)
 		st := newStateServer(t)

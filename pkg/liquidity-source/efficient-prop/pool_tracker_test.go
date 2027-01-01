@@ -1054,6 +1054,31 @@ func TestTrackerReadsTheBindingOnEveryRefresh(t *testing.T) {
 	assert.NotEmpty(t, extraOf(t, p).Ladders[0], "rebound to the approved source")
 }
 
+// A source's entry is kept once two reads entrySettled apart answered it, with no other answer between them. One answered
+// once and then left unread for that long is read again, so an entry the chain took back stands for no longer than its
+// next read.
+func TestASourcesEntryIsKeptOnceTwoReadsAgree(t *testing.T) {
+	ch, n := printListing(t, 0, 8_000)
+	r := newStandRig(t, ch, n)
+	right, other := ch.sources[1], ch.sources[2]
+	read := func(later time.Duration, entry *big.Int) []Point {
+		n.mu.Lock()
+		ch.sources[1] = entry
+		n.mu.Unlock()
+		e, _, _ := r.refresh(later)
+		return e.Ladders[0]
+	}
+	require.Empty(t, read(0, other), "an entry not approved")
+	assert.NotEmpty(t, read(entrySettled+time.Minute, right), "read once, then again")
+	assert.Empty(t, read(time.Minute, new(big.Int)), "no entry")
+	assert.Empty(t, read(entrySettled, new(big.Int)), "none yet")
+	assert.NotEmpty(t, read(time.Second, right), "that there is none is never kept")
+	assert.Empty(t, read(time.Second, other), "none between two reads that agree")
+	assert.NotEmpty(t, read(time.Second, right))
+	assert.NotEmpty(t, read(entrySettled, right))
+	assert.NotEmpty(t, read(time.Second, other), "kept")
+}
+
 // A node gone wrong may name a block far ahead at a time far ahead, whose state would stand until maxAge past that time.
 // A state stands over an older block only where its time is no further ahead than a slot and maxAge: a builder chain's
 // target block is up to a slot ahead.
@@ -1123,7 +1148,7 @@ func TestTrackerKeepsANewerStateOverAnOlderBlock(t *testing.T) {
 }
 
 // A listing the front retired never fills again: its state keeps the time of the last block it was live in, by which the
-// service archives a pool that is done, and its refreshes stay idleRefreshEvery apart. Every other listing not quoted,
+// service archives a pool that is done, so it stops moving. Every other listing not quoted,
 // its pool paused or its desk not approved, takes its block's time as a quoted one does.
 func TestTrackerRenewsTheTimeOfALiveListingAlone(t *testing.T) {
 	for _, c := range []struct {
@@ -1157,7 +1182,6 @@ func TestTrackerRenewsTheTimeOfALiveListingAlone(t *testing.T) {
 		}
 		unserved(t, p, c.name)
 		assert.Equal(t, live, p.Timestamp, c.name)
-		assert.Equal(t, now.Unix()+int64(idleRefreshEvery/time.Second), tr.NextUpdateAt(p), c.name)
 	}
 }
 

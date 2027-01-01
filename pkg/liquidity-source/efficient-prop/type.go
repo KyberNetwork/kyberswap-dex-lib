@@ -1,9 +1,12 @@
 package efficientprop
 
 import (
+	"math"
 	"time"
 
+	"github.com/goccy/go-json"
 	"github.com/holiman/uint256"
+	"github.com/samber/lo"
 )
 
 // StaticExtra is a listing door's immutable routing data. The pool's address is the door itself.
@@ -47,17 +50,19 @@ type Extra struct {
 	// allowance (validAt). On a front read at the head both are zero.
 	ValidUntilMs uint64 `json:"validUntilMs,omitempty"`
 	AllowanceMs  uint64 `json:"allowanceMs,omitempty"`
+	// StaleMostMs, beside ValidUntilMs, is the most of the state's age past staleLeniency that cuts its quotes, ms: how
+	// long the cut takes to reach what the listing's price moves (staleMost). Nil bounds nothing.
+	StaleMostMs *uint64 `json:"staleMostMs,omitempty"`
 	// Idle is whether the listing is not quoted for a reason no new block lifts (its desk not approved, its tip cap,
-	// its pool or its pair's kind, not live): its refresh is asked for less often (NextUpdateAt).
+	// its pool or its pair's kind, not live).
 	Idle bool `json:"idle,omitempty"`
+	// ReadAt is the unix second of the last refresh, one that found the state standing included: the next is taken to
+	// be as far off as this one was from the last, so its head read asks the sizes that will be due then.
+	ReadAt int64 `json:"readAt,omitempty"`
 	// Builder is whether the listing's front is read through /state (Config's Front.Titan, a builder chain's): its
 	// ladders are sampled in the answer's target block, and the next where it carries, its Allowance is 0 (the
-	// allowance is AllowanceMs), and its refresh is counted from ReadAt (NextUpdateAt).
+	// allowance is AllowanceMs).
 	Builder bool `json:"builder,omitempty"`
-	// ReadAt is the wall clock's unix second the state was last read, or found standing, at. Its block's time is
-	// another: on a front read through /state (Builder) a target block's, ahead of the read by up to a slot; on any
-	// other the head's, behind it where the chain has made no block since or the node is behind.
-	ReadAt int64 `json:"readAt,omitempty"`
 	// Gas is each direction's gas, as its tracker decided it; on a listing with a credit mode Credit's stands in its
 	// place. A state with a ladder and no Gas is refused.
 	Gas *[2]int64 `json:"gas,omitempty"`
@@ -67,12 +72,14 @@ type Extra struct {
 	// FeeDoor, where set, is the listing's verified PropAMMFeeDoor as observed at the refresh block.
 	// Empty when no fee door exists for this listing or FeeDoorFactory is unset, routing directly to the front.
 	FeeDoor string `json:"feeDoor,omitempty"`
-	// Head names what the head answered of the listing when every size was last read, FullAt is that second and Payers names
-	// how the ends of the ladders' runs were paid. While the head answers the same a refresh reads those ends alone, for
-	// stillFor (Extra.agrees). Empty where it doesn't: on a front read through /state, or where a few sizes don't answer for
-	// the others (askRule), or another full read would still find sizes this one didn't (Extra.settled).
-	Head   string `json:"head,omitempty"`
+	// FullAt is the unix second every size was last asked for its quote, 0 where another read of all would still find
+	// sizes this one didn't (Extra.settled). For fullEvery from then on a few answer for the others where Few is set
+	// (pinned.stands). Head names what the head answered of the listing at the last read, and Payers how the ends of the
+	// ladders' runs were paid: while the head answers the same, a refresh reads those ends alone (Extra.agrees). Empty on a
+	// front read through /state. All are empty where a few sizes never answer for the others (askRule).
 	FullAt int64  `json:"fullAt,omitempty"`
+	Few    bool   `json:"few,omitempty"`
+	Head   string `json:"head,omitempty"`
 	Payers string `json:"payers,omitempty"`
 }
 
@@ -113,6 +120,40 @@ func (e Extra) validAt(now uint64) bool {
 		return now+e.AllowanceMs <= e.ValidUntilMs+uint64(maxAge/time.Millisecond)
 	}
 	return now/1000+e.Allowance <= e.ValidUntil
+}
+
+// staleMost is the StaleMostMs of e, read behind the state held (JSON): the age whose cut is as much as either
+// direction's price at its least size moved since, but not under held's own, which fades with the time between the two
+// target blocks (staleMostFade). So the cut stays whole on a pair that moves fast and goes on one whose price stands. It
+// is maxAge, which cuts as no bound does, where held has none or no price to compare.
+func (e Extra) staleMost(held string) *uint64 {
+	const most = uint64(maxAge / time.Millisecond)
+	var last Extra
+	if held != "" {
+		_ = json.Unmarshal([]byte(held), &last)
+	}
+	bound := most
+	if last.StaleMostMs != nil {
+		passed := max(e.ValidUntilMs, last.ValidUntilMs) - last.ValidUntilMs
+		bound = *last.StaleMostMs * staleMostFade / (staleMostFade + passed)
+	}
+	price := func(p Point) float64 { return p[1].Float64() / p[0].Float64() }
+	was := last.ladders()
+	for dir, l := range e.ladders() {
+		if len(l) == 0 {
+			continue
+		}
+		if len(was[dir]) == 0 {
+			return lo.ToPtr(most)
+		}
+		moved := math.Abs(price(l[0])/price(was[dir][0]) - 1)
+		if moved *= staleCutDiv / staleCutNum; !(moved < float64(most)) {
+			return lo.ToPtr(most)
+		}
+		bound = max(bound, uint64(moved))
+	}
+	bound = max(bound, staleMostLeast)
+	return &bound
 }
 
 // standsAt is whether the state holds a ladder route finding quotes at unix millisecond now.

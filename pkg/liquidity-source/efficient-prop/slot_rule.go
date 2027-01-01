@@ -38,6 +38,19 @@ func standing(w common.Hash) uint64 {
 	return bits(n, quoteVersionLo, quoteVersionBits)<<quoteMakerMsBits | bits(n, quoteMakerMsLo, quoteMakerMsBits)
 }
 
+// renewedBits are the bits of a quote word that a maker's renewal of the same price changes: its version and its time.
+var renewedBits = func() *big.Int {
+	field := func(lo, n uint) *big.Int {
+		m := new(big.Int).Lsh(big.NewInt(1), n)
+		return m.Lsh(m.Sub(m, big.NewInt(1)), lo)
+	}
+	return field(quoteVersionLo, quoteVersionBits).Or(field(quoteVersionLo, quoteVersionBits),
+		field(quoteMakerMsLo, quoteMakerMsBits))
+}()
+
+// makerMs is a quote word's maker time, ms.
+func makerMs(w common.Hash) uint64 { return bits(w.Big(), quoteMakerMsLo, quoteMakerMsBits) }
+
 // binding is where a listing sits in its front: its id and, from its doorView, the desk it is bound to (0: none) and
 // its pair slot in that desk's contract.
 type binding struct {
