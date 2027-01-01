@@ -517,7 +517,11 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 		_ = json.Unmarshal([]byte(p.Extra), &last)
 	}
 	always := rule.every
-	rule.every = always || last.due(t.now().Unix())
+	// a head's first price waits for no read of every size that fell due since the head before: the next refresh of the
+	// same head is owed it (pricedOut.stands), and where a head has no second refresh, the head after a block over time
+	fallsDue, most := last.due(t.now().Unix()), fullEvery+time.Duration(t.cfg.clock().blockMs)*time.Millisecond
+	owed := h.first && !always && last.Few && fallsDue && t.now().Unix()-last.FullAt < int64(most/time.Second)
+	rule.every = always || fallsDue && !owed
 	still := !whole && last.Head != "" && last.Head == h.sum && last.recent(t.now().Unix())
 	var first, later asks
 	var ask *askInputs
@@ -774,6 +778,9 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 			}
 			extra.ValidUntilMs = w.targetMs
 		}
+		if builder {
+			extra.StaleMostMs = extra.staleMost(p.Extra)
+		}
 	}
 
 	// on a front read at the head (a storage build) a tip cap of 0 stands no word, so its listing quotes nothing until
@@ -808,8 +815,16 @@ func (t *PoolTracker) refresh(ctx context.Context, p entity.Pool, params pool.Ge
 	// left out an answer of the pool or the front, which the next refresh asks for anew
 	if builder && h.ce != nil {
 		if approved, err := t.deskApproved(ctx, f, v.Desk); err == nil && (extra.Idle || poolKnown && h.rungs.ok) {
-			h.ce.setPriced(h.key, &pricedOut{extra: p.Extra, reserves: slices.Clone(p.Reserves),
-				blockNumber: p.BlockNumber, timestamp: p.Timestamp, desk: v.Desk, approved: approved})
+			out := &pricedOut{word: h.word, renews: renewable(v, extra.ladders()), extra: p.Extra,
+				reserves: slices.Clone(p.Reserves), blockNumber: p.BlockNumber, timestamp: p.Timestamp, desk: v.Desk,
+				approved: approved}
+			if quoted && rule.few {
+				out.fullAt, out.owed = max(extra.FullAt, 1), owed && !rule.every
+				if extra.Few {
+					out.fullAt += int64(fullEvery / time.Second)
+				}
+			}
+			h.ce.setPriced(h.key, out)
 		}
 		// the sizes the next refresh will ask on this state, where it is quoted: its head read asks them ahead. Where
 		// its answer covered it and a gate refused it, the next refresh asks nothing ahead, as a refresh of a listing a

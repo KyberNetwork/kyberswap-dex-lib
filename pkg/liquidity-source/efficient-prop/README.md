@@ -222,7 +222,10 @@ that block:
   With `StaleCheck` off, no age gate applies.
 - **Stale cut.** On a front read through `/state`, a quote is whole for 4.5 s past its state's target block (a refresh
   interval and a `/state` read), then cut linearly by 0.55 bps a second, at most 5.25 bps on Ethereum and 5.75 on
-  BNB Chain. The age is taken as the simulator is built. With `StaleCheck` off nothing is cut.
+  BNB Chain. The age is taken as the simulator is built. With `StaleCheck` off nothing is cut. The cut stops at as much
+  as the listing's own price moves (`staleMostMs`): the larger of its last step between two refreshes and the bound
+  before, which fades by a quarter in 12 s. So it stays whole on a pair that moves fast, is smaller on one that moves
+  less, and is close to nothing on one that stands.
 
 ## Refresh
 
@@ -257,6 +260,7 @@ that block:
   | a tracker's first refresh (6 calls where the listing and its word carry) | 5 | 7 |
   | a new head no answer covers yet | 1 | 3 |
   | the same head, a new word of the listing's | 1 | 0 |
+  | the same head, the listing's price renewed: a word with a later time or another version alone, until every size is due its quote (below) | 0 | 0 |
   | the same head, the same word | 0 | 0 |
 
   On BNB Chain the window also samples the second after the target block's, and the millisecond precompile is one more
@@ -275,9 +279,10 @@ that block:
   last, as no word says what a lender holds. What the others pay is the front's plan of them, the maker's price without
   the pool, which is asked at every size. Every size is asked for its quote in the same block where the door names
   another amount than the plan or refuses all that it was asked, or where a run ends at another size than it did; at the
-  first refresh 10 s on, at every refresh until one finds what the last one did; and on a listing that reads a print. With
-  two lenders of a pair, a size that the second alone gives, past one that the pool refuses, can so be found 10 s and a
-  refresh interval late.
+  first refresh 10 s on (on Ethereum's /state at the next one where that is a new head's first, whose price waits for no
+  such read), at every refresh until one finds what the last one did; and on a listing that reads a print. With
+  two lenders of a pair, a size that the second alone gives, past one that the pool refuses, can so be found 10 s and two
+  refresh intervals late.
 - **Fewer where nothing moved.** While a front read at the head answers what it did, to the byte, a refresh asks the ends
   of the last ladders' runs alone, and the next size over each ladder's top, for their quote, their plan and their
   steps. The ladders stand where each of those answers as it did and is paid by the same lender. Else the refresh begins
@@ -696,8 +701,8 @@ whole-second timestamp, on Arbitrum One and Robinhood Chain), so `inclusionAllow
   `block.number` is the parent chain's, which `Multicall3` answers, so the number is `ArbSys`'s (`arbBlockNumber`),
   asked in the same multicall: either multicall serves, `Multicall3` or one that answers the chain's own number.
 - **Refresh.** The packed desk logs `DeskPush` only where its record asks and never `LaneFill`, so a post it does not
-  log is quoted at the listing's next scheduled refresh, a second after its state's block. A fill through the front's
-  entries logs the front's `PoolFill` alone, which maps to the door.
+  log is quoted at the listing's next scheduled refresh. A fill through the front's entries logs the front's `PoolFill`
+  alone, which maps to the door.
 - **Tip cap.** A listing whose tip cap is 0 fills nothing on this build, so with no ladder it is idle.
 - **Short words.** A word's end counts in whole seconds, one of them kept for the fill to land: one posted in second M
   that lives L seconds is quoted through second M + L - 2. A word of 2 s is hardly quoted at all: give it 5 s or more.

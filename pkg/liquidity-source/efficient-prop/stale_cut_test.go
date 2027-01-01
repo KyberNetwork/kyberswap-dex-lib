@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,10 +18,16 @@ import (
 // staleSim is the fixture pool read through /state, its target block age ago.
 func staleSim(t *testing.T, age time.Duration, staleCheck bool) *PoolSimulator {
 	t.Helper()
+	return staleSimOf(t, age, staleCheck, nil)
+}
+
+// staleSimOf is staleSim, its state's bound on the age that cuts it (Extra.StaleMostMs) at most.
+func staleSimOf(t *testing.T, age time.Duration, staleCheck bool, most *uint64) *PoolSimulator {
+	t.Helper()
 	p := loadFixturePool(t)
 	var e Extra
 	require.NoError(t, json.Unmarshal([]byte(p.Extra), &e))
-	e.Builder, e.ValidUntilMs = true, uint64(time.Now().Add(-age).UnixMilli())
+	e.Builder, e.ValidUntilMs, e.StaleMostMs = true, uint64(time.Now().Add(-age).UnixMilli()), most
 	b, err := json.Marshal(e)
 	require.NoError(t, err)
 	p.Extra, p.Timestamp = string(b), time.Now().Add(-age).Unix()+1
@@ -50,4 +58,101 @@ func TestStaleCut(t *testing.T) {
 		assert.InDelta(t, bps(want), got, bps(0.1), age) // and the test's own run time
 	}
 	testutil.TestCalcAmountIn(t, staleSim(t, 8*time.Second, true), 16)
+}
+
+// The cut stops at the state's bound: at 0 a quote is whole to the state's end, at 2 s it loses 1.1 bps at most. A bound
+// past the state's age, or none, leaves the cut as it is.
+func TestStaleCutStopsAtItsBound(t *testing.T) {
+	t.Parallel()
+	full := staleOut(t, staleSim(t, 0, true))
+	bps := func(x float64) float64 { f, _ := full.Float64(); return f * x / 1e4 }
+	for _, c := range []struct {
+		most uint64
+		want float64
+	}{{0, 0}, {2000, 1.105}, {60_000, 5.195}} {
+		sim := staleSimOf(t, 13900*time.Millisecond, true, &c.most)
+		got, _ := new(big.Int).Sub(full, staleOut(t, sim)).Float64()
+		assert.InDelta(t, bps(c.want), got, bps(0.1), c.most)
+	}
+}
+
+// The bound fades with the time between two target blocks, so as fast on a chain of 450 ms blocks as on one of 12 s. A
+// state for the same block or an earlier one, and one behind a state without a bound, keep it whole.
+func TestStaleMostFadesWithTime(t *testing.T) {
+	t.Parallel()
+	ladders := [2][]Point{{{uint256.NewInt(1e6), uint256.NewInt(2e6)}}, {{uint256.NewInt(2e6), uint256.NewInt(1e6)}}}
+	const target = uint64(1_798_750_000_000)
+	most := uint64(maxAge / time.Millisecond)
+	after := func(held *uint64, passed int64) uint64 {
+		last, err := json.Marshal(Extra{Builder: true, Ladders: ladders, ValidUntilMs: target, StaleMostMs: held})
+		require.NoError(t, err)
+		got := Extra{Builder: true, Ladders: ladders, ValidUntilMs: uint64(int64(target) + passed)}.staleMost(string(last))
+		require.NotNil(t, got)
+		return *got
+	}
+	held := uint64(8000)
+	assert.Equal(t, uint64(6000), after(&held, 12_000), "a block of Ethereum")
+	assert.Equal(t, uint64(7901), after(&held, 450), "a block of BNB Chain")
+	assert.Equal(t, held, after(&held, 0), "the same block")
+	assert.Equal(t, held, after(&held, -12_000), "an earlier block")
+	assert.Equal(t, most, after(nil, 12_000), "a state without a bound")
+	bound := held
+	for range 27 { // 12.15 s of 450 ms blocks
+		bound = after(&bound, 450)
+	}
+	assert.InDelta(t, 6000, bound, 300, "27 blocks of BNB Chain are one of Ethereum")
+}
+
+// A state's bound follows its listing's price: the first state is bounded by nothing below its life, each block at which
+// the price stands leaves three quarters of the bound, a refresh in the same block all of it, and a price that moves
+// raises it to the age whose cut is as much as the move.
+func TestBuilderBoundsTheCutByThePricesMoves(t *testing.T) {
+	r := newHeadRig(t)
+	block, price := uint64(1234), uint(0)
+	write := func() uint64 {
+		price++
+		w := quoteWordAt(block+1, 0, false, false)
+		w.SetBit(w, int(100+price%20), 1)
+		r.st.setEntries(slotAfter(r.n.time), block+1, map[string]stateEntry{"a": {
+			cellOf(7): {quoteKey(0): common.BigToHash(w)}, create3Child(testFront, printIDs[0]): printSlots}})
+		r.refresh()
+		e := extraOf(t, r.p)
+		require.NotEmpty(t, e.ladders()[0])
+		require.NotEmpty(t, e.ladders()[1])
+		require.NotNil(t, e.StaleMostMs)
+		return *e.StaleMostMs
+	}
+	next := func() uint64 {
+		block++
+		r.n.mu.Lock()
+		r.n.block, r.n.time = block, r.n.time+slotSeconds
+		r.n.mu.Unlock()
+		r.now = r.now.Add(slotSeconds * time.Second)
+		return write()
+	}
+	move := func(num int64) {
+		r.n.mu.Lock()
+		defer r.n.mu.Unlock()
+		for i := range r.chain.listings[1].sides[0].rungs {
+			rung := &r.chain.listings[1].sides[0].rungs[i]
+			rung.num, rung.den = rung.num*num, rung.den*10_000
+		}
+	}
+
+	most := uint64(maxAge / time.Millisecond)
+	assert.Equal(t, most, write(), "the first state")
+	bound := most
+	for range 30 {
+		bound = bound * 3 / 4
+		require.Equal(t, bound, next(), "a price that stands")
+	}
+	assert.Less(t, bound, uint64(10))
+
+	move(9_999)
+	moved := write()
+	assert.InDelta(t, 1810, moved, 40, "1 bp, in the same block")
+	assert.Equal(t, moved, write(), "the same block again")
+	assert.Equal(t, moved*3/4, next(), "a block later")
+	move(10_050)
+	assert.Equal(t, most, next(), "50 bps are more than a state's life takes off")
 }

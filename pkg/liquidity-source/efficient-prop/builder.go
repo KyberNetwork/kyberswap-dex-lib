@@ -758,11 +758,14 @@ type headRead struct {
 	stepCapViews [2][]byte
 	// bounds is where the first of two lender steps ends in each direction (stepBounds)
 	bounds [2]*big.Int
-	// ce is the listing's cache entry at the head the refresh read (nil: none), key the bytes of its override, and held
-	// what was priced under both before: the refresh then reads nothing more
-	ce   *headEntry
-	key  string
-	held *pricedOut
+	// ce is the listing's cache entry at the head the refresh read (nil: none), first whether nothing was priced at that
+	// head yet, key and word its override (pricedKey), and held what was priced under them before: the refresh then reads
+	// nothing more
+	ce    *headEntry
+	first bool
+	key   string
+	word  common.Hash
+	held  *pricedOut
 	// targetMs is the time of the answer's target block, ms, where the read is ahead (0: none): its beacon slot's
 	// second on Ethereum, the head's milliseconds plus one block on a chain with no beacon slot
 	targetMs uint64
@@ -1046,8 +1049,10 @@ func (t *PoolTracker) readBuilderHead(ctx context.Context, f *Front, p entity.Po
 	}
 
 	// the same head under the same override: what the refresh priced then stands
-	h.key = overrideKey(o)
-	if held := ce.getPriced(h.key); held != nil && !skipHeld {
+	h.key, h.word = pricedKey(o, hp.slots)
+	held, priced := ce.getPriced(h.key)
+	h.first = ce != nil && !priced
+	if !skipHeld && held.stands(h.word, hp.targetMs, t.now().Unix()) {
 		h.held = held
 		return h, o, false, nil
 	}
