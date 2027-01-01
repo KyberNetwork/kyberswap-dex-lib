@@ -1,0 +1,15 @@
+[
+{"type":"function","name":"getTotalPooledEther","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"totalValueInLp","stateMutability":"view","inputs":[],"outputs":[{"type":"uint128"}]},
+{"type":"function","name":"totalShares","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"rateLimiter","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
+{"type":"function","name":"consumable","stateMutability":"view","inputs":[{"name":"id","type":"bytes32"}],"outputs":[{"type":"uint64"}]},
+{"type":"function","name":"paused","stateMutability":"view","inputs":[],"outputs":[{"type":"bool"}]},
+{"type":"function","name":"pausedUntil","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"isStopped","stateMutability":"view","inputs":[],"outputs":[{"type":"bool"}]},
+{"type":"function","name":"getTotalShares","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"getExternalEther","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"getExternalShares","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"sharesOf","stateMutability":"view","inputs":[{"name":"account","type":"address"}],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"latestRoundData","stateMutability":"view","inputs":[],"outputs":[{"name":"roundId","type":"uint80"},{"name":"answer","type":"int256"},{"name":"startedAt","type":"uint256"},{"name":"updatedAt","type":"uint256"},{"name":"answeredInRound","type":"uint80"}]}
+]

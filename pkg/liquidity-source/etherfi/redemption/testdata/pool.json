@@ -1,0 +1,32 @@
+{
+ "address": "0xdadef1ffbfeaab4f68a9fd181395f68b4e4e7ae0",
+ "exchange": "etherfi-redemption",
+ "type": "etherfi-redemption",
+ "timestamp": 1798643017,
+ "reserves": [
+  "18770000000000000000000",
+  "16883223515772156828557",
+  "18770000000000000000000",
+  "0"
+ ],
+ "tokens": [
+  {
+   "address": "0x35fa164735182de50811e8e2e824cfb9b6118ac2",
+   "swappable": true
+  },
+  {
+   "address": "0xcd5fe23c85820f7b72d0926fc9b05b43e359b7ee",
+   "swappable": true
+  },
+  {
+   "address": "0xae7ab96520de3a18e5e111b5eaab095312d7fe84",
+   "swappable": true
+  },
+  {
+   "address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+   "swappable": true
+  }
+ ],
+ "extra": "{\"totalPooledEther\":\"2342211645290381907066442\",\"totalValueInLp\":\"187745733403503643463\",\"totalShares\":\"2106770523637824695394363\",\"stEthInternalEther\":\"9629046835716339534630132\",\"stEthInternalShares\":\"7682500952269360459692013\",\"restakerStEthShares\":\"400485485934010296799182\",\"burnLimit\":25000000000000,\"outputs\":[{\"bucket\":2000000000,\"feeBps\":30,\"splitBps\":1000,\"watermarkBps\":100},{\"bucket\":18770000000,\"feeBps\":10,\"splitBps\":1000,\"watermarkBps\":0}],\"paused\":false,\"pausedUntil\":0,\"lpPaused\":false,\"lpPausedUntil\":0,\"stEthPaused\":false,\"stEthPausedUntil\":0,\"weEthPaused\":false,\"weEthPausedUntil\":0,\"priceAnswer\":\"999852281993069200\",\"priceUpdatedAt\":1798561139,\"stalePriceWindow\":90000,\"maxPriceThreshold\":\"10000000000000000\"}",
+ "blockNumber": 26743887
+}

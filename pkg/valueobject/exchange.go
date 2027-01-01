@@ -127,6 +127,7 @@ const (
 	ExchangeEtherexV2                   = "etherex-v2"
 	ExchangeEtherFieBTC                 = "etherfi-ebtc"
 	ExchangeEtherfiEETH                 = "etherfi-eeth"
+	ExchangeEtherfiRedemption           = "etherfi-redemption"
 	ExchangeEtherfiLiquid               = "etherfi-liquid"
 	ExchangeEfraProp                    = "efra-prop"
 	ExchangeRhammProp                   = "rhamm-prop"

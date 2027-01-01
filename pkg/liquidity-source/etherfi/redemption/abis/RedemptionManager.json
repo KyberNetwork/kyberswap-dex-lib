@@ -1,0 +1,13 @@
+[
+{"type":"function","name":"eEth","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
+{"type":"function","name":"weEth","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
+{"type":"function","name":"lido","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
+{"type":"function","name":"liquidityPool","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
+{"type":"function","name":"etherFiRestaker","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
+{"type":"function","name":"stEthPriceFeed","stateMutability":"view","inputs":[],"outputs":[{"type":"address"}]},
+{"type":"function","name":"stalePriceWindow","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"maxPriceThreshold","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"paused","stateMutability":"view","inputs":[],"outputs":[{"type":"bool"}]},
+{"type":"function","name":"pausedUntil","stateMutability":"view","inputs":[],"outputs":[{"type":"uint256"}]},
+{"type":"function","name":"tokenToRedemptionInfo","stateMutability":"view","inputs":[{"name":"token","type":"address"}],"outputs":[{"name":"limit","type":"tuple","components":[{"name":"capacity","type":"uint64"},{"name":"remaining","type":"uint64"},{"name":"lastRefill","type":"uint64"},{"name":"refillRate","type":"uint64"}]},{"name":"exitFeeSplitToTreasuryInBps","type":"uint16"},{"name":"exitFeeInBps","type":"uint16"},{"name":"lowWatermarkInBpsOfTvl","type":"uint16"}]}
+]
