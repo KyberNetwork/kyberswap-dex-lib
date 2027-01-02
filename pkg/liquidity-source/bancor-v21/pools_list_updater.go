@@ -57,19 +57,18 @@ func (u *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		Info("Finished getting new innerPools")
 
 	onePool := entity.Pool{
-		Address:      u.config.BancorNetworkAddress,
-		ReserveUsd:   0,
-		AmplifiedTvl: 0,
-		SwapFee:      0,
-		Exchange:     DexType,
-		Type:         DexType,
-		Timestamp:    time.Now().Unix(),
-		Reserves:     nil,
-		Tokens:       nil,
-		Extra:        string(extraBytes),
-		StaticExtra:  "",
-		TotalSupply:  "",
-		BlockNumber:  0,
+		Address:     u.config.BancorNetworkAddress,
+		ReserveUsd:  0,
+		SwapFee:     0,
+		Exchange:    DexType,
+		Type:        DexType,
+		Timestamp:   time.Now().Unix(),
+		Reserves:    nil,
+		Tokens:      nil,
+		Extra:       string(extraBytes),
+		StaticExtra: "",
+		TotalSupply: "",
+		BlockNumber: 0,
 	}
 	return []entity.Pool{onePool}, metadataBytes, nil
 }

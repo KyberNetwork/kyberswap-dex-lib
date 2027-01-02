@@ -17,4 +17,7 @@ const (
 
 var (
 	ErrMaxTradeSizeRatioExceeded = errors.New("max trade size ratio exceeded")
+	// ErrMissingMaxTradeSizeRatio rejects a pool stored before the tracker backfilled maxTradeSizeRatio, which
+	// every quote multiplies by; it builds again once the backfilled StaticExtra is saved.
+	ErrMissingMaxTradeSizeRatio = errors.New("missing max trade size ratio")
 )

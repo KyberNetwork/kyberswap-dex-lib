@@ -136,14 +136,13 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 		}
 
 		var newPool = entity.Pool{
-			Address:      p.ID,
-			ReserveUsd:   0,
-			AmplifiedTvl: 0,
-			Exchange:     d.config.DexID,
-			Type:         DexTypeAlgebraV1,
-			Timestamp:    createdAtTimestamp,
-			Reserves:     reserves,
-			Tokens:       tokens,
+			Address:    p.ID,
+			ReserveUsd: 0,
+			Exchange:   d.config.DexID,
+			Type:       DexTypeAlgebraV1,
+			Timestamp:  createdAtTimestamp,
+			Reserves:   reserves,
+			Tokens:     tokens,
 		}
 
 		pools = append(pools, newPool)

@@ -40,19 +40,18 @@ func ClonePoolTokens(poolTokens []*PoolToken) []*PoolToken {
 }
 
 type Pool struct {
-	Address      string       `json:"address,omitempty"`
-	ReserveUsd   float64      `json:"reserveUsd,omitempty"`
-	AmplifiedTvl float64      `json:"amplifiedTvl,omitempty"`
-	SwapFee      float64      `json:"swapFee,omitempty"`
-	Exchange     string       `json:"exchange,omitempty"`
-	Type         string       `json:"type,omitempty"`
-	Timestamp    int64        `json:"timestamp,omitempty"`
-	Reserves     PoolReserves `json:"reserves,omitempty"`
-	Tokens       []*PoolToken `json:"tokens,omitempty"`
-	Extra        string       `json:"extra,omitempty"`
-	StaticExtra  string       `json:"staticExtra,omitempty"`
-	TotalSupply  string       `json:"totalSupply,omitempty"`
-	BlockNumber  uint64       `json:"blockNumber,omitempty"`
+	Address     string       `json:"address,omitempty"`
+	ReserveUsd  float64      `json:"reserveUsd,omitempty"`
+	SwapFee     float64      `json:"swapFee,omitempty"`
+	Exchange    string       `json:"exchange,omitempty"`
+	Type        string       `json:"type,omitempty"`
+	Timestamp   int64        `json:"timestamp,omitempty"`
+	Reserves    PoolReserves `json:"reserves,omitempty"`
+	Tokens      []*PoolToken `json:"tokens,omitempty"`
+	Extra       string       `json:"extra,omitempty"`
+	StaticExtra string       `json:"staticExtra,omitempty"`
+	TotalSupply string       `json:"totalSupply,omitempty"`
+	BlockNumber uint64       `json:"blockNumber,omitempty"`
 }
 
 func (p *Pool) IsZero() bool { return len(p.Address) == 0 && len(p.Tokens) == 0 }
@@ -87,11 +86,6 @@ func (p *Pool) HasReserve(reserve string) bool {
 	return len(reserve) > 0 && reserve != "0"
 }
 
-// HasAmplifiedTvl check if the pool has amplifiedTvl or not
-func (p *Pool) HasAmplifiedTvl() bool {
-	return p.AmplifiedTvl > 0
-}
-
 func (p *Pool) Clear() {
 	p.Type = ""
 	if p.Reserves != nil {
@@ -118,7 +112,6 @@ func (p *Pool) Clear() {
 	p.ReserveUsd = 0
 	p.Timestamp = 0
 	p.SwapFee = 0
-	p.AmplifiedTvl = 0
 	p.TotalSupply = ""
 	p.BlockNumber = 0
 }

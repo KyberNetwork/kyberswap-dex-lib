@@ -154,16 +154,15 @@ func (d *PoolsListUpdater) GetNewPools(ctx context.Context, metadataBytes []byte
 
 		staticBytes, _ := json.Marshal(staticField)
 		var newPool = entity.Pool{
-			Address:      p.ID,
-			ReserveUsd:   0,
-			AmplifiedTvl: 0,
-			SwapFee:      swapFee,
-			Exchange:     d.config.DexID,
-			Type:         DexTypeElastic,
-			Timestamp:    time.Now().Unix(),
-			Reserves:     reserves,
-			Tokens:       tokens,
-			StaticExtra:  string(staticBytes),
+			Address:     p.ID,
+			ReserveUsd:  0,
+			SwapFee:     swapFee,
+			Exchange:    d.config.DexID,
+			Type:        DexTypeElastic,
+			Timestamp:   time.Now().Unix(),
+			Reserves:    reserves,
+			Tokens:      tokens,
+			StaticExtra: string(staticBytes),
 		}
 
 		pools = append(pools, newPool)

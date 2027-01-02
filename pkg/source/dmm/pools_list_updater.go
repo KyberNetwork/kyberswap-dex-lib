@@ -156,14 +156,13 @@ func (d *PoolsListUpdater) processBatch(ctx context.Context, poolAddresses []com
 		}
 
 		var newPool = entity.Pool{
-			Address:      p,
-			ReserveUsd:   0,
-			AmplifiedTvl: 0,
-			Exchange:     d.config.DexID,
-			Type:         DexTypeDMM,
-			Timestamp:    time.Now().Unix(),
-			Reserves:     []string{zeroString, zeroString},
-			Tokens:       []*entity.PoolToken{&token0, &token1},
+			Address:    p,
+			ReserveUsd: 0,
+			Exchange:   d.config.DexID,
+			Type:       DexTypeDMM,
+			Timestamp:  time.Now().Unix(),
+			Reserves:   []string{zeroString, zeroString},
+			Tokens:     []*entity.PoolToken{&token0, &token1},
 		}
 
 		pools = append(pools, newPool)

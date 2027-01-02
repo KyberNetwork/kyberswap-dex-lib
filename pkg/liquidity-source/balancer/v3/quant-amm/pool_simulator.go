@@ -29,6 +29,9 @@ func NewPoolSimulator(params pool.FactoryParams) (*base.PoolSimulator, error) {
 	if err := json.Unmarshal([]byte(entityPool.StaticExtra), &staticExtra); err != nil {
 		return nil, err
 	}
+	if staticExtra.MaxTradeSizeRatio == nil {
+		return nil, ErrMissingMaxTradeSizeRatio
+	}
 
 	return base.NewPoolSimulator(params, extra.Extra, staticExtra.StaticExtra, &PoolSimulator{
 		weights:           extra.Weights,

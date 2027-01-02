@@ -3,6 +3,7 @@ package entity
 import (
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -16,14 +17,13 @@ func TestPool_GetLpToken(t *testing.T) {
 		{
 			name: "it should return pool's address when static extra has no LpToken",
 			pool: Pool{
-				Address:      "address1",
-				ReserveUsd:   100,
-				AmplifiedTvl: 100,
-				SwapFee:      0.3,
-				Exchange:     "",
-				Type:         "uni",
-				Timestamp:    12345,
-				Reserves:     []string{"111111", "222222"},
+				Address:    "address1",
+				ReserveUsd: 100,
+				SwapFee:    0.3,
+				Exchange:   "",
+				Type:       "uni",
+				Timestamp:  12345,
+				Reserves:   []string{"111111", "222222"},
 				Tokens: []*PoolToken{
 					{
 						Address:   "poolTokenAddress1",
@@ -47,14 +47,13 @@ func TestPool_GetLpToken(t *testing.T) {
 		{
 			name: "it should return LpToken inside static extra in lowercase when it exists",
 			pool: Pool{
-				Address:      "address1",
-				ReserveUsd:   100,
-				AmplifiedTvl: 100,
-				SwapFee:      0.3,
-				Exchange:     "",
-				Type:         "uni",
-				Timestamp:    12345,
-				Reserves:     []string{},
+				Address:    "address1",
+				ReserveUsd: 100,
+				SwapFee:    0.3,
+				Exchange:   "",
+				Type:       "uni",
+				Timestamp:  12345,
+				Reserves:   []string{},
 				Tokens: []*PoolToken{
 					{
 						Address:   "poolTokenAddress1",
@@ -96,14 +95,13 @@ func TestPool_HasReserves(t *testing.T) {
 		{
 			name: "it should return true when pool's reserves are correct",
 			pool: Pool{
-				Address:      "address1",
-				ReserveUsd:   100,
-				AmplifiedTvl: 100,
-				SwapFee:      0.3,
-				Exchange:     "",
-				Type:         "uni",
-				Timestamp:    12345,
-				Reserves:     []string{"111111", "222222"},
+				Address:    "address1",
+				ReserveUsd: 100,
+				SwapFee:    0.3,
+				Exchange:   "",
+				Type:       "uni",
+				Timestamp:  12345,
+				Reserves:   []string{"111111", "222222"},
 				Tokens: []*PoolToken{
 					{
 						Address:   "poolTokenAddress1",
@@ -127,14 +125,13 @@ func TestPool_HasReserves(t *testing.T) {
 		{
 			name: "it should return false when reserves slice is empty",
 			pool: Pool{
-				Address:      "address1",
-				ReserveUsd:   100,
-				AmplifiedTvl: 100,
-				SwapFee:      0.3,
-				Exchange:     "",
-				Type:         "uni",
-				Timestamp:    12345,
-				Reserves:     []string{},
+				Address:    "address1",
+				ReserveUsd: 100,
+				SwapFee:    0.3,
+				Exchange:   "",
+				Type:       "uni",
+				Timestamp:  12345,
+				Reserves:   []string{},
 				Tokens: []*PoolToken{
 					{
 						Address:   "poolTokenAddress1",
@@ -158,14 +155,13 @@ func TestPool_HasReserves(t *testing.T) {
 		{
 			name: "it should return true when at least one reserve is not empty",
 			pool: Pool{
-				Address:      "address1",
-				ReserveUsd:   100,
-				AmplifiedTvl: 100,
-				SwapFee:      0.3,
-				Exchange:     "",
-				Type:         "uni",
-				Timestamp:    12345,
-				Reserves:     []string{"", "222222"},
+				Address:    "address1",
+				ReserveUsd: 100,
+				SwapFee:    0.3,
+				Exchange:   "",
+				Type:       "uni",
+				Timestamp:  12345,
+				Reserves:   []string{"", "222222"},
 				Tokens: []*PoolToken{
 					{
 						Address:   "poolTokenAddress1",
@@ -189,14 +185,13 @@ func TestPool_HasReserves(t *testing.T) {
 		{
 			name: "it should return true when at least one reserve is not 0",
 			pool: Pool{
-				Address:      "address1",
-				ReserveUsd:   100,
-				AmplifiedTvl: 100,
-				SwapFee:      0.3,
-				Exchange:     "",
-				Type:         "uni",
-				Timestamp:    12345,
-				Reserves:     []string{"0", "222222"},
+				Address:    "address1",
+				ReserveUsd: 100,
+				SwapFee:    0.3,
+				Exchange:   "",
+				Type:       "uni",
+				Timestamp:  12345,
+				Reserves:   []string{"0", "222222"},
 				Tokens: []*PoolToken{
 					{
 						Address:   "poolTokenAddress1",
@@ -228,82 +223,11 @@ func TestPool_HasReserves(t *testing.T) {
 	}
 }
 
-func TestPool_HasAmplifiedTvl(t *testing.T) {
+// Pools stored before AmplifiedTvl was removed still carry "amplifiedTvl": they must keep decoding.
+func TestPool_UnmarshalIgnoresRemovedAmplifiedTvl(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name           string
-		pool           Pool
-		expectedResult bool
-	}{
-		{
-			name: "it should return true when pool's AmplifiedTvl > 0",
-			pool: Pool{
-				Address:      "address1",
-				ReserveUsd:   100,
-				AmplifiedTvl: 100,
-				SwapFee:      0.3,
-				Exchange:     "",
-				Type:         "uni",
-				Timestamp:    12345,
-				Reserves:     []string{"111111", "222222"},
-				Tokens: []*PoolToken{
-					{
-						Address:   "poolTokenAddress1",
-						Symbol:    "poolTokenSymbol1",
-						Decimals:  18,
-						Swappable: true,
-					},
-					{
-						Address:   "poolTokenAddress2",
-						Symbol:    "poolTokenSymbol2",
-						Decimals:  18,
-						Swappable: true,
-					},
-				},
-				Extra:       "extra1",
-				StaticExtra: "staticExtra1",
-				TotalSupply: "totalSupply1",
-			},
-			expectedResult: true,
-		},
-		{
-			name: "it should return false when pool's AmplifiedTvl <= 0",
-			pool: Pool{
-				Address:      "address1",
-				ReserveUsd:   0,
-				AmplifiedTvl: 100,
-				SwapFee:      0.3,
-				Exchange:     "",
-				Type:         "uni",
-				Timestamp:    12345,
-				Reserves:     []string{},
-				Tokens: []*PoolToken{
-					{
-						Address:   "poolTokenAddress1",
-						Symbol:    "poolTokenSymbol1",
-						Decimals:  18,
-						Swappable: true,
-					},
-					{
-						Address:   "poolTokenAddress2",
-						Symbol:    "poolTokenSymbol2",
-						Decimals:  18,
-						Swappable: true,
-					},
-				},
-				Extra:       "extra1",
-				StaticExtra: "staticExtra1",
-				TotalSupply: "totalSupply1",
-			},
-			expectedResult: false,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			hasReserves := test.pool.HasReserves()
-
-			assert.Equal(t, test.expectedResult, hasReserves)
-		})
-	}
+	var p Pool
+	err := json.Unmarshal([]byte(`{"address":"0x1","reserveUsd":12.5,"amplifiedTvl":2.1e+40,"type":"uni"}`), &p)
+	assert.NoError(t, err)
+	assert.Equal(t, Pool{Address: "0x1", ReserveUsd: 12.5, Type: "uni"}, p)
 }
