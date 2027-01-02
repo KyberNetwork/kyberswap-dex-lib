@@ -190,11 +190,12 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 			continue
 		}
 		minimum = max(minimum, log.BlockNumber)
+		policy := log.Address == pair && !log.Removed && policyChange(log)
 		if header := params.BlockHeaders[log.BlockNumber]; header.Hash != "" {
 			hash := common.HexToHash(header.Hash)
-			// Conflicting live evidence at the cached height cannot safely
-			// distinguish a replacement from the displaced snapshot.
-			if log.BlockNumber == p.BlockNumber && !log.Removed && conflicting(hash, log.BlockHash) {
+			// Do not choose between conflicting live evidence at the
+			// cached height or the block that changed policy.
+			if (policy || log.BlockNumber == p.BlockNumber) && !log.Removed && conflicting(hash, log.BlockHash) {
 				return p, errInvalidSnapshot
 			}
 			if hash == (common.Hash{}) || conflicting(hash, log.BlockHash) {
@@ -204,6 +205,14 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 			if log.BlockHash == (common.Hash{}) {
 				log.BlockHash = hash
 			}
+		}
+		// Even without a detected fork, the RPC head must include the
+		// policy change that triggered the refresh.
+		if policy {
+			if log.BlockNumber == 0 || log.BlockHash == (common.Hash{}) {
+				return p, errInvalidSnapshot
+			}
+			forkHeight = min(forkHeight, log.BlockNumber)
 		}
 		if log.BlockNumber == p.BlockNumber && conflicting(log.BlockHash, e.BlockHash) {
 			forkHeight = min(forkHeight, log.BlockNumber)

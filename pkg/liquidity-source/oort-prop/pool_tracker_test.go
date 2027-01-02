@@ -932,6 +932,56 @@ func TestPriorityFeeCapByLog(t *testing.T) {
 
 // Neither aggregate can be reconstructed from a single sender's event.
 func TestExemptionByLog(t *testing.T) {
+	for _, name := range []string{"PriorityGuardExemptionSet", "MevTaxExemptionSet", "DiamondCut"} {
+		t.Run(name, func(t *testing.T) {
+			f := fixtureFrom(t, "testdata/1590d50")
+			f.setPermissions(testExecutor, 1, 1)
+			p := f.bootstrap(t)
+			f.height = 104
+			f.state["0x68"] = f.state["0x66"]
+			log := types.Log{
+				Address: common.HexToAddress(pairAddress), BlockNumber: 103, BlockHash: common.Hash{1},
+				Topics: []common.Hash{pairABI.Events[name].ID, common.HexToHash(testExecutor)},
+				Data:   common.Hash{}.Bytes(),
+			}
+			if name == "DiamondCut" {
+				log.Topics = log.Topics[:1]
+				log.Data = f.logs[100][4].Data
+			}
+			params := pool.GetNewPoolStateParams{
+				Logs:         []types.Log{log},
+				BlockHeaders: map[uint64]entity.BlockHeader{103: {Hash: log.BlockHash.Hex()}},
+			}
+			// A matching live header and revocation at 103 do not guarantee
+			// that the RPC head at 104 descends from them.
+			before := f.calls
+			got, err := f.tracker.GetNewPoolState(t.Context(), p, params)
+			require.ErrorIs(t, err, errInvalidSnapshot)
+			require.Equal(t, p, got)
+			require.Equal(t, before+1, f.calls)
+			params.BlockHeaders[103] = entity.BlockHeader{Hash: f.blockHash(103).Hex()}
+			got, err = f.tracker.GetNewPoolState(t.Context(), p, params)
+			require.ErrorIs(t, err, errInvalidSnapshot)
+			require.Equal(t, p, got)
+			params.BlockHeaders = nil
+			got, err = f.tracker.GetNewPoolState(t.Context(), p, params)
+			require.ErrorIs(t, err, errInvalidSnapshot)
+			require.Equal(t, p, got)
+
+			params.Logs[0].BlockHash = common.Hash{}
+			got, err = f.tracker.GetNewPoolState(t.Context(), p, params)
+			require.ErrorIs(t, err, errInvalidSnapshot)
+			require.Equal(t, p, got)
+			params.BlockHeaders = map[uint64]entity.BlockHeader{103: {Hash: log.BlockHash.Hex()}}
+			f.ancestorHashes = map[uint64]common.Hash{103: log.BlockHash}
+			f.setPermissions(testExecutor, 0, 0)
+			got, err = f.tracker.GetNewPoolState(t.Context(), p, params)
+			require.NoError(t, err)
+			require.Equal(t, f.height, got.BlockNumber)
+			require.False(t, readExtra(t, got).AllPriorityExempt)
+			require.False(t, readExtra(t, got).AllMevExempt)
+		})
+	}
 	for _, topic := range []string{
 		"0x4ade850e28c6249f255f6bc1933d849b18340e3daad2eccbc604c40ad45bea78",
 		"0x741d5a11e4ce0a9b1fb109d1303923019a4e3f4424d74f247938e529bd6844d5",

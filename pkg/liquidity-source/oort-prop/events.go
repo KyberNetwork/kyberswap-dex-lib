@@ -14,8 +14,21 @@ type event struct {
 	indexed, data words
 }
 
-func decodeEvent(contract *abi.ABI, log types.Log) (event, error) {
+// An aggregate cannot be repaired from one sender's new flag. Re-read
+// both permissions and pricing state on a descendant of this block.
+func policyChange(log types.Log) bool {
 	if len(log.Topics) == 0 {
+		return false
+	}
+	switch log.Topics[0] {
+	case pairABI.Events["PriorityGuardExemptionSet"].ID, pairABI.Events["MevTaxExemptionSet"].ID, pairABI.Events["DiamondCut"].ID:
+		return true
+	}
+	return false
+}
+
+func decodeEvent(contract *abi.ABI, log types.Log) (event, error) {
+	if len(log.Topics) == 0 || policyChange(log) {
 		return event{}, errInvalidSnapshot
 	}
 	def, err := contract.EventByID(log.Topics[0])
@@ -41,10 +54,6 @@ func decodeEvent(contract *abi.ABI, log types.Log) (event, error) {
 	}
 	args := def.Inputs.NonIndexed()
 	switch e.name {
-	case "PriorityGuardExemptionSet", "MevTaxExemptionSet", "DiamondCut":
-		// An aggregate cannot be repaired from one sender's new flag.
-		// Re-read both permissions and pricing state on the same hash.
-		return event{}, errInvalidSnapshot
 	case "CurveUpdated":
 		// The static parameters tuple is the same four words as curve().
 		args = pairABI.Methods["curve"].Outputs
