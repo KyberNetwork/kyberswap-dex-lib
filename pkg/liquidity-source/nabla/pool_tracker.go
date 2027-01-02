@@ -25,6 +25,8 @@ import (
 
 var _ = pooltrack.RegisterFactoryCE0(DexType, NewPoolTracker)
 
+var _ pool.IPoolTrackerWithSchedule = (*PoolTracker)(nil)
+
 type PoolTracker struct {
 	config       *Config
 	ethrpcClient *ethrpc.Client
@@ -191,7 +193,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 		logger.Infof("finished refreshing pool %v", p.Address)
 	}
 
-	if len(params.Logs) > 0 {
+	// A zero log is no event but a request for an update: read the state whole.
+	if len(params.Logs) > 0 && !slices.ContainsFunc(params.Logs, isZeroLog) {
 		t.handleEvents(ctx, &p, &extra, params.Logs)
 	} else if err := t.getRPCState(ctx, &p, &extra); err != nil {
 		logger.Errorf("failed to get state from RPC error %v", err)
@@ -209,6 +212,19 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool,
 	p.Timestamp = time.Now().Unix()
 
 	return p, nil
+}
+
+// NextUpdateAt keeps prices younger than MaxAge on chains whose oracle adapter emits no event (HyperEVM).
+func (t *PoolTracker) NextUpdateAt(p entity.Pool) int64 {
+	var extra Extra
+	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
+		return 0
+	}
+	return extra.PriceTimestamp + int64(priceRefreshInterval/time.Second)
+}
+
+func isZeroLog(log types.Log) bool {
+	return log.Address == (common.Address{})
 }
 
 func (t *PoolTracker) getRPCState(ctx context.Context, p *entity.Pool, extra *Extra) error {

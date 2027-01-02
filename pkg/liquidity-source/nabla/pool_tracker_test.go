@@ -2,17 +2,26 @@ package nabla
 
 import (
 	"context"
+	"math/big"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/KyberNetwork/ethrpc"
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 
+	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/entity"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/source/pool"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/test"
+	utilabi "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 	"github.com/KyberNetwork/kyberswap-dex-lib/pkg/valueobject"
 )
 
@@ -88,4 +97,121 @@ func TestPoolListTrackerTestSuite(t *testing.T) {
 	test.SkipCI(t)
 
 	suite.Run(t, new(PoolListTrackerTestSuite))
+}
+
+// nablaRPC is a fake node at block 100 for a router with two assets in the same state.
+type nablaRPC struct {
+	t                 *testing.T
+	assets, swapPools []common.Address
+	oracle, feeProv   common.Address
+}
+
+func (n *nablaRPC) Call(_ context.Context, arg map[string]json.RawMessage, _ string) (hexutil.Bytes, error) {
+	payload := arg["input"]
+	if len(payload) == 0 {
+		payload = arg["data"]
+	}
+	var data hexutil.Bytes
+	require.NoError(n.t, json.Unmarshal(payload, &data))
+
+	method, err := utilabi.Multicall3ABI.MethodById(data)
+	require.NoError(n.t, err)
+	args, err := method.Inputs.Unpack(data[4:])
+	require.NoError(n.t, err)
+
+	type call struct {
+		Target   common.Address
+		CallData []byte
+	}
+	type result struct {
+		Success    bool
+		ReturnData []byte
+	}
+	var raw [][]byte
+	var results []result
+	for _, c := range *abi.ConvertType(args[len(args)-1], new([]call)).(*[]call) {
+		out := n.answer(c.CallData)
+		raw = append(raw, out)
+		results = append(results, result{Success: true, ReturnData: out})
+	}
+	if method.Name == "aggregate" {
+		return method.Outputs.Pack(big.NewInt(100), raw)
+	}
+	require.Equal(n.t, "tryBlockAndAggregate", method.Name)
+	return method.Outputs.Pack(big.NewInt(100), common.Hash{}, results)
+}
+
+func (n *nablaRPC) answer(data []byte) []byte {
+	for _, a := range []abi.ABI{portalABI, RouterABI, swapPoolABI, oracleABI, feeProvABI} {
+		method, err := a.MethodById(data)
+		if err != nil {
+			continue
+		}
+		values := map[string][]any{
+			"getRouterAssets":           {n.assets},
+			"oracleAdapter":             {n.oracle},
+			"poolByAsset":               {n.swapPools[max(0, slices.Index(n.assets, common.BytesToAddress(data[4:])))]},
+			"getAssetPrice":             {big.NewInt(222)},
+			"getFee":                    {big.NewInt(33), big.NewInt(44)},
+			"reserve":                   {big.NewInt(7)},
+			"reserveWithSlippage":       {big.NewInt(8)},
+			"totalLiabilities":          {big.NewInt(9)},
+			"maxCoverageRatioForSwapIn": {big.NewInt(200)},
+			"swapFees":                  {big.NewInt(100), big.NewInt(900), big.NewInt(0)},
+		}[method.Name]
+		out, err := method.Outputs.Pack(values...)
+		require.NoError(n.t, err, method.Name)
+		return out
+	}
+	require.FailNow(n.t, "unexpected call", "%x", data)
+	return nil
+}
+
+// HyperEVM's oracle adapter emits no event, so only updates without an event keep prices fresh there. They can carry a
+// zero log.
+func TestPoolTracker_ZeroLogUpdate(t *testing.T) {
+	t.Parallel()
+
+	node := &nablaRPC{
+		t:         t,
+		assets:    []common.Address{{0xa1}, {0xa2}},
+		swapPools: []common.Address{{0xb1}, {0xb2}},
+		oracle:    common.Address{0xc1},
+		feeProv:   common.Address{0xd1},
+	}
+	server := rpc.NewServer()
+	defer server.Stop()
+	require.NoError(t, server.RegisterName("eth", node))
+	tracker := NewPoolTracker(&Config{DexId: DexType}, ethrpc.NewWithClient(ethclient.NewClient(rpc.DialInProc(server))).
+		SetMulticallContract(common.Address{0xee}))
+
+	staleSince := time.Now().Add(-time.Hour).Unix()
+	extra := Extra{Oracle: node.oracle, PriceTimestamp: staleSince}
+	p := entity.Pool{Address: "0xf100000000000000000000000000000000000000", Type: DexType, BlockNumber: 90}
+	for i, asset := range node.assets {
+		p.Tokens = append(p.Tokens, &entity.PoolToken{Address: hexutil.Encode(asset[:]), Decimals: 18, Swappable: true})
+		np := baseSnapshot().frPool
+		np.Address, np.Meta.FeeProvider = node.swapPools[i], node.feeProv
+		extra.Pools = append(extra.Pools, np)
+	}
+	extraBytes, err := json.Marshal(extra)
+	require.NoError(t, err)
+	p.Extra = string(extraBytes)
+	require.Equal(t, staleSince+10, tracker.NextUpdateAt(p))
+	_, err = NewPoolSimulatorWith(p, MaxAge)
+	require.ErrorIs(t, err, ErrStalePrice)
+
+	p, err = tracker.GetNewPoolState(context.Background(), p, pool.GetNewPoolStateParams{Logs: []types.Log{{}}})
+	require.NoError(t, err)
+
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &extra))
+	for _, np := range extra.Pools {
+		require.Equal(t, "222", np.State.Price.Dec())
+		require.Equal(t, "7", np.State.Reserve.Dec())
+		require.Equal(t, uint64(33), np.Meta.SwapInFee)
+	}
+	require.Equal(t, uint64(100), p.BlockNumber)
+	require.InDelta(t, time.Now().Unix()+10, tracker.NextUpdateAt(p), 2)
+	_, err = NewPoolSimulatorWith(p, MaxAge)
+	require.NoError(t, err)
 }

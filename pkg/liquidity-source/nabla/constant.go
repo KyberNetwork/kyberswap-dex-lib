@@ -19,6 +19,10 @@ const (
 	// MaxAge bounds how old fetched oracle prices may be when route finding (StaleCheck).
 	// Base oracle events arrive up to ~12s apart; its on-chain price max age is 60s.
 	MaxAge = 30 * time.Second
+
+	// priceRefreshInterval is how long after the last price read the tracker asks for an update without an event.
+	// Oracle events on other chains usually arrive earlier and push it back.
+	priceRefreshInterval = 10 * time.Second
 )
 
 var (
