@@ -28,6 +28,7 @@ import (
 const (
 	pairAddress   = "0x796f2974e3c1af763252512dd6d521e9e984726c"
 	oracleAddress = "0x756e0562323adcda4430d6cb456d9151f605290b"
+	otherExecutor = "0x000000000000000000000000000000000000000b"
 	testExecutor  = "0x8f10b468b06c6fd214b65f87778827f7d113f996"
 )
 
@@ -38,8 +39,10 @@ type fixture struct {
 	logs           map[uint64][]types.Log
 	height         uint64
 	calls, headers int
-	ms, notExempt  bool
+	ms             bool
+	hash           common.Hash
 	mevTaxBps      byte
+	permissions    map[string]string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -50,6 +53,7 @@ func newFixture(t *testing.T) *fixture {
 func fixtureFrom(t *testing.T, dir string) *fixture {
 	t.Helper()
 	f := &fixture{height: 102, ms: true, logs: make(map[uint64][]types.Log)}
+	f.setPermissions(testExecutor, 1, 0)
 	data, err := os.ReadFile(dir + "/bootstrap.json")
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, &f.state))
@@ -99,7 +103,10 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("oversized page")
 	}
 	replies := []any{}
-	hash := common.HexToHash(hexutil.EncodeUint64(f.height))
+	hash := f.hash
+	if hash == (common.Hash{}) {
+		hash = common.HexToHash(hexutil.EncodeUint64(f.height))
+	}
 	height := hexutil.EncodeUint64(f.height)
 	for _, q := range requests {
 		f.calls++
@@ -133,11 +140,14 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 				return nil, fmt.Errorf("unexpected method %s", q.Method)
 			}
 			result = f.state[height][strings.ToLower(call.To)][call.Data]
-			if strings.HasPrefix(call.Data, "0x1d1d63d9") {
-				var flag common.Hash
-				if !f.notExempt {
-					flag[31] = 1
+			if strings.HasPrefix(call.Data, "0x1d1d63d9") || strings.HasPrefix(call.Data, "0xc093fec1") {
+				if call.To != pairAddress {
+					return nil, fmt.Errorf("wrong target %s", call.To)
 				}
+				flag, ok := f.permissions[call.Data]
+				if !ok {
+					continue
+				} // Omit this response from the JSON-RPC batch.
 				result = flag
 			}
 			if call.Data == "0x49f202cb" {
@@ -609,7 +619,10 @@ func TestOracleControls(t *testing.T) {
 		event := oracleABI.Events[name]
 		raw, err := event.Inputs.NonIndexed().Pack(data...)
 		require.NoError(t, err)
-		return types.Log{BlockNumber: at, Address: common.HexToAddress(oracleAddress), Topics: []common.Hash{event.ID}, Data: raw}
+		return types.Log{
+			BlockNumber: at, BlockHash: common.BigToHash(new(big.Int).SetUint64(at)),
+			Address: common.HexToAddress(oracleAddress), Topics: []common.Hash{event.ID}, Data: raw,
+		}
 	}
 	apply := func(start entity.Pool, logs ...types.Log) entity.Pool {
 		for i := range logs {
@@ -848,13 +861,14 @@ func TestTipDependentSettings(t *testing.T) {
 		{capWei: 1<<48 - 1, mevTaxBps: 100},
 	} {
 		f := newFixture(t)
-		f.notExempt, f.mevTaxBps = tc.notExempt, tc.mevTaxBps
+		f.mevTaxBps = tc.mevTaxBps
+		if tc.notExempt {
+			f.setPermissions(testExecutor, 0, 0)
+		}
 		var err error
 		f.tracker, err = NewPoolTracker(&Config{Executors: []string{testExecutor}, MinPriorityFeeCapWei: tc.minWei}, f.client)
 		require.NoError(t, err)
-		slots := f.state["0x66"][oracleAddress]
-		slot := withCap(*new(uint256.Int).SetBytes32(common.FromHex(slots["0x3"])), tc.capWei)
-		slots["0x3"] = common.Hash(slot.Bytes32()).Hex()
+		f.setCap(tc.capWei)
 		require.Equal(t, tc.quotes, quotes(t, f.bootstrap(t)), "%+v", tc)
 	}
 	for _, executors := range [][]string{nil, {"bad"}, {common.Address{}.Hex()}} {
@@ -866,7 +880,7 @@ func TestTipDependentSettings(t *testing.T) {
 // Each publication carries its own cap, so a log alone must open and close the route.
 func TestPriorityFeeCapByLog(t *testing.T) {
 	f := newFixture(t)
-	f.notExempt = true
+	f.setPermissions(testExecutor, 0, 0)
 	p := f.bootstrap(t)
 	require.False(t, quotes(t, p))
 	calls := f.calls
@@ -892,23 +906,31 @@ func TestPriorityFeeCapByLog(t *testing.T) {
 	require.Equal(t, calls, f.calls)
 }
 
-// The exemption setter's event is outside the ABI, so it must force a full read.
+// Neither aggregate can be reconstructed from a single sender's event.
 func TestExemptionByLog(t *testing.T) {
-	f := newFixture(t)
-	f.notExempt = true
-	p := f.bootstrap(t)
-	require.False(t, readExtra(t, p).ExecutorExempt)
-	f.notExempt, f.height = false, 105
-	p, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: []types.Log{{
-		Address: common.HexToAddress(pairAddress), BlockNumber: f.height,
-		Topics: []common.Hash{
-			common.HexToHash("0x4ade850e28c6249f255f6bc1933d849b18340e3daad2eccbc604c40ad45bea78"),
-			common.HexToHash(testExecutor),
-		},
-		Data: common.BigToHash(big.NewInt(1)).Bytes(),
-	}}})
-	require.NoError(t, err)
-	require.True(t, readExtra(t, p).ExecutorExempt)
+	for _, topic := range []string{
+		"0x4ade850e28c6249f255f6bc1933d849b18340e3daad2eccbc604c40ad45bea78",
+		"0x741d5a11e4ce0a9b1fb109d1303923019a4e3f4424d74f247938e529bd6844d5",
+	} {
+		f := newFixture(t)
+		f.setPermissions(testExecutor, 0, 0)
+		p := f.bootstrap(t)
+		before := f.headers
+		f.setPermissions(testExecutor, 1, 1)
+		f.height = 105
+		log := types.Log{
+			Address: common.HexToAddress(pairAddress), BlockNumber: 103, BlockHash: common.HexToHash("0x67"),
+			Topics: []common.Hash{common.HexToHash(topic), common.HexToHash(testExecutor)},
+			Data:   common.BigToHash(big.NewInt(1)).Bytes(),
+		}
+		got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: []types.Log{log}})
+		require.NoError(t, err)
+		require.Equal(t, before+1, f.headers)
+		e := readExtra(t, got)
+		require.True(t, e.AllPriorityExempt)
+		require.True(t, e.AllMevExempt)
+		require.False(t, quotes(t, got), "refreshed oracle is stale")
+	}
 }
 
 // Turning the tax on or off between refreshes must take effect from the log.
@@ -918,5 +940,166 @@ func TestMevTaxEvent(t *testing.T) {
 	for _, maxBps := range []uint64{100, 0} {
 		require.NoError(t, e.transaction([]event{{name: "MevTaxConfigured", data: words{{1}, {1}, {maxBps}}}}))
 		require.Equal(t, maxBps != 0, e.MevTaxed)
+	}
+}
+
+func permissionCall(selector, address string) string {
+	return selector + "000000000000000000000000" + address[2:]
+}
+
+func (f *fixture) setPermissions(address string, priority, mev byte) {
+	if f.permissions == nil {
+		f.permissions = map[string]string{}
+	}
+	f.permissions[permissionCall("0x1d1d63d9", address)] = fmt.Sprintf("0x%064x", priority)
+	f.permissions[permissionCall("0xc093fec1", address)] = fmt.Sprintf("0x%064x", mev)
+}
+
+func (f *fixture) setCap(capWei uint64) {
+	slots := f.state["0x66"][oracleAddress]
+	slot := withCap(*new(uint256.Int).SetBytes32(common.FromHex(slots["0x3"])), capWei)
+	slots["0x3"] = common.Hash(slot.Bytes32()).Hex()
+}
+
+func TestExecutorPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name                                     string
+		capWei                                   uint64
+		taxBps, aPriority, aMev, bPriority, bMev byte
+		allowed                                  bool
+	}{
+		{"split", 29_999_999, 100, 1, 0, 0, 1, false},
+		{"cap alone", 30_000_000, 100, 1, 0, 0, 1, false},
+		{"cap with MEV exemption", 30_000_000, 100, 1, 1, 0, 1, true},
+		{"below cap", 29_999_999, 100, 1, 1, 0, 1, false},
+		{"priority only", 29_999_999, 100, 1, 1, 1, 0, false},
+		{"all exempt", 29_999_999, 100, 1, 1, 1, 1, true},
+		{"no tax below cap", 29_999_999, 0, 0, 0, 1, 0, false},
+		{"no tax at cap", 30_000_000, 0, 0, 0, 1, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			var err error
+			f.tracker, err = NewPoolTracker(&Config{Executors: []string{testExecutor, otherExecutor}}, f.client)
+			require.NoError(t, err)
+			f.setCap(tc.capWei)
+			f.mevTaxBps = tc.taxBps
+			f.setPermissions(testExecutor, tc.aPriority, tc.aMev)
+			f.setPermissions(otherExecutor, tc.bPriority, tc.bMev)
+			p := f.bootstrap(t)
+			calls := f.calls
+			p.Tokens = []*entity.PoolToken{{Address: "a"}, {Address: "b"}}
+			sim, err := NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+			require.NoError(t, err)
+			for _, tokens := range [][2]string{{"a", "b"}, {"b", "a"}} {
+				amount := uint256.Int{100_000_000}
+				out, outErr := sim.CalcAmtOut(pool.CalcAmtOutParams{TokenAmountIn: pool.TokenAmt{Token: tokens[0], Amount: amount}, TokenOut: tokens[1]})
+				in, inErr := sim.CalcAmtIn(pool.CalcAmtInParams{TokenIn: tokens[0], TokenAmountOut: pool.TokenAmt{Token: tokens[1], Amount: amount}})
+				if tc.allowed {
+					require.NoError(t, outErr)
+					require.NoError(t, inErr)
+					require.False(t, out.TokenAmountOut.Amount.IsZero())
+					require.False(t, in.TokenAmountIn.Amount.IsZero())
+				} else {
+					require.ErrorIs(t, outErr, errQuoteUnavailable)
+					require.ErrorIs(t, inErr, errQuoteUnavailable)
+					require.Nil(t, out)
+					require.Nil(t, in)
+				}
+			}
+			require.Equal(t, calls, f.calls)
+		})
+	}
+}
+
+func TestPolicyRefreshFailure(t *testing.T) {
+	for _, selector := range []string{"0x1d1d63d9", "0xc093fec1"} {
+		for name, raw := range map[string]string{
+			"missing": "", "empty": "0x", "short": "0x01", "invalid": fmt.Sprintf("0x%064x", 2), "long": fmt.Sprintf("0x%0128x", 1),
+		} {
+			t.Run(selector+"/"+name, func(t *testing.T) {
+				f := newFixture(t)
+				p := f.bootstrap(t)
+				f.height = 105
+				var err error
+				f.tracker, err = NewPoolTracker(&Config{Executors: []string{testExecutor, otherExecutor}}, f.client)
+				require.NoError(t, err)
+				// A negative result for the first executor must not hide a bad second result.
+				f.setPermissions(otherExecutor, 0, 0)
+				f.setPermissions(testExecutor, 1, 1)
+				key := permissionCall(selector, testExecutor)
+				if raw == "" {
+					delete(f.permissions, key)
+				} else {
+					f.permissions[key] = raw
+				}
+				got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{})
+				require.Error(t, err)
+				require.Equal(t, p, got)
+			})
+		}
+	}
+}
+
+func TestExecutorPolicyRefresh(t *testing.T) {
+	f := newFixture(t)
+	f.setCap(30_000_000)
+	f.setPermissions(testExecutor, 1, 1)
+	f.setPermissions(otherExecutor, 0, 0)
+	p := f.bootstrap(t)
+	require.True(t, quotes(t, p))
+	// Already delivered logs normally take the no-op fast path.
+	params := pool.GetNewPoolStateParams{Logs: f.logs[102]}
+	refresh := func(executors []string, threshold uint64, reload, allowed bool) {
+		t.Helper()
+		before := f.headers
+		tracker, err := NewPoolTracker(&Config{Executors: executors, MinPriorityFeeCapWei: threshold}, f.client)
+		require.NoError(t, err)
+		p, err = tracker.GetNewPoolState(t.Context(), p, params)
+		require.NoError(t, err)
+		require.Equal(t, reload, f.headers > before)
+		require.Equal(t, allowed, quotes(t, p))
+	}
+	refresh([]string{testExecutor, otherExecutor, testExecutor}, 0, true, true)
+	refresh([]string{otherExecutor, common.HexToAddress(testExecutor).Hex()}, 30_000_000, false, true)
+	refresh([]string{otherExecutor, testExecutor}, 30_000_001, true, false)
+	refresh([]string{testExecutor}, 30_000_001, true, true)
+}
+
+func TestPolicySameHeightFork(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	require.True(t, quotes(t, p))
+	f.setPermissions(testExecutor, 0, 0)
+	fork := f.logs[102][0]
+	fork.BlockHash = common.Hash{1}
+	f.hash = fork.BlockHash
+	got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: []types.Log{fork}})
+	require.NoError(t, err)
+	require.False(t, quotes(t, got))
+	require.Equal(t, f.hash, readExtra(t, got).BlockHash)
+	// A replacement may be visible only in the supplied predecessor header.
+	f.height = 105
+	f.hash = common.HexToHash("0x69")
+	got, err = f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{
+		Logs: f.logs[103], BlockHeaders: map[uint64]entity.BlockHeader{102: {Hash: fork.BlockHash.Hex()}},
+	})
+	require.NoError(t, err)
+	require.False(t, readExtra(t, got).AllPriorityExempt)
+}
+
+func TestPolicyForkLaggingRPC(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	require.True(t, quotes(t, p))
+	old := f.logs[102][0]
+	replacement := old
+	replacement.BlockHash = common.Hash{1}
+	old.Removed = true
+	// The pinned RPC still serves the displaced block as its latest.
+	for _, logs := range [][]types.Log{{replacement}, {old}} {
+		got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: logs})
+		require.Error(t, err)
+		require.Equal(t, p, got)
 	}
 }

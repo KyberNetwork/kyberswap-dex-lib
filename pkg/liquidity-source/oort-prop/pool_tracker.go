@@ -22,41 +22,86 @@ var _ = pooltrack.RegisterFactoryCE(DexType, NewPoolTracker)
 var _ pool.IPoolTrackerWithDependencies = (*PoolTracker)(nil)
 
 type PoolTracker struct {
-	client    *ethrpc.Client
-	executors []common.Address
-	minCapWei uint64
+	client *ethrpc.Client
+	config policyConfig
 }
 
 func NewPoolTracker(cfg *Config, c *ethrpc.Client) (*PoolTracker, error) {
 	if cfg == nil || len(cfg.Executors) == 0 {
 		return nil, fmt.Errorf("oort: missing executors")
 	}
-	t := &PoolTracker{client: c, minCapWei: cmp.Or(cfg.MinPriorityFeeCapWei, defaultMinPriorityFeeCapWei)}
+	config := policyConfig{MinPriorityFeeCapWei: cmp.Or(cfg.MinPriorityFeeCapWei, defaultMinPriorityFeeCapWei)}
 	for _, raw := range cfg.Executors {
 		if !common.IsHexAddress(raw) || common.HexToAddress(raw) == (common.Address{}) {
-			return nil, fmt.Errorf("oort: invalid executor %q", raw)
+			return nil, fmt.Errorf("oort: invalid executor")
 		}
-		t.executors = append(t.executors, common.HexToAddress(raw))
+		config.Executors = append(config.Executors, common.HexToAddress(raw))
 	}
-	return t, nil
+	slices.SortFunc(config.Executors, common.Address.Cmp)
+	config.Executors = slices.Compact(config.Executors)
+	return &PoolTracker{client: c, config: config}, nil
 }
 
-// The simulator needs only Snapshot, ExpiresAtMs, MevTaxed and the two tip flags.
-// One-based config IDs index Rates at id-1. Positions contains live entries only.
 type Extra struct {
-	Snapshot           Snapshot             `json:"snapshot"`
-	ExpiresAtMs        int64                `json:"expiresAtMs"`
-	ExecutorExempt     bool                 `json:"executorExempt"`
-	PriorityFeeCapOK   bool                 `json:"priorityFeeCapOk"`
-	MevTaxed           bool                 `json:"mevTaxed"`
-	Oracle             oracleState          `json:"oracle"`
-	AnchorBlock        uint64               `json:"anchorBlock"`
-	AnchorMs           int64                `json:"anchorMs"`
-	BlockHash          common.Hash          `json:"blockHash"`
+	quoteState
+	replayState
+}
+
+// Keep the simulator projection independent of the potentially large LP history.
+type quoteState struct {
+	PolicyVersion     uint8        `json:"policyVersion"`
+	PolicyConfig      policyConfig `json:"policyConfig"`
+	AllPriorityExempt bool         `json:"allPriorityExempt"`
+	AllMevExempt      bool         `json:"allMevExempt"`
+	Snapshot          Snapshot     `json:"snapshot"`
+	ExpiresAtMs       int64        `json:"expiresAtMs"`
+	PriorityFeeCapOK  bool         `json:"priorityFeeCapOk"`
+	MevTaxed          bool         `json:"mevTaxed"`
+	Oracle            oracleState  `json:"oracle"`
+	AnchorBlock       uint64       `json:"anchorBlock"`
+	AnchorMs          int64        `json:"anchorMs"`
+	BlockHash         common.Hash  `json:"blockHash"`
+}
+
+// One-based config IDs index Rates at id-1. Positions contains live entries only.
+type replayState struct {
 	Rates              []uint16             `json:"rates"`
 	PositionCount      uint64               `json:"positionCount"`
 	Positions          map[uint64]*position `json:"positions"`
 	DependenciesStored bool                 `json:"dependenciesStored"`
+}
+
+// An omitted or null flag is unknown. In particular a missing mevTaxed
+// must never silently become false. Leave legacy dependencies readable.
+type quoteWire struct {
+	quoteState
+	AllPriorityExempt *bool `json:"allPriorityExempt"`
+	AllMevExempt      *bool `json:"allMevExempt"`
+	PriorityFeeCapOK  *bool `json:"priorityFeeCapOk"`
+	MevTaxed          *bool `json:"mevTaxed"`
+}
+
+func (w *quoteWire) state() quoteState {
+	s := w.quoteState
+	if w.AllPriorityExempt == nil || w.AllMevExempt == nil || w.PriorityFeeCapOK == nil || w.MevTaxed == nil {
+		s.PolicyVersion = 0
+		return s
+	}
+	s.AllPriorityExempt, s.AllMevExempt = *w.AllPriorityExempt, *w.AllMevExempt
+	s.PriorityFeeCapOK, s.MevTaxed = *w.PriorityFeeCapOK, *w.MevTaxed
+	return s
+}
+
+func (e *Extra) UnmarshalJSON(data []byte) error {
+	var w struct {
+		quoteWire
+		replayState
+	}
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	e.quoteState, e.replayState = w.state(), w.replayState
+	return nil
 }
 
 func (t *PoolTracker) GetDependencies(_ context.Context, p entity.Pool) ([]string, bool, error) {
@@ -89,15 +134,25 @@ func (e *Extra) store(p *entity.Pool) error {
 	return err
 }
 
-func (e *Extra) complete(p entity.Pool) bool {
+func (e *Extra) validQuote(p entity.Pool) bool {
+	if e.PolicyVersion != policyVersion || !e.PolicyConfig.valid() || e.BlockHash == (common.Hash{}) ||
+		e.Oracle.PriorityFeeCapWei >= 1<<48 || e.PriorityFeeCapOK != (e.Oracle.PriorityFeeCapWei >= e.PolicyConfig.MinPriorityFeeCapWei) {
+		return false
+	}
 	if e.AnchorBlock == 0 || e.AnchorBlock > p.BlockNumber || p.BlockNumber >= 1<<48 || e.AnchorMs <= 0 ||
 		e.Oracle.Address == (common.Address{}) || !e.Oracle.valid(p.BlockNumber) ||
-		e.Rates == nil || e.Positions == nil || e.Snapshot.validate() != nil ||
 		e.Snapshot.Oracle != e.Oracle.quote(p.BlockNumber) || len(p.Reserves) != 2 ||
 		p.Reserves[0] != e.Snapshot.Reserve0.Dec() || p.Reserves[1] != e.Snapshot.Reserve1.Dec() {
 		return false
 	}
-	if e.Oracle.Price != 0 && e.ExpiresAtMs != e.timeAt(e.Oracle.UpdatedBlock+e.Oracle.Delay-1) {
+	if e.Oracle.Price == 0 {
+		return e.ExpiresAtMs == 0
+	}
+	return e.ExpiresAtMs == e.timeAt(e.Oracle.UpdatedBlock+e.Oracle.Delay-1)
+}
+
+func (e *Extra) complete(p entity.Pool) bool {
+	if !e.validQuote(p) || e.Rates == nil || e.Positions == nil || e.Snapshot.validate() != nil {
 		return false
 	}
 	totals, err := e.totals()
@@ -110,7 +165,12 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 		return p, errInvalidSnapshot
 	}
 	var e Extra
-	reload := json.Unmarshal([]byte(p.Extra), &e) != nil || !e.complete(p)
+	reload := json.Unmarshal([]byte(p.Extra), &e) != nil || !e.PolicyConfig.equal(t.config) || !e.complete(p)
+	// Even if all delivered logs are newer, the previous snapshot can
+	// belong to a replaced block at the same height.
+	if hash := params.BlockHeaders[p.BlockNumber].Hash; hash != "" && common.HexToHash(hash) != e.BlockHash {
+		reload = true
+	}
 	minimum := p.BlockNumber
 	logs := make([]types.Log, 0, len(params.Logs))
 	hasEvent := false
@@ -129,14 +189,14 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 		minimum = max(minimum, log.BlockNumber)
 		if header := params.BlockHeaders[log.BlockNumber]; header.Hash != "" {
 			hash := common.HexToHash(header.Hash)
-			if conflicting(hash, log.BlockHash) {
+			if hash == (common.Hash{}) || conflicting(hash, log.BlockHash) {
 				reload = true
 			}
 			if log.BlockHash == (common.Hash{}) {
 				log.BlockHash = hash
 			}
 		}
-		if log.BlockNumber == 0 || (log.BlockNumber == p.BlockNumber && conflicting(log.BlockHash, e.BlockHash)) {
+		if log.BlockHash == (common.Hash{}) || log.BlockNumber == 0 || (log.BlockNumber == p.BlockNumber && conflicting(log.BlockHash, e.BlockHash)) {
 			reload = true
 		}
 		if log.BlockNumber > p.BlockNumber {
@@ -156,7 +216,10 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 		if err != nil {
 			return p, err
 		}
-		fresh, err := r.load(ctx, pair, t.executors)
+		if !matchesBlock(r.header, params) {
+			return p, errInvalidSnapshot
+		}
+		fresh, err := r.load(ctx, pair, t.config)
 		if err != nil {
 			return p, fmt.Errorf("oort: read %s at %d: %w", p.Address, r.Number, err)
 		}
@@ -172,7 +235,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 		}
 		e, height = fresh, uint64(r.Number)
 	}
-	e.PriorityFeeCapOK = e.Oracle.PriorityFeeCapWei >= t.minCapWei
+	e.PriorityFeeCapOK = e.Oracle.PriorityFeeCapWei >= t.config.MinPriorityFeeCapWei
 	if err := e.store(&p); err != nil {
 		return p, err
 	}
@@ -180,6 +243,25 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 	p.BlockNumber = height
 	p.Timestamp = e.timeAt(height) / 1000
 	return p, nil
+}
+
+// Even at the right height a lagging node may still consider a displaced
+// block canonical. Never republish its permissions after a fork.
+func matchesBlock(h header, params pool.GetNewPoolStateParams) bool {
+	height := uint64(h.Number)
+	if hash := params.BlockHeaders[height].Hash; hash != "" && common.HexToHash(hash) != h.Hash {
+		return false
+	}
+	for _, log := range params.Logs {
+		if log.BlockNumber != height || log.BlockHash == (common.Hash{}) {
+			continue
+		}
+		same := log.BlockHash == h.Hash
+		if log.Removed && same || !log.Removed && !same {
+			return false
+		}
+	}
+	return true
 }
 
 func conflicting(a, b common.Hash) bool {

@@ -41,6 +41,10 @@ func decodeEvent(contract *abi.ABI, log types.Log) (event, error) {
 	}
 	args := def.Inputs.NonIndexed()
 	switch e.name {
+	case "PriorityGuardExemptionSet", "MevTaxExemptionSet", "DiamondCut":
+		// An aggregate cannot be repaired from one sender's new flag.
+		// Re-read both permissions and pricing state on the same hash.
+		return event{}, errInvalidSnapshot
 	case "CurveUpdated":
 		// The static parameters tuple is the same four words as curve().
 		args = pairABI.Methods["curve"].Outputs
