@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"slices"
 
 	"github.com/KyberNetwork/int256"
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -16,6 +17,7 @@ import (
 type header struct {
 	Number      hexutil.Uint64 `json:"number"`
 	Hash        common.Hash    `json:"hash"`
+	ParentHash  common.Hash    `json:"parentHash"`
 	Timestamp   hexutil.Uint64 `json:"timestamp"`
 	TimestampMs hexutil.Uint64 `json:"timestampMs"`
 }
@@ -40,6 +42,37 @@ func pin(ctx context.Context, client *rpc.Client, minimum uint64) (*pinnedReader
 		return nil, errInvalidSnapshot
 	}
 	return r, nil
+}
+
+// Follow parent links from this exact pin. Independent block-number reads
+// can come from another fork behind a load balancer.
+func (r *pinnedReader) ancestors(ctx context.Context, oldest uint64) (map[uint64]common.Hash, error) {
+	const maxDepth = 32
+	height := uint64(r.Number)
+	if oldest > height || height-oldest > maxDepth {
+		return nil, errInvalidSnapshot
+	}
+	branch := map[uint64]common.Hash{height: r.Hash}
+	parent := r.ParentHash
+	for height > oldest {
+		height--
+		if parent == (common.Hash{}) {
+			return nil, errInvalidSnapshot
+		}
+		branch[height] = parent
+		if height == oldest {
+			break
+		}
+		var h header
+		if err := r.client.CallContext(ctx, &h, "eth_getBlockByHash", parent, false); err != nil {
+			return nil, err
+		}
+		if h.Hash != parent || uint64(h.Number) != height {
+			return nil, errInvalidSnapshot
+		}
+		parent = h.ParentHash
+	}
+	return branch, nil
 }
 
 type getter struct {
@@ -114,44 +147,37 @@ func (r *pinnedReader) eachID(ctx context.Context, pair common.Address, method s
 	return nil
 }
 
-// The source is unverified, so these two views are known by selector only.
-var (
-	// The pair reverts PriorityFeeTooHigh when a swap tips above the oracle's
-	// cap (usually 1 wei) unless this flag is set for msg.sender.
-	exemptSelector = [4]byte{0x1d, 0x1d, 0x63, 0xd9}
-	// (thresholdWei, weiPerBps, maxBps), written by setMevTax.
-	mevTaxSelector = [4]byte{0x49, 0xf2, 0x02, 0xcb}
-)
-
-func (r *pinnedReader) call(ctx context.Context, target common.Address, data []byte, words int) ([]byte, error) {
-	var raw hexutil.Bytes
-	msg := map[string]any{"to": target, "data": hexutil.Bytes(data)}
-	if err := r.client.CallContext(ctx, &raw, "eth_call", msg, rpc.BlockNumberOrHashWithHash(r.Hash, true)); err != nil {
-		return nil, fmt.Errorf("oort: call %x: %w", data[:4], err)
+// Each page contains at most 32 calls. Read both permissions even after a
+// negative answer so an incomplete policy never becomes a valid snapshot.
+func (r *pinnedReader) exemptions(ctx context.Context, pair common.Address, executors []common.Address) (bool, bool, error) {
+	if len(executors) == 0 {
+		return false, false, errInvalidSnapshot
 	}
-	if len(raw) != 32*words {
-		return nil, errInvalidSnapshot
-	}
-	return raw, nil
-}
-
-func (r *pinnedReader) exempt(ctx context.Context, pair common.Address, executors []common.Address) (bool, error) {
-	for _, executor := range executors {
-		var data [36]byte
-		copy(data[:4], exemptSelector[:])
-		copy(data[16:], executor[:])
-		raw, err := r.call(ctx, pair, data[:], 1)
-		if err != nil || common.BytesToHash(raw) == (common.Hash{}) {
-			return false, err
+	priority, mev := true, true
+	for page := range slices.Chunk(executors, 16) {
+		calls := make([]getter, 0, 2*len(page))
+		for _, executor := range page {
+			if executor == (common.Address{}) {
+				return false, false, errInvalidSnapshot
+			}
+			calls = append(calls, getter{"isPriorityGuardExempt", executor}, getter{"isMevTaxExempt", executor})
+		}
+		flags, err := r.batch(ctx, pair, &pairABI, calls)
+		if err != nil {
+			return false, false, err
+		}
+		for i := range page {
+			priority = priority && !flags[2*i][0].IsZero()
+			mev = mev && !flags[2*i+1][0].IsZero()
 		}
 	}
-	return len(executors) > 0, nil
+	return priority, mev, nil
 }
 
-func (r *pinnedReader) load(ctx context.Context, pair common.Address, executors []common.Address) (Extra, error) {
+func (r *pinnedReader) load(ctx context.Context, pair common.Address, config policyConfig) (Extra, error) {
 	methods := []string{
 		"oracle", "decimals0", "decimals1", "reserves", "curve", "paused", "zeroForOnePaused", "oneForZeroPaused",
-		"totalShares", "totalUnits", "protocolUnits", "protocolWeight", "feeGrowth", "configCount", "positionCount",
+		"mevTaxConfig", "totalShares", "totalUnits", "protocolUnits", "protocolWeight", "feeGrowth", "configCount", "positionCount",
 	}
 	calls := make([]getter, len(methods))
 	for i, name := range methods {
@@ -176,34 +202,33 @@ func (r *pinnedReader) load(ctx context.Context, pair common.Address, executors 
 	if err != nil {
 		return Extra{}, err
 	}
-	exempt, err := r.exempt(ctx, pair, executors)
-	if err != nil {
-		return Extra{}, err
-	}
-	mevTax, err := r.call(ctx, pair, mevTaxSelector[:], 3)
+	priority, mev, err := r.exemptions(ctx, pair, config.Executors)
 	if err != nil {
 		return Extra{}, err
 	}
 	e := Extra{
-		ExecutorExempt: exempt,
-		MevTaxed:       common.BytesToHash(mevTax[64:]) != (common.Hash{}),
-		BlockHash:      r.Hash, AnchorBlock: uint64(r.Number), AnchorMs: int64(r.TimestampMs),
-		Oracle: oracleState{
-			Address: address, Delay: feed[0][0].Uint64(), Margin: uint8(feed[1][0].Uint64()),
-			SpreadFactor: uint8(feed[2][0].Uint64()), Reader: feed[3][0].Uint64() == 1,
-		},
-		Snapshot: Snapshot{
-			Reserve0: v["reserves"][0], Reserve1: v["reserves"][1],
-			Decimals0: uint8(v["decimals0"][0].Uint64()), Decimals1: uint8(v["decimals1"][0].Uint64()),
-			Parameters: v["curve"].curveParameters(),
-			Pauses: Pauses{
-				Paused:     !v["paused"][0].IsZero(),
-				ZeroForOne: !v["zeroForOnePaused"][0].IsZero(),
-				OneForZero: !v["oneForZeroPaused"][0].IsZero(),
+		quoteState: quoteState{
+			PolicyVersion: policyVersion, PolicyConfig: config,
+			AllPriorityExempt: priority, AllMevExempt: mev,
+			MevTaxed:  !v["mevTaxConfig"][2].IsZero(),
+			BlockHash: r.Hash, AnchorBlock: uint64(r.Number), AnchorMs: int64(r.TimestampMs),
+			Oracle: oracleState{
+				Address: address, Delay: feed[0][0].Uint64(), Margin: uint8(feed[1][0].Uint64()),
+				SpreadFactor: uint8(feed[2][0].Uint64()), Reader: feed[3][0].Uint64() == 1,
 			},
-			Fees: FeeState{ProtocolUnits: v["protocolUnits"][0], FeeGrowth: int256.Int(v["feeGrowth"][0])},
+			Snapshot: Snapshot{
+				Reserve0: v["reserves"][0], Reserve1: v["reserves"][1],
+				Decimals0: uint8(v["decimals0"][0].Uint64()), Decimals1: uint8(v["decimals1"][0].Uint64()),
+				Parameters: v["curve"].curveParameters(),
+				Pauses: Pauses{
+					Paused:     !v["paused"][0].IsZero(),
+					ZeroForOne: !v["zeroForOnePaused"][0].IsZero(),
+					OneForZero: !v["oneForZeroPaused"][0].IsZero(),
+				},
+				Fees: FeeState{ProtocolUnits: v["protocolUnits"][0], FeeGrowth: int256.Int(v["feeGrowth"][0])},
+			},
 		},
-		Rates: []uint16{}, Positions: make(map[uint64]*position), PositionCount: v["positionCount"][0].Uint64(),
+		replayState: replayState{Rates: []uint16{}, Positions: make(map[uint64]*position), PositionCount: v["positionCount"][0].Uint64()},
 	}
 	if err := e.Oracle.restore(feed[4][0], uint64(r.Number), false); err != nil {
 		return Extra{}, err

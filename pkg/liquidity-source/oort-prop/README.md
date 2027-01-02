@@ -18,26 +18,29 @@ tracker reads active reserves and registers the current PairOracle as a
 dependency. The RPC provider must support canonical block hash selectors
 for both `eth_call` and `eth_getStorageAt` (EIP-1898).
 
-## Priority fee cap
+## Executor policy
 
 `swapExactIn` reverts with `PriorityFeeTooHigh` when `tx.gasprice - basefee`
 exceeds the cap, unless the pair exempts `msg.sender`. Each oracle publication
 carries its own cap (bits 88..135 of the slot; 1 wei in most of them). A cap of
 0 allows no tip, and no value turns the check off.
 
-The simulator quotes when either:
+Configure every address that can call the pair as `msg.sender`. The tracker
+rejects an empty set and invalid or zero addresses. It reads both exemption
+flags for every distinct executor at the same canonical hash as reserves and
+the oracle. The pair must expose both getters.
 
-- the pair exempts all of `executors` (selector `0x1d1d63d9`), or
-- the latest publication's cap is at least `minPriorityFeeCapWei`
-  (default 30000000, or 0.03 gwei).
+Both checks must pass for either direction, including exact-output quotes.
 
-The tracker updates the cap from full reads and from `Update` logs. A swap that
-lands after a later publication is checked against that publication's cap.
+- All executors have `isPriorityGuardExempt` (`0x1d1d63d9`), or the published
+  cap reaches `minPriorityFeeCapWei`. An omitted or zero threshold means
+  30,000,000 wei (0.03 gwei).
+- The MEV tax is off (`mevTaxConfig().maxBps == 0`), or all executors have
+  `isMevTaxExempt` (`0xc093fec1`).
 
-The owner can also enable a MEV tax (`setMevTax`) that shrinks the output of a
-tipped swap, exempt or not, while the quote views ignore it. It is off today. The
-tracker reads it (selector `0x49f202cb`) and the simulator stops quoting while
-its `maxBps` is above zero.
+The simulator cannot know the transaction tip. The cap threshold does not
+guarantee execution. A later oracle publication can also change the cap.
+The tracker applies oracle `Update` and `MevTaxConfigured` events locally.
 
 ## Updates and recovery
 
@@ -49,9 +52,18 @@ paged LP positions when shares are outstanding.
 Between refreshes, deliver pool and oracle logs together for each block.
 The tracker orders them and applies complete operations in memory. Removed
 logs, incomplete operations, invalid state or an oracle replacement trigger
-a fresh read. A failed read leaves the previous pool unchanged. A missed
-whole operation or events missed during dependency registration can remain
-undetected until the next successful refresh.
+a fresh read. The tracker also refreshes on either exemption event,
+`DiamondCut`, a change to the executor set or effective threshold, and an
+older or incomplete policy in `Extra`. A missed whole operation or events
+missed during dependency registration can remain undetected until the
+next successful refresh.
+
+**The consumer must withdraw the old simulator when the policy changes or
+a refresh fails.** Keep the route disabled until a successful read and
+rebuild. The tracker returns the original pool with an error on failure.
+It cannot revoke an existing simulator. After changing configuration,
+pass the pool through the new tracker before constructing a simulator.
+The simulator factory only sees the policy persisted in `Extra` (version 1).
 
 ## Routing
 
@@ -68,7 +80,7 @@ at the snapshot block still prevents quoting.
 - Output liquidity and the 112-bit input reserve limit can produce partial
   fills. Check `RemainingTokenAmountIn` or `RemainingTokenAmountOut` before
   using a result. Pauses, zero output and uncovered rebates return errors.
-- Pricing follows oort-math `c652e23` and oort-contracts `ae26ed4`, including
+- Pricing follows the base swap curve in oort-contracts `1590d50`, including
   oracle spread and LP rebate limits. It excludes priority fees, MEV tax and
   account-specific adjustments. Execution may charge more or revert.
   Transaction construction belongs to the router.

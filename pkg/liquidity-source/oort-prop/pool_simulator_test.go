@@ -1,11 +1,13 @@
 package oortprop
 
 import (
+	"encoding/json"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/KyberNetwork/int256"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
@@ -23,7 +25,13 @@ func simulatorPool(t *testing.T, s Snapshot) entity.Pool {
 		Tokens:   []*entity.PoolToken{{Address: "a"}, {Address: "b"}},
 		Reserves: entity.PoolReserves{s.Reserve0.Dec(), s.Reserve1.Dec()},
 	}
-	e := Extra{Snapshot: s, ExpiresAtMs: time.Now().Add(time.Second).UnixMilli(), ExecutorExempt: true}
+	e := Extra{quoteState: quoteState{
+		Snapshot: s, AnchorBlock: 102, AnchorMs: time.Now().UnixMilli(), BlockHash: common.Hash{1},
+		Oracle:        oracleState{Address: common.HexToAddress(oracleAddress), Price: s.Oracle.PriceE6, Delay: 6, Reader: true, UpdatedBlock: 102, Sequence: 1},
+		PolicyVersion: 1, AllPriorityExempt: true,
+		PolicyConfig: policyConfig{Executors: []common.Address{common.HexToAddress(testExecutor)}, MinPriorityFeeCapWei: 30_000_000},
+	}}
+	e.updateDeadline()
 	require.NoError(t, e.store(&p))
 	return p
 }
@@ -218,5 +226,69 @@ func TestSimulatorUnavailable(t *testing.T) {
 		require.Error(t, err)
 		_, err = sim.CalcAmtIn(receive(uint256.Int{100}))
 		require.Error(t, err)
+	}
+}
+
+func TestMissingExecutorPolicy(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	p.Tokens = []*entity.PoolToken{{Address: "a"}, {Address: "b"}}
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(p.Extra), &fields))
+	for _, key := range []string{
+		"policyVersion", "policyConfig", "policyConfig.executors", "policyConfig.minPriorityFeeCapWei",
+		"allPriorityExempt", "allMevExempt", "priorityFeeCapOk", "mevTaxed", "blockHash", "expiresAtMs", "oracle",
+	} {
+		t.Run(key, func(t *testing.T) {
+			for _, incomplete := range incompletePools(t, p, key) {
+				_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: incomplete})
+				require.Error(t, err)
+				before := f.headers
+				got, err := f.tracker.GetNewPoolState(t.Context(), incomplete, pool.GetNewPoolStateParams{Logs: f.logs[102]})
+				require.NoError(t, err)
+				require.Equal(t, before+1, f.headers)
+				require.Equal(t, p, got)
+			}
+		})
+	}
+	// A previous-generation Extra can have the old priority flag set.
+	for _, key := range []string{"policyVersion", "policyConfig", "allPriorityExempt", "allMevExempt"} {
+		delete(fields, key)
+	}
+	fields["executorExempt"] = json.RawMessage("true")
+	raw, err := json.Marshal(fields)
+	require.NoError(t, err)
+	p.Extra = string(raw)
+	_, err = NewPoolSimulator(pool.FactoryParams{EntityPool: p})
+	require.Error(t, err)
+}
+
+func TestInvalidExecutorPolicy(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	p.Tokens = []*entity.PoolToken{{Address: "a"}, {Address: "b"}}
+	for name, change := range map[string]func(*Extra){
+		"unknown version": func(e *Extra) { e.PolicyVersion = 2 },
+		"zero executor":   func(e *Extra) { e.PolicyConfig.Executors[0] = common.Address{} },
+		"duplicate": func(e *Extra) {
+			e.PolicyConfig.Executors = append(e.PolicyConfig.Executors, e.PolicyConfig.Executors[0])
+		},
+		"unordered": func(e *Extra) {
+			e.PolicyConfig.Executors = append(e.PolicyConfig.Executors, common.HexToAddress(otherExecutor))
+		},
+		"cap mismatch":      func(e *Extra) { e.PriorityFeeCapOK = !e.PriorityFeeCapOK },
+		"extended deadline": func(e *Extra) { e.ExpiresAtMs++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := p
+			e := readExtra(t, p)
+			change(&e)
+			require.NoError(t, e.store(&invalid))
+			_, err := NewPoolSimulator(pool.FactoryParams{EntityPool: invalid})
+			require.Error(t, err)
+			got, err := f.tracker.GetNewPoolState(t.Context(), invalid, pool.GetNewPoolStateParams{Logs: f.logs[102]})
+			require.NoError(t, err)
+			require.Equal(t, p, got)
+		})
 	}
 }

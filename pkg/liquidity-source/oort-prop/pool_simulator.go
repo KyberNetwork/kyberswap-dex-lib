@@ -19,29 +19,22 @@ const swapGas = 112_031
 
 type PoolSimulator struct {
 	pool.Pool
-	curve       curve
-	staleCheck  bool
-	expiresAtMs int64
-	tipAllowed  bool
-	mevTaxed    bool
+	curve         curve
+	staleCheck    bool
+	expiresAtMs   int64
+	policyAllowed bool
 }
 
 func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 	p := params.EntityPool
-	// Skip the tracker's position history and replay metadata.
-	var extra struct {
-		Snapshot         Snapshot `json:"snapshot"`
-		ExpiresAtMs      int64    `json:"expiresAtMs"`
-		ExecutorExempt   bool     `json:"executorExempt"`
-		PriorityFeeCapOK bool     `json:"priorityFeeCapOk"`
-		MevTaxed         bool     `json:"mevTaxed"`
-	}
-	if err := json.Unmarshal([]byte(p.Extra), &extra); err != nil {
+	var wire quoteWire
+	if err := json.Unmarshal([]byte(p.Extra), &wire); err != nil {
 		return nil, err
 	}
+	extra := Extra{quoteState: wire.state()}
 	if len(p.Tokens) != 2 || p.Tokens[0] == nil || p.Tokens[1] == nil ||
 		p.Tokens[0].Address == "" || p.Tokens[1].Address == "" || p.Tokens[0].Address == p.Tokens[1].Address ||
-		len(p.Reserves) != 2 || p.Reserves[0] != extra.Snapshot.Reserve0.Dec() || p.Reserves[1] != extra.Snapshot.Reserve1.Dec() {
+		!extra.validQuote(p) {
 		return nil, errInvalidSnapshot
 	}
 	sim := &PoolSimulator{
@@ -50,7 +43,7 @@ func NewPoolSimulator(params pool.FactoryParams) (*PoolSimulator, error) {
 			Tokens: []string{p.Tokens[0].Address, p.Tokens[1].Address},
 		}},
 		staleCheck: params.Opts.StaleCheck, expiresAtMs: extra.ExpiresAtMs,
-		tipAllowed: extra.ExecutorExempt || extra.PriorityFeeCapOK, mevTaxed: extra.MevTaxed,
+		policyAllowed: (extra.AllPriorityExempt || extra.PriorityFeeCapOK) && (!extra.MevTaxed || extra.AllMevExempt),
 	}
 	if sim.expired() {
 		return nil, errQuoteUnavailable
@@ -68,9 +61,9 @@ func (s *PoolSimulator) expired() bool {
 }
 
 // The caller's tip is unknown here. Without the exemption or a high enough cap
-// a tipped swap reverts. With a MEV tax on, it receives less than the quote.
+// a tipped swap reverts. MEV tax can also reduce a non-exempt caller's output.
 func (s *PoolSimulator) direction(in, out string) (bool, error) {
-	if !s.tipAllowed || s.mevTaxed || s.expired() {
+	if !s.policyAllowed || s.expired() {
 		return false, errQuoteUnavailable
 	}
 	if in == out || s.GetTokenIndex(in) < 0 || s.GetTokenIndex(out) < 0 {

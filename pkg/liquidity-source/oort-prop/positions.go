@@ -49,6 +49,54 @@ func (e *Extra) totals() (FeeState, error) {
 	return f, nil
 }
 
+// singleAmount checks the net transfer on Deposited or Withdrawn.
+func (ev event) singleAmount(token0 bool) (uint256.Int, error) {
+	amount, other := ev.data[1], ev.data[2]
+	if !token0 {
+		amount, other = other, amount
+	}
+	if amount.IsZero() || !other.IsZero() {
+		return uint256.Int{}, errInvalidFees
+	}
+	return amount, nil
+}
+
+func (e *Extra) valuedDeposit(fee, deposit, valued event) error {
+	if deposit.indexed[0] != valued.indexed[0] {
+		return errInvalidFees
+	}
+	token0 := !valued.indexed[1].IsZero()
+	payment, err := deposit.singleAmount(token0)
+	if err != nil {
+		return err
+	}
+	s := &e.Snapshot
+	other := s.Reserve1
+	if !token0 {
+		other = s.Reserve0
+	}
+	price := valued.data[0]
+	if price.IsZero() != other.IsZero() {
+		return errInvalidFees
+	}
+	// Direct entries use payment atoms. Otherwise use the receipt's price
+	// and pre-deposit reserves. A uint112 amount times a weight fits in 192 bits.
+	if !price.IsZero() {
+		a, b := s.weightsAt(price.Uint64())
+		if !token0 {
+			a = b
+		}
+		payment = mul(payment, a)
+	}
+	if payment != valued.data[1] {
+		return errInvalidFees
+	}
+	if err := s.allocateValued(fee, valued); err != nil {
+		return err
+	}
+	return e.changePosition(deposit, true)
+}
+
 func (e *Extra) changePosition(ev event, virtual bool) error {
 	s := &e.Snapshot
 	id := ev.indexed[0].Uint64()
