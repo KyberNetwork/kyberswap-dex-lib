@@ -166,9 +166,11 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 	}
 	var e Extra
 	reload := json.Unmarshal([]byte(p.Extra), &e) != nil || !e.PolicyConfig.equal(t.config) || !e.complete(p)
+	forkHeight := ^uint64(0)
 	// Even if all delivered logs are newer, the previous snapshot can
 	// belong to a replaced block at the same height.
 	if hash := params.BlockHeaders[p.BlockNumber].Hash; hash != "" && common.HexToHash(hash) != e.BlockHash {
+		forkHeight = p.BlockNumber
 		reload = true
 	}
 	minimum := p.BlockNumber
@@ -176,6 +178,7 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 	hasEvent := false
 	for _, log := range params.Logs {
 		if log.Removed {
+			forkHeight = min(forkHeight, log.BlockNumber)
 			reload = true
 		}
 		// The service can send zero-value placeholders on a scheduled refresh.
@@ -189,14 +192,24 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 		minimum = max(minimum, log.BlockNumber)
 		if header := params.BlockHeaders[log.BlockNumber]; header.Hash != "" {
 			hash := common.HexToHash(header.Hash)
+			// Conflicting live evidence at the cached height cannot safely
+			// distinguish a replacement from the displaced snapshot.
+			if log.BlockNumber == p.BlockNumber && !log.Removed && conflicting(hash, log.BlockHash) {
+				return p, errInvalidSnapshot
+			}
 			if hash == (common.Hash{}) || conflicting(hash, log.BlockHash) {
+				forkHeight = min(forkHeight, log.BlockNumber)
 				reload = true
 			}
 			if log.BlockHash == (common.Hash{}) {
 				log.BlockHash = hash
 			}
 		}
-		if log.BlockHash == (common.Hash{}) || log.BlockNumber == 0 || (log.BlockNumber == p.BlockNumber && conflicting(log.BlockHash, e.BlockHash)) {
+		if log.BlockNumber == p.BlockNumber && conflicting(log.BlockHash, e.BlockHash) {
+			forkHeight = min(forkHeight, log.BlockNumber)
+			reload = true
+		}
+		if log.BlockHash == (common.Hash{}) || log.BlockNumber == 0 {
 			reload = true
 		}
 		if log.BlockNumber > p.BlockNumber {
@@ -216,8 +229,8 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 		if err != nil {
 			return p, err
 		}
-		if !matchesBlock(r.header, params) {
-			return p, errInvalidSnapshot
+		if err := r.verifyBranch(ctx, forkHeight, params); err != nil {
+			return p, err
 		}
 		fresh, err := r.load(ctx, pair, t.config)
 		if err != nil {
@@ -245,23 +258,36 @@ func (t *PoolTracker) GetNewPoolState(ctx context.Context, p entity.Pool, params
 	return p, nil
 }
 
-// Even at the right height a lagging node may still consider a displaced
-// block canonical. Never republish its permissions after a fork.
-func matchesBlock(h header, params pool.GetNewPoolStateParams) bool {
-	height := uint64(h.Number)
-	if hash := params.BlockHeaders[height].Hash; hash != "" && common.HexToHash(hash) != h.Hash {
-		return false
+// A higher head may still descend from a displaced block. Validate fork
+// evidence at its own height before reading the new policy.
+func (r *pinnedReader) verifyBranch(ctx context.Context, forkHeight uint64, params pool.GetNewPoolStateParams) error {
+	branch, err := r.ancestors(ctx, min(forkHeight, uint64(r.Number)))
+	if err != nil {
+		return err
+	}
+	for height, hash := range branch {
+		if supplied := params.BlockHeaders[height].Hash; supplied != "" && common.HexToHash(supplied) != hash {
+			return errInvalidSnapshot
+		}
 	}
 	for _, log := range params.Logs {
-		if log.BlockNumber != height || log.BlockHash == (common.Hash{}) {
+		hash, ok := branch[log.BlockNumber]
+		if !ok {
 			continue
 		}
-		same := log.BlockHash == h.Hash
-		if log.Removed && same || !log.Removed && !same {
-			return false
+		if log.Removed {
+			if log.BlockHash == (common.Hash{}) || log.BlockHash == hash {
+				return errInvalidSnapshot
+			}
+			continue
+		}
+		// A linked historical header can supersede an obsolete event
+		// during full reconciliation. The head itself must match all evidence.
+		if conflicting(log.BlockHash, hash) && (log.BlockNumber == uint64(r.Number) || params.BlockHeaders[log.BlockNumber].Hash == "") {
+			return errInvalidSnapshot
 		}
 	}
-	return true
+	return nil
 }
 
 func conflicting(a, b common.Hash) bool {

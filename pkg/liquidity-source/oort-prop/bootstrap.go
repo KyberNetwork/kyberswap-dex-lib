@@ -17,6 +17,7 @@ import (
 type header struct {
 	Number      hexutil.Uint64 `json:"number"`
 	Hash        common.Hash    `json:"hash"`
+	ParentHash  common.Hash    `json:"parentHash"`
 	Timestamp   hexutil.Uint64 `json:"timestamp"`
 	TimestampMs hexutil.Uint64 `json:"timestampMs"`
 }
@@ -41,6 +42,37 @@ func pin(ctx context.Context, client *rpc.Client, minimum uint64) (*pinnedReader
 		return nil, errInvalidSnapshot
 	}
 	return r, nil
+}
+
+// Follow parent links from this exact pin. Independent block-number reads
+// can come from another fork behind a load balancer.
+func (r *pinnedReader) ancestors(ctx context.Context, oldest uint64) (map[uint64]common.Hash, error) {
+	const maxDepth = 32
+	height := uint64(r.Number)
+	if oldest > height || height-oldest > maxDepth {
+		return nil, errInvalidSnapshot
+	}
+	branch := map[uint64]common.Hash{height: r.Hash}
+	parent := r.ParentHash
+	for height > oldest {
+		height--
+		if parent == (common.Hash{}) {
+			return nil, errInvalidSnapshot
+		}
+		branch[height] = parent
+		if height == oldest {
+			break
+		}
+		var h header
+		if err := r.client.CallContext(ctx, &h, "eth_getBlockByHash", parent, false); err != nil {
+			return nil, err
+		}
+		if h.Hash != parent || uint64(h.Number) != height {
+			return nil, errInvalidSnapshot
+		}
+		parent = h.ParentHash
+	}
+	return branch, nil
 }
 
 type getter struct {

@@ -41,6 +41,7 @@ type fixture struct {
 	calls, headers int
 	ms             bool
 	hash           common.Hash
+	ancestorHashes map[uint64]common.Hash
 	mevTaxBps      byte
 	permissions    map[string]string
 }
@@ -81,7 +82,17 @@ func fixtureFrom(t *testing.T, dir string) *fixture {
 	return f
 }
 
-// All methods except the latest header must be pinned, including slot 3 and every LP page.
+func (f *fixture) blockHash(height uint64) common.Hash {
+	if height == f.height && f.hash != (common.Hash{}) {
+		return f.hash
+	}
+	if hash, ok := f.ancestorHashes[height]; ok {
+		return hash
+	}
+	return common.HexToHash(hexutil.EncodeUint64(height))
+}
+
+// Headers below latest must follow parent hashes. All state calls must be pinned.
 func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -103,21 +114,32 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("oversized page")
 	}
 	replies := []any{}
-	hash := f.hash
-	if hash == (common.Hash{}) {
-		hash = common.HexToHash(hexutil.EncodeUint64(f.height))
-	}
+	hash := f.blockHash(f.height)
 	height := hexutil.EncodeUint64(f.height)
 	for _, q := range requests {
 		f.calls++
 		var result any
 		if q.Method == "eth_getBlockByNumber" {
 			f.headers++
-			header := map[string]any{"number": height, "hash": hash, "timestamp": "0x3ea"}
+			if string(q.Params[0]) != `"latest"` {
+				return nil, fmt.Errorf("unpinned ancestor request")
+			}
+			header := map[string]any{"number": height, "hash": hash, "parentHash": f.blockHash(f.height - 1), "timestamp": "0x3ea"}
 			if f.ms {
 				header["timestampMs"] = hexutil.EncodeUint64(1002600)
 			}
 			result = header
+		} else if q.Method == "eth_getBlockByHash" {
+			var requested common.Hash
+			if err := json.Unmarshal(q.Params[0], &requested); err != nil {
+				return nil, err
+			}
+			for h := f.height - 1; h > 0; h-- {
+				if f.blockHash(h) == requested {
+					result = map[string]any{"number": hexutil.EncodeUint64(h), "hash": requested, "parentHash": f.blockHash(h - 1)}
+					break
+				}
+			}
 		} else {
 			var pin rpc.BlockNumberOrHash
 			if json.Unmarshal(q.Params[len(q.Params)-1], &pin) != nil || !pin.RequireCanonical || pin.BlockHash == nil || *pin.BlockHash != hash {
@@ -279,6 +301,7 @@ func TestRefresh(t *testing.T) {
 	splitIndex[2].TxIndex++
 	fork := f.logs[102][0]
 	fork.BlockHash = common.Hash{1}
+	f.ancestorHashes = map[uint64]common.Hash{102: fork.BlockHash}
 	malformed := f.logs[103][6]
 	malformed.Data = []byte{1}
 	for _, logs := range [][]types.Log{
@@ -742,6 +765,7 @@ func TestHeaderForkAndIncompleteState(t *testing.T) {
 	f.height = 105
 	event := f.logs[103][6]
 	h := entity.BlockHeader{Hash: common.HexToHash("0xcc").Hex()}
+	f.ancestorHashes = map[uint64]common.Hash{103: common.HexToHash(h.Hash)}
 	got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: []types.Log{event}, BlockHeaders: map[uint64]entity.BlockHeader{103: h}})
 	require.NoError(t, err)
 	require.Equal(t, uint64(105), got.BlockNumber)
@@ -1081,6 +1105,7 @@ func TestPolicySameHeightFork(t *testing.T) {
 	// A replacement may be visible only in the supplied predecessor header.
 	f.height = 105
 	f.hash = common.HexToHash("0x69")
+	f.ancestorHashes = map[uint64]common.Hash{102: fork.BlockHash}
 	got, err = f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{
 		Logs: f.logs[103], BlockHeaders: map[uint64]entity.BlockHeader{102: {Hash: fork.BlockHash.Hex()}},
 	})
@@ -1096,10 +1121,61 @@ func TestPolicyForkLaggingRPC(t *testing.T) {
 	replacement := old
 	replacement.BlockHash = common.Hash{1}
 	old.Removed = true
-	// The pinned RPC still serves the displaced block as its latest.
-	for _, logs := range [][]types.Log{{replacement}, {old}} {
-		got, err := f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: logs})
-		require.Error(t, err)
+	// Even a newer head can be on the displaced branch. Only a linked
+	// replacement may publish fresh policy, including several blocks later.
+	f.state["0x67"] = f.state["0x66"]
+	for name, params := range map[string]pool.GetNewPoolStateParams{
+		"removed":     {Logs: []types.Log{old}},
+		"replacement": {Logs: []types.Log{replacement}},
+		"predecessor": {Logs: f.logs[103], BlockHeaders: map[uint64]entity.BlockHeader{102: {Hash: replacement.BlockHash.Hex()}}},
+	} {
+		for _, h := range []uint64{102, 103, 105} {
+			t.Run(fmt.Sprintf("%s/%d", name, h), func(t *testing.T) {
+				f.height = h
+				f.ancestorHashes = nil
+				f.setPermissions(testExecutor, 1, 0)
+				got, err := f.tracker.GetNewPoolState(t.Context(), p, params)
+				require.Error(t, err)
+				require.Equal(t, p, got)
+				// Logs at 103 require a head at least that high.
+				if h == 102 && name == "predecessor" {
+					return
+				}
+				f.ancestorHashes = map[uint64]common.Hash{102: replacement.BlockHash}
+				f.setPermissions(testExecutor, 0, 0)
+				fresh, err := f.tracker.GetNewPoolState(t.Context(), p, params)
+				require.NoError(t, err)
+				require.Equal(t, h, fresh.BlockNumber)
+				require.False(t, readExtra(t, fresh).AllPriorityExempt)
+			})
+		}
+	}
+}
+
+func TestPolicyForkUnverified(t *testing.T) {
+	f := newFixture(t)
+	p := f.bootstrap(t)
+	old := f.logs[102][0]
+	replacement := old
+	replacement.BlockHash = common.Hash{1}
+	params := pool.GetNewPoolStateParams{Logs: []types.Log{replacement}}
+	check := func() {
+		t.Helper()
+		got, err := f.tracker.GetNewPoolState(t.Context(), p, params)
+		require.ErrorIs(t, err, errInvalidSnapshot)
 		require.Equal(t, p, got)
 	}
+	f.height = 105
+	f.ancestorHashes = map[uint64]common.Hash{103: {}}
+	check()
+	// Never walk an unbounded interval to validate old fork evidence.
+	f.height = 135
+	before := f.calls
+	check()
+	require.Equal(t, before+1, f.calls)
+	// An inconsistent header cannot erase the replacement log at the cached height.
+	f.height = 105
+	f.ancestorHashes = nil
+	params.BlockHeaders = map[uint64]entity.BlockHeader{102: {Hash: old.BlockHash.Hex()}}
+	check()
 }
