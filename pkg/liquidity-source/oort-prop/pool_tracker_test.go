@@ -44,11 +44,16 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return fixtureFrom(t, "testdata")
+}
+
+func fixtureFrom(t *testing.T, dir string) *fixture {
+	t.Helper()
 	f := &fixture{height: 102, ms: true, logs: make(map[uint64][]types.Log)}
-	data, err := os.ReadFile("testdata/bootstrap.json")
+	data, err := os.ReadFile(dir + "/bootstrap.json")
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(data, &f.state))
-	data, err = os.ReadFile("testdata/blocks.jsonl")
+	data, err = os.ReadFile(dir + "/blocks.jsonl")
 	require.NoError(t, err)
 	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
 		var b struct {
@@ -324,6 +329,210 @@ func TestReplayFromEmptyPool(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, calls, f.calls)
 	require.Equal(t, want, got)
+}
+
+func TestValuedDepositReplay(t *testing.T) {
+	for _, tc := range []struct {
+		dir   string
+		first int
+	}{
+		{"testdata", 102},
+		{"testdata/1590d50", 100},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			f := fixtureFrom(t, tc.dir)
+			want := f.bootstrap(t)
+			p := emptyPool(t, want)
+			calls := f.calls
+			expected, err := os.ReadFile(tc.dir + "/expected.txt")
+			require.NoError(t, err)
+			rows := strings.Split(strings.TrimSpace(string(expected)), "\n")
+			require.Len(t, rows, 108-tc.first)
+			for height := 100; height <= 107; height++ {
+				logs := f.logs[uint64(height)]
+				if height == 100 && tc.first == 100 {
+					// Match the legacy starting point. The empty snapshot already
+					// includes deployment, initial oracle and exemption settings.
+					logs = slices.Concat(logs[7:9], logs[10:])
+					require.Equal(t, newFixture(t).logs[100], logs)
+				}
+				if height == 105 {
+					// No callback. The simulator must enforce the stored deadline.
+					require.Empty(t, logs)
+					require.Equal(t, uint64(104), p.BlockNumber)
+					params := pool.FactoryParams{EntityPool: p, Opts: pool.FactoryOpts{StaleCheck: true}}
+					params.EntityPool.Tokens = []*entity.PoolToken{{Address: "a"}, {Address: "b"}}
+					_, err := NewPoolSimulator(params)
+					require.ErrorIs(t, err, errQuoteUnavailable)
+				} else {
+					p, err = f.tracker.GetNewPoolState(t.Context(), p, pool.GetNewPoolStateParams{Logs: logs})
+					require.NoError(t, err)
+					require.Equal(t, calls, f.calls, "RPC at block %d", height)
+					require.Equal(t, uint64(height), p.BlockNumber)
+				}
+				if height == 102 {
+					require.Equal(t, want, p)
+				}
+				if height < tc.first {
+					continue
+				}
+				e := readExtra(t, p)
+				if height == 105 {
+					require.LessOrEqual(t, e.ExpiresAtMs, e.timeAt(105))
+					e.Snapshot.Oracle = e.Oracle.quote(105)
+				}
+				fees := e.Snapshot.Fees
+				growth := uint256.Int(fees.FeeGrowth) // Rust stores the raw two's complement word.
+				line := rows[height-tc.first]
+				row := strings.Fields(line)
+				require.Len(t, row, 11)
+				require.Equal(t, row[:7], []string{p.Reserves[0], p.Reserves[1], fees.TotalUnits.Dec(), fees.ProtocolUnits.Dec(),
+					fees.TotalShares.Dec(), fees.ProtocolWeight.Dec(), growth.Dec()}, "block %d", height)
+				c, err := prepareCurve(e.Snapshot)
+				require.NoError(t, err)
+				for i, value := range row[7:] {
+					checkQuote(t, &c, i < 2, i%2 == 0, uint256.Int{100_000_000}, *uint256.MustFromDecimal(value), line)
+				}
+			}
+		})
+	}
+}
+
+func TestValuedDepositReplayDirect(t *testing.T) {
+	f := newFixture(t)
+	start := emptyPool(t, f.bootstrap(t))
+	deposit := event{name: "Deposited", indexed: words{{1}, {1}}, data: words{{100}, {100}, {0}}}
+	valued := event{name: "SingleDepositValued", indexed: words{{1}, {1}}, data: words{{0}, {100}, {0}, {100}}}
+	e := readExtra(t, start)
+	e.Rates = []uint16{8000}
+	require.NoError(t, e.transaction([]event{deposit, valued}))
+	require.Equal(t, uint256.Int{100}, e.Snapshot.Reserve0)
+	require.Zero(t, e.Snapshot.Reserve1)
+	require.Equal(t, uint256.Int{100}, e.Snapshot.Fees.TotalShares)
+
+	// A direct entry uses payment atoms, has no fee and cannot follow an allocation.
+	fees := event{name: "FeesAllocated", data: words{{}, {}, {}}}
+	charged := valued
+	charged.data = words{{0}, {100}, {1}, {99}}
+	for _, logs := range [][]event{{valued}, {fees, deposit, valued}, {deposit, charged}} {
+		e := readExtra(t, start)
+		e.Rates = []uint16{8000}
+		require.Error(t, e.transaction(logs))
+	}
+}
+
+// PairPool 1590d50 SingleDeposit.t.sol, testSingleDepositProtocolRebateWithZeroGrowth
+// and testSingleDepositSubUnitConversion. Both have zero growth, with opposite signs.
+func TestValuedDepositReplayZeroGrowth(t *testing.T) {
+	f := newFixture(t)
+	start := emptyPool(t, f.bootstrap(t))
+	t.Run("protocol rebate", func(t *testing.T) {
+		e := readExtra(t, start)
+		e.Rates = []uint16{8000}
+		funded := *uint256.MustFromDecimal("51922968585348276285304963292200960000000000000000")
+		debit := *uint256.MustFromDecimal("50758150467348787586134808420627019606773465")
+		fee := *new(uint256.Int).Neg(uint256.NewInt(97_756_641_906_780))
+		require.NoError(t, e.transaction([]event{
+			{name: "ProtocolFunded", data: words{funded, {1e12}, {}}},
+			{name: "FeesAllocated", data: words{{}, {}, debit}},
+			{name: "Deposited", indexed: words{{1}, {1}}, data: words{{10_000_977_566}, {}, {1e10}}},
+			{name: "SingleDepositValued", indexed: words{{1}, {}}, data: words{{1e8}, {1e18}, fee, {1_000_097_756_500_000_000}}},
+		}))
+		require.Zero(t, e.Snapshot.Fees.FeeGrowth)
+		require.Equal(t, sub(funded, debit), e.Snapshot.Fees.ProtocolUnits)
+		require.Equal(t, uint256.Int{1e12}, e.Snapshot.Reserve0)
+		require.Equal(t, uint256.Int{1e10}, e.Snapshot.Reserve1)
+	})
+	t.Run("projected output rounds to zero", func(t *testing.T) {
+		e := readExtra(t, start)
+		e.Rates = []uint16{8000}
+		e.Snapshot.Decimals0 = 18
+		funded := *uint256.MustFromDecimal("519229685853482762853049632922009600000000000000000000000")
+		earned := *uint256.MustFromDecimal("3072728637958072217360877094103184889425890")
+		payment := *uint256.MustFromDecimal("400000000000000000000000000")
+		claim := *uint256.MustFromDecimal("399999999980273798000000000")
+		require.NoError(t, e.transaction([]event{
+			{name: "ProtocolFunded", data: words{funded, {1e19}, {1}}},
+			{name: "FeesAllocated", data: words{{}, {}, earned}},
+			{name: "Deposited", indexed: words{{1}, {1}}, data: words{{199_999_999_989_940_821}, {2e17}, {}}},
+			{name: "SingleDepositValued", indexed: words{{1}, {1}}, data: words{{2e9}, payment, {118_357_201_902_311}, claim}},
+		}))
+		require.Equal(t, add(funded, earned), e.Snapshot.Fees.ProtocolUnits)
+		require.Equal(t, uint256.Int{10_200_000_000_000_000_000}, e.Snapshot.Reserve0)
+		require.Equal(t, uint256.Int{1}, e.Snapshot.Reserve1)
+	})
+}
+
+func TestValuedDepositReplayReconciliation(t *testing.T) {
+	f := fixtureFrom(t, "testdata/1590d50")
+	want := f.bootstrap(t)
+	start := emptyPool(t, want)
+	reconcile := func(t *testing.T, logs []types.Log) {
+		t.Helper()
+		before := f.headers
+		got, err := f.tracker.GetNewPoolState(t.Context(), start, pool.GetNewPoolStateParams{Logs: logs})
+		require.NoError(t, err)
+		require.Equal(t, before+1, f.headers)
+		require.Equal(t, want, got)
+	}
+	// Deployment includes DiamondCut, which must still force a full bootstrap.
+	reconcile(t, f.logs[100])
+	reconcile(t, f.logs[100][4:5])
+	legacy := newFixture(t)
+	prefix := slices.Concat(legacy.logs[100], f.logs[101], f.logs[102][:7])
+	reconcile(t, prefix)
+	reordered := slices.Concat(prefix, f.logs[102][7:])
+	last := len(reordered) - 1
+	reordered[last].Index, reordered[last-1].Index = reordered[last-1].Index, reordered[last].Index
+	reconcile(t, reordered)
+	for name, corrupt := range map[string]func(*types.Log){
+		"id":                     func(l *types.Log) { l.Topics[1][31]++ },
+		"side":                   func(l *types.Log) { l.Topics[2][31] = 0 },
+		"address":                func(l *types.Log) { l.Address = common.Address{1} },
+		"topic":                  func(l *types.Log) { l.Topics[0][0] ^= 1 },
+		"transaction":            func(l *types.Log) { l.TxHash = common.Hash{1} },
+		"truncated":              func(l *types.Log) { l.Data = l.Data[:127] },
+		"price":                  func(l *types.Log) { clear(l.Data[:32]) },
+		"payment":                func(l *types.Log) { l.Data[63]++ },
+		"allocation without fee": func(l *types.Log) { clear(l.Data[64:96]) },
+		"empty claim":            func(l *types.Log) { clear(l.Data[96:]) },
+		"claim above credit":     func(l *types.Log) { copy(l.Data[96:], l.Data[32:64]) },
+		"credit overflow":        func(l *types.Log) { clear(l.Data[64:96]); l.Data[64] = 0x80 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := f.logs[102][7]
+			log.Topics, log.Data = slices.Clone(log.Topics), slices.Clone(log.Data)
+			corrupt(&log)
+			reconcile(t, append(prefix, log))
+		})
+	}
+}
+
+func TestVirtualSwapSideMismatch(t *testing.T) {
+	f := newFixture(t)
+	want := f.bootstrap(t)
+	for _, tc := range []struct {
+		name  string
+		start entity.Pool
+		logs  []types.Log
+		index int
+	}{
+		{"deposit", emptyPool(t, want), slices.Concat(f.logs[100], f.logs[101], f.logs[102]), len(f.logs[100]) + len(f.logs[101]) + 6},
+		{"withdrawal", want, slices.Clone(f.logs[103][1:4]), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.height = 105
+			// Keep the virtual swap and its signed fee valid, invert only the net transfer.
+			log := &tc.logs[tc.index]
+			log.Data = slices.Clone(log.Data)
+			copy(log.Data[64:], log.Data[32:64])
+			clear(log.Data[32:64])
+			before := f.headers
+			_, err := f.tracker.GetNewPoolState(t.Context(), tc.start, pool.GetNewPoolStateParams{Logs: tc.logs})
+			require.NoError(t, err)
+			require.Equal(t, before+1, f.headers)
+		})
+	}
 }
 
 func TestMissingVirtualSwapAndAllocation(t *testing.T) {

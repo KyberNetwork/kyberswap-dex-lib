@@ -10,7 +10,7 @@ import (
 	dexabi "github.com/KyberNetwork/kyberswap-dex-lib/pkg/util/abi"
 )
 
-// Selected getters and events from oort-contracts ae26ed4.
+// Selected getters and events from oort-contracts ae26ed4 and 1590d50.
 var (
 	//go:embed abi/IPairPool.json
 	pairJSON []byte
